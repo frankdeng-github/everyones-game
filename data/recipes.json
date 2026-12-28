@@ -1,0 +1,26 @@
+[
+  {
+    "key": "craft_planks",
+    "name": "Craft Oak Planks",
+    "inputs": [{ "item": "oak_log", "count": 1 }],
+    "output": { "item": "planks", "count": 4 }
+  },
+  {
+    "key": "craft_camp_beacon",
+    "name": "Craft Camp Beacon",
+    "inputs": [
+      { "item": "planks", "count": 4 },
+      { "item": "coal", "count": 1 }
+    ],
+    "output": { "item": "camp_beacon", "count": 1 }
+  },
+  {
+    "key": "craft_stone",
+    "name": "Craft Smooth Stone",
+    "inputs": [
+      { "item": "cobblestone", "count": 2 },
+      { "item": "coal", "count": 1 }
+    ],
+    "output": { "item": "stone", "count": 2 }
+  }
+]

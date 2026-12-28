@@ -1,0 +1,9 @@
+[package]
+name = "voxel-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+voxel-data = { path = "../voxel-data" }
+serde.workspace = true

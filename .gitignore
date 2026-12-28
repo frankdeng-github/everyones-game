@@ -1,0 +1,7 @@
+rust/target/
+godot/.godot/
+saves/
+*.import
+__pycache__/
+.pytest_cache/
+.DS_Store

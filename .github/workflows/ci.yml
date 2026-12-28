@@ -1,0 +1,19 @@
+name: PixelRealm CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Architecture Guard
+        run: python3 scripts/arch_guard.py
+      - name: Voxel Data Tests
+        run: cargo test --manifest-path rust/Cargo.toml -p voxel-data
+      - name: Workspace Check
+        run: cargo check --manifest-path rust/Cargo.toml --workspace

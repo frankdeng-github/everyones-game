@@ -1,0 +1,15 @@
+[package]
+name = "voxel-gdext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+godot.workspace = true
+voxel-data = { path = "../voxel-data" }
+voxel-core = { path = "../voxel-core" }
+voxel-sim = { path = "../voxel-sim" }
+serde_json.workspace = true

@@ -1,0 +1,134 @@
+{
+  "textures": [
+    {
+      "name": "camp_beacon_side",
+      "path": "assets/textures/blocks/camp_beacon_side.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "camp_beacon_top",
+      "path": "assets/textures/blocks/camp_beacon_top.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "coal_ore",
+      "path": "assets/textures/blocks/coal_ore.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "cobblestone",
+      "path": "assets/textures/blocks/cobblestone.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "dirt",
+      "path": "assets/textures/blocks/dirt.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "grass_side",
+      "path": "assets/textures/blocks/grass_side.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "grass_top",
+      "path": "assets/textures/blocks/grass_top.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "oak_leaves",
+      "path": "assets/textures/blocks/oak_leaves.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "oak_log_side",
+      "path": "assets/textures/blocks/oak_log_side.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "oak_log_top",
+      "path": "assets/textures/blocks/oak_log_top.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "planks",
+      "path": "assets/textures/blocks/planks.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "sand",
+      "path": "assets/textures/blocks/sand.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "stone",
+      "path": "assets/textures/blocks/stone.png",
+      "size": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "water",
+      "path": "assets/textures/blocks/water.png",
+      "size": [
+        16,
+        16
+      ]
+    }
+  ],
+  "sprites": [
+    {
+      "name": "hero",
+      "path": "assets/sprites/hero.png",
+      "size": [
+        16,
+        24
+      ]
+    },
+    {
+      "name": "companion",
+      "path": "assets/sprites/companion.png",
+      "size": [
+        16,
+        24
+      ]
+    }
+  ]
+}
