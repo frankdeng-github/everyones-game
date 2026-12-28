@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate deterministic 16x16 block textures, 16x24 sprites, and assets/manifest.json."""
+"""Generate deterministic 16x16 block textures, 16x24 HD-2D sprites, and assets/manifest.json."""
 
 import json
 from pathlib import Path
@@ -12,51 +12,172 @@ SPRITE_DIR = ROOT / "assets" / "sprites"
 MANIFEST_PATH = ROOT / "assets" / "manifest.json"
 
 PALETTE = {
-    "grass_top": (92, 168, 66, 255),
-    "grass_side": (118, 86, 56, 255),
-    "dirt": (121, 85, 58, 255),
-    "stone": (128, 128, 132, 255),
+    "grass_top": (86, 164, 62, 255),
+    "grass_side": (118, 84, 54, 255),
+    "dirt": (118, 84, 54, 255),
+    "stone": (126, 128, 134, 255),
     "oak_log_top": (164, 128, 82, 255),
-    "oak_log_side": (104, 72, 42, 255),
-    "oak_leaves": (62, 134, 52, 220),
-    "sand": (218, 202, 146, 255),
-    "water": (52, 122, 212, 180),
-    "planks": (176, 134, 84, 255),
-    "cobblestone": (106, 106, 112, 255),
-    "coal_ore": (82, 82, 86, 255),
-    "camp_beacon_top": (248, 208, 92, 255),
-    "camp_beacon_side": (212, 126, 48, 255),
+    "oak_log_side": (102, 70, 40, 255),
+    "oak_leaves": (58, 132, 48, 255),
+    "sand": (220, 202, 144, 255),
+    "water": (48, 124, 214, 184),
+    "planks": (176, 132, 82, 255),
+    "cobblestone": (108, 108, 114, 255),
+    "coal_ore": (126, 128, 134, 255),
+    "camp_beacon_top": (244, 198, 78, 255),
+    "camp_beacon_side": (196, 116, 46, 255),
 }
+
+
+def _clamp(val: int) -> int:
+    return max(0, min(255, val))
+
+
+def _shade(color: tuple[int, int, int, int], delta: int) -> tuple[int, int, int, int]:
+    return (_clamp(color[0] + delta), _clamp(color[1] + delta), _clamp(color[2] + delta), color[3])
+
+
+def _hash2d(x: int, y: int, seed: int = 0) -> int:
+    n = (x * 374761393 + y * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    return (n ^ (n >> 16)) & 0xFF
 
 
 def make_block_texture(name: str, out_path: Path) -> None:
     base = PALETTE.get(name, (200, 60, 200, 255))
     img = Image.new("RGBA", (16, 16), base)
     draw = ImageDraw.Draw(img)
+
     for y in range(16):
         for x in range(16):
-            delta = ((x * 7 + y * 13) % 17) - 8
-            r = max(0, min(255, base[0] + delta))
-            g = max(0, min(255, base[1] + delta))
-            b = max(0, min(255, base[2] + delta))
-            draw.point((x, y), fill=(r, g, b, base[3]))
+            h = _hash2d(x, y, sum(ord(c) for c in name))
+            delta = (h % 17) - 8
+            if name == "grass_top":
+                if h > 210:
+                    delta += 14
+                elif h < 45:
+                    delta -= 14
+            elif name == "dirt":
+                if h > 225:
+                    delta -= 18
+                elif h < 30:
+                    delta += 12
+            elif name in ("stone", "coal_ore"):
+                band = ((x + y * 2) % 6 == 0)
+                delta = (delta // 2) + (8 if band else -4)
+            elif name == "oak_log_side":
+                groove = (x % 4 == 0)
+                delta = -18 if groove else ((h % 11) - 5)
+            elif name == "oak_leaves":
+                if h < 38:
+                    draw.point((x, y), fill=(0, 0, 0, 0))
+                    continue
+                delta = 16 if h > 195 else (-14 if h < 90 else (h % 9) - 4)
+            elif name == "sand":
+                ripple = ((y + (x // 4)) % 4 == 0)
+                delta = 10 if ripple else ((h % 9) - 4)
+            elif name == "water":
+                wave = ((x + y) % 5 == 0)
+                delta = 22 if wave else ((h % 7) - 3)
+            elif name == "planks":
+                seam = (y % 4 == 0) or (x == (8 if (y // 4) % 2 == 0 else 0))
+                delta = -32 if seam else ((h % 9) - 4)
+            elif name == "cobblestone":
+                mortar = (y in (0, 5, 10, 15)) or (x in (0, 7, 15) and y % 5 != 0)
+                delta = -28 if mortar else ((h % 13) - 6)
+
+            draw.point((x, y), fill=_shade(base, delta))
+
     if name == "grass_side":
-        draw.rectangle([0, 0, 15, 3], fill=PALETTE["grass_top"])
+        grass = PALETTE["grass_top"]
+        for x in range(16):
+            overhang = 3 + (_hash2d(x, 0, 91) % 3)
+            for y in range(overhang):
+                d = 10 if y == 0 else (-8 if y == overhang - 1 else 0)
+                draw.point((x, y), fill=_shade(grass, d))
+    elif name == "oak_log_top":
+        bark = (92, 62, 34, 255)
+        ring = (138, 102, 62, 255)
+        draw.rectangle([0, 0, 15, 15], outline=bark)
+        draw.rectangle([1, 1, 14, 14], outline=bark)
+        draw.rectangle([3, 3, 12, 12], outline=ring)
+        draw.rectangle([5, 5, 10, 10], outline=ring)
+        draw.rectangle([7, 7, 8, 8], fill=ring)
     elif name == "coal_ore":
-        for px, py in [(3, 4), (4, 4), (10, 9), (11, 10), (6, 12)]:
-            draw.point((px, py), fill=(24, 24, 28, 255))
+        clusters = [
+            (3, 3), (4, 3), (3, 4),
+            (10, 5), (11, 5), (11, 6),
+            (6, 10), (7, 10), (6, 11), (7, 11),
+            (12, 12), (13, 12),
+        ]
+        for px, py in clusters:
+            draw.point((px, py), fill=(26, 26, 32, 255))
     elif name == "camp_beacon_top":
-        draw.rectangle([4, 4, 11, 11], fill=(255, 246, 190, 255))
+        draw.rectangle([0, 0, 15, 15], outline=(112, 68, 32, 255))
+        draw.rectangle([3, 3, 12, 12], fill=(252, 224, 118, 255))
+        draw.rectangle([5, 5, 10, 10], fill=(255, 248, 206, 255))
+    elif name == "camp_beacon_side":
+        draw.rectangle([0, 0, 15, 15], outline=(104, 60, 28, 255))
+        draw.rectangle([5, 3, 10, 12], fill=(252, 214, 104, 255))
+        draw.rectangle([6, 4, 9, 11], fill=(255, 246, 196, 255))
+
     img.save(out_path)
 
 
-def make_sprite(out_path: Path, body_color: tuple[int, int, int, int], accent: tuple[int, int, int, int]) -> None:
+def make_hero_sprite(out_path: Path) -> None:
     img = Image.new("RGBA", (16, 24), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    draw.rectangle([4, 2, 11, 9], fill=accent)
-    draw.rectangle([3, 10, 12, 18], fill=body_color)
-    draw.rectangle([4, 19, 6, 23], fill=(50, 50, 60, 255))
-    draw.rectangle([9, 19, 11, 23], fill=(50, 50, 60, 255))
+    outline = (28, 24, 34, 255)
+    hair = (74, 46, 32, 255)
+    skin = (242, 202, 166, 255)
+    tunic = (58, 124, 208, 255)
+    tunic_hi = (92, 158, 236, 255)
+    belt = (128, 82, 42, 255)
+    boots = (52, 46, 58, 255)
+
+    # Head & hair
+    draw.rectangle([4, 1, 11, 9], fill=outline)
+    draw.rectangle([5, 2, 10, 4], fill=hair)
+    draw.rectangle([5, 5, 10, 8], fill=skin)
+    draw.point((6, 6), fill=outline)
+    draw.point((9, 6), fill=outline)
+
+    # Torso & tunic
+    draw.rectangle([3, 10, 12, 18], fill=outline)
+    draw.rectangle([4, 11, 11, 17], fill=tunic)
+    draw.rectangle([5, 11, 8, 14], fill=tunic_hi)
+    draw.rectangle([4, 15, 11, 16], fill=belt)
+
+    # Boots
+    draw.rectangle([4, 19, 6, 23], fill=boots)
+    draw.rectangle([9, 19, 11, 23], fill=boots)
+    img.save(out_path)
+
+
+def make_companion_sprite(out_path: Path) -> None:
+    img = Image.new("RGBA", (16, 24), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    outline = (24, 36, 32, 255)
+    cloak = (76, 186, 136, 255)
+    cloak_hi = (122, 224, 172, 255)
+    face = (248, 232, 164, 255)
+    boots = (44, 54, 52, 255)
+
+    # Ears
+    draw.rectangle([4, 2, 5, 4], fill=cloak)
+    draw.rectangle([10, 2, 11, 4], fill=cloak)
+    # Head
+    draw.rectangle([4, 4, 11, 10], fill=outline)
+    draw.rectangle([5, 5, 10, 9], fill=face)
+    draw.point((6, 7), fill=outline)
+    draw.point((9, 7), fill=outline)
+    # Body
+    draw.rectangle([3, 11, 12, 18], fill=outline)
+    draw.rectangle([4, 12, 11, 17], fill=cloak)
+    draw.rectangle([5, 12, 8, 15], fill=cloak_hi)
+    # Feet
+    draw.rectangle([4, 19, 6, 22], fill=boots)
+    draw.rectangle([9, 19, 11, 22], fill=boots)
     img.save(out_path)
 
 
@@ -78,8 +199,8 @@ def main() -> None:
         make_block_texture(name, out)
         textures.append({"name": name, "path": f"assets/textures/blocks/{name}.png", "size": [16, 16]})
 
-    make_sprite(SPRITE_DIR / "hero.png", (64, 128, 216, 255), (240, 200, 160, 255))
-    make_sprite(SPRITE_DIR / "companion.png", (96, 204, 148, 255), (250, 230, 140, 255))
+    make_hero_sprite(SPRITE_DIR / "hero.png")
+    make_companion_sprite(SPRITE_DIR / "companion.png")
 
     manifest = {
         "textures": textures,
