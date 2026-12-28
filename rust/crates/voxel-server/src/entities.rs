@@ -195,7 +195,8 @@ impl EntityManager {
             let Some(def) = registry.entity_by_id(&s.entity_key) else {
                 continue;
             };
-            let dim = DimensionId::parse(s.dimension.as_str()).unwrap_or_else(|_| DimensionId::overworld());
+            let dim = DimensionId::parse(s.dimension.as_str())
+                .unwrap_or_else(|_| DimensionId::overworld());
             max_id = max_id.max(s.id);
             if let Some(mid) = &s.marker_id {
                 if def.resolved_category() == EntityCategory::Npc {
@@ -247,7 +248,12 @@ impl EntityManager {
         self.entities.retain(|e| {
             registry
                 .entity_by_id(&e.entity_key)
-                .map(|d| matches!(d.resolved_category(), EntityCategory::Npc | EntityCategory::Companion | EntityCategory::Player))
+                .map(|d| {
+                    matches!(
+                        d.resolved_category(),
+                        EntityCategory::Npc | EntityCategory::Companion | EntityCategory::Player
+                    )
+                })
                 .unwrap_or(false)
         });
         before.saturating_sub(self.entities.len())
@@ -257,7 +263,11 @@ impl EntityManager {
         self.entities.iter().find(|e| e.id == id)
     }
 
-    pub fn snapshots(&self, registry: &GameDataRegistry, dimension: DimensionId) -> Vec<EntitySnapshot> {
+    pub fn snapshots(
+        &self,
+        registry: &GameDataRegistry,
+        dimension: DimensionId,
+    ) -> Vec<EntitySnapshot> {
         self.entities
             .iter()
             .filter(|e| e.dimension == dimension)
@@ -285,6 +295,7 @@ impl EntityManager {
             .collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn tick(
         &mut self,
         dt: f32,
@@ -308,12 +319,22 @@ impl EntityManager {
             }
         }
         if let Some(preset_def) = preset {
-            self.process_markers(dimension.clone(), registry, &preset_def.markers, world, &mut result);
+            self.process_markers(
+                dimension.clone(),
+                registry,
+                &preset_def.markers,
+                world,
+                &mut result,
+            );
         }
 
         // 2. Natural biome ecosystem spawning every 40 ticks
-        if tick_count % NATURAL_SPAWN_INTERVAL_TICKS == 0 {
-            let alive_in_dim = self.entities.iter().filter(|e| e.dimension == dimension).count();
+        if tick_count.is_multiple_of(NATURAL_SPAWN_INTERVAL_TICKS) {
+            let alive_in_dim = self
+                .entities
+                .iter()
+                .filter(|e| e.dimension == dimension)
+                .count();
             if alive_in_dim < MAX_ALIVE_ENTITIES {
                 self.try_natural_spawn(dimension.clone(), player_pos, registry, world, &mut result);
             }
@@ -460,7 +481,8 @@ impl EntityManager {
 
             // Step-up 1 block if blocked horizontally while on ground
             if (sweep.collided_x || sweep.collided_z) && (self.entities[i].on_ground || on_ground) {
-                let step_up = sweep_aabb(aabb, [0.0, 1.05, 0.0], |x, y, z| (world.is_solid)(x, y, z));
+                let step_up =
+                    sweep_aabb(aabb, [0.0, 1.05, 0.0], |x, y, z| (world.is_solid)(x, y, z));
                 if !step_up.collided_y {
                     let up_aabb = Aabb::new(
                         step_up.min,
@@ -561,8 +583,9 @@ impl EntityManager {
         }
         for marker in markers {
             match marker.kind {
-                MapMarkerKind::Npc | MapMarkerKind::MonsterNest | MapMarkerKind::CreatureHabitat => {
-                }
+                MapMarkerKind::Npc
+                | MapMarkerKind::MonsterNest
+                | MapMarkerKind::CreatureHabitat => {}
                 _ => continue,
             }
             let Some(entity_key) = marker.entity_key.as_deref() else {
@@ -575,7 +598,12 @@ impl EntityManager {
             }
 
             if marker.kind == MapMarkerKind::Npc {
-                if self.spawned_npc_markers.get(&marker.id).copied().unwrap_or(false) {
+                if self
+                    .spawned_npc_markers
+                    .get(&marker.id)
+                    .copied()
+                    .unwrap_or(false)
+                {
                     continue;
                 }
                 let already_exists = self
@@ -593,7 +621,14 @@ impl EntityManager {
                     .unwrap_or(64.0);
                 let pos = [marker.x as f32 + 0.5, y, marker.z as f32 + 0.5];
                 if self
-                    .spawn_entity(registry, entity_key, dimension.clone(), pos, Some(marker.id.clone()), Some(pos))
+                    .spawn_entity(
+                        registry,
+                        entity_key,
+                        dimension.clone(),
+                        pos,
+                        Some(marker.id.clone()),
+                        Some(pos),
+                    )
                     .is_some()
                 {
                     self.spawned_npc_markers.insert(marker.id.clone(), true);
@@ -634,7 +669,14 @@ impl EntityManager {
             let pos = [sx as f32 + 0.5, sy, sz as f32 + 0.5];
             let home = [marker.x as f32 + 0.5, sy, marker.z as f32 + 0.5];
             if self
-                .spawn_entity(registry, entity_key, dimension.clone(), pos, Some(marker.id.clone()), Some(home))
+                .spawn_entity(
+                    registry,
+                    entity_key,
+                    dimension.clone(),
+                    pos,
+                    Some(marker.id.clone()),
+                    Some(home),
+                )
                 .is_some()
             {
                 result.changed = true;
@@ -708,8 +750,14 @@ impl EntityManager {
         }
 
         let rules = chosen.spawn_rules.as_ref().unwrap();
-        let group_size = self.rng.range_u16(rules.min_group as u16, rules.max_group as u16) as usize;
-        let alive_in_dim = self.entities.iter().filter(|e| e.dimension == dimension).count();
+        let group_size =
+            self.rng
+                .range_u16(rules.min_group as u16, rules.max_group as u16) as usize;
+        let alive_in_dim = self
+            .entities
+            .iter()
+            .filter(|e| e.dimension == dimension)
+            .count();
         let to_spawn = group_size.min(MAX_ALIVE_ENTITIES.saturating_sub(alive_in_dim));
 
         for _ in 0..to_spawn {
@@ -723,7 +771,14 @@ impl EntityManager {
             };
             let pos = [ox as f32 + 0.5, oy, oz as f32 + 0.5];
             if self
-                .spawn_entity(registry, &chosen.key, dimension.clone(), pos, None, Some(pos))
+                .spawn_entity(
+                    registry,
+                    &chosen.key,
+                    dimension.clone(),
+                    pos,
+                    None,
+                    Some(pos),
+                )
                 .is_some()
             {
                 result.changed = true;
@@ -731,6 +786,7 @@ impl EntityManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn handle_player_attack(
         &mut self,
         dimension: DimensionId,

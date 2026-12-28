@@ -339,11 +339,9 @@ fn summon_command_spawns_entity_in_snapshot() {
     let reg = load_registry();
     let (client_tx, server_tx) = LocalTransport::pair();
     let mut srv = IntegratedServer::new(42, reg, Box::new(server_tx));
-    client_tx
-        .send(ClientPacket::Command(SimCommand::RunCommand {
-            line: "/summon meadow_slime 5.0 70.0 5.0".to_string(),
-        }))
-        ;
+    client_tx.send(ClientPacket::Command(SimCommand::RunCommand {
+        line: "/summon meadow_slime 5.0 70.0 5.0".to_string(),
+    }));
     srv.tick(0.05);
     let snap = srv.snapshot();
     assert!(
@@ -357,11 +355,9 @@ fn stone_sword_bonus_and_stone_golem_guaranteed_drop() {
     let reg = load_registry();
     let (client_tx, server_tx) = LocalTransport::pair();
     let mut srv = IntegratedServer::new(42, reg.clone(), Box::new(server_tx));
-    client_tx
-        .send(ClientPacket::Command(SimCommand::RunCommand {
-            line: "/give stone_sword 1".to_string(),
-        }))
-        ;
+    client_tx.send(ClientPacket::Command(SimCommand::RunCommand {
+        line: "/give stone_sword 1".to_string(),
+    }));
     srv.tick(0.05);
 
     let snap = srv.snapshot();
@@ -374,23 +370,19 @@ fn stone_sword_bonus_and_stone_golem_guaranteed_drop() {
                 .is_some_and(|k| k == "stone_sword" || k == "everyones_game:stone_sword")
         })
         .expect("stone_sword in hotbar");
-    client_tx
-        .send(ClientPacket::Command(SimCommand::SelectHotbar {
-            slot: sword_slot,
-        }))
-        ;
+    client_tx.send(ClientPacket::Command(SimCommand::SelectHotbar {
+        slot: sword_slot,
+    }));
 
     let px = srv.player_pos[0];
     let py = srv.player_pos[1];
     let pz = srv.player_pos[2];
-    client_tx
-        .send(ClientPacket::Command(SimCommand::SummonEntity {
-            entity_key: "stone_golem".to_string(),
-            x: px + 2.0,
-            y: py,
-            z: pz,
-        }))
-        ;
+    client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+        entity_key: "stone_golem".to_string(),
+        x: px + 2.0,
+        y: py,
+        z: pz,
+    }));
     srv.tick(0.05);
 
     let mut killed = false;
@@ -410,7 +402,10 @@ fn stone_sword_bonus_and_stone_golem_guaranteed_drop() {
         }));
         srv.tick(0.05);
         let s = srv.snapshot();
-        if s.recent_combat_events.iter().any(|e| e.kind == "entity_killed") {
+        if s.recent_combat_events
+            .iter()
+            .any(|e| e.kind == "entity_killed")
+        {
             killed = true;
         }
         if s.recent_combat_events.iter().any(|e| e.kind == "loot_drop") {
@@ -439,11 +434,9 @@ fn hostile_attack_respawns_player_keeping_inventory() {
     let reg = load_registry();
     let (client_tx, server_tx) = LocalTransport::pair();
     let mut srv = IntegratedServer::new(42, reg, Box::new(server_tx));
-    client_tx
-        .send(ClientPacket::Command(SimCommand::RunCommand {
-            line: "/give stone_sword 1".to_string(),
-        }))
-        ;
+    client_tx.send(ClientPacket::Command(SimCommand::RunCommand {
+        line: "/give stone_sword 1".to_string(),
+    }));
     srv.tick(0.05);
     srv.player_hp = 1.0;
 
@@ -457,14 +450,12 @@ fn hostile_attack_respawns_player_keeping_inventory() {
     let px = srv.player_pos[0];
     let py = srv.player_pos[1];
     let pz = srv.player_pos[2];
-    client_tx
-        .send(ClientPacket::Command(SimCommand::SummonEntity {
-            entity_key: "stone_golem".to_string(),
-            x: px + 0.5,
-            y: py,
-            z: pz,
-        }))
-        ;
+    client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+        entity_key: "stone_golem".to_string(),
+        x: px + 0.5,
+        y: py,
+        z: pz,
+    }));
 
     let mut respawned = false;
     for _ in 0..40 {
@@ -479,13 +470,17 @@ fn hostile_attack_respawns_player_keeping_inventory() {
             assert!(
                 s.inventory
                     .iter()
-                    .any(|i| i.item_key == "stone_sword" || i.item_key == "everyones_game:stone_sword"),
+                    .any(|i| i.item_key == "stone_sword"
+                        || i.item_key == "everyones_game:stone_sword"),
                 "inventory should be preserved on respawn"
             );
             break;
         }
     }
-    assert!(respawned, "player should respawn after fatal hostile attack");
+    assert!(
+        respawned,
+        "player should respawn after fatal hostile attack"
+    );
 }
 
 #[test]
@@ -497,14 +492,12 @@ fn npc_dialogue_opens_and_clears_on_distance() {
     let py = srv.player_pos[1];
     let pz = srv.player_pos[2];
 
-    client_tx
-        .send(ClientPacket::Command(SimCommand::SummonEntity {
-            entity_key: "village_elder".to_string(),
-            x: px + 2.0,
-            y: py,
-            z: pz,
-        }))
-        ;
+    client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+        entity_key: "village_elder".to_string(),
+        x: px + 2.0,
+        y: py,
+        z: pz,
+    }));
     srv.tick(0.05);
     let npc_id = srv
         .snapshot()
@@ -514,24 +507,20 @@ fn npc_dialogue_opens_and_clears_on_distance() {
         .expect("village_elder spawned")
         .id;
 
-    client_tx
-        .send(ClientPacket::Command(SimCommand::InteractEntity {
-            entity_id: npc_id,
-        }))
-        ;
+    client_tx.send(ClientPacket::Command(SimCommand::InteractEntity {
+        entity_id: npc_id,
+    }));
     srv.tick(0.05);
     assert!(
         srv.snapshot().active_dialogue.is_some(),
         "active_dialogue should be set when interacting within 5.5 blocks"
     );
 
-    client_tx
-        .send(ClientPacket::Command(SimCommand::SetPlayerPos {
-            x: px + 20.0,
-            y: py,
-            z: pz,
-        }))
-        ;
+    client_tx.send(ClientPacket::Command(SimCommand::SetPlayerPos {
+        x: px + 20.0,
+        y: py,
+        z: pz,
+    }));
     srv.tick(0.05);
     assert!(
         srv.snapshot().active_dialogue.is_none(),
@@ -545,37 +534,32 @@ fn save_and_reload_preserves_player_hp_and_entities() {
     let reg = load_registry();
     {
         let (client_tx, server_tx) = LocalTransport::pair();
-        let mut srv = IntegratedServer::new_with_storage(
-            42,
-            reg.clone(),
-            dir.clone(),
-            Box::new(server_tx),
-        );
+        let mut srv =
+            IntegratedServer::new_with_storage(42, reg.clone(), dir.clone(), Box::new(server_tx));
         srv.player_hp = 55.0;
         let px = srv.player_pos[0];
         let py = srv.player_pos[1];
         let pz = srv.player_pos[2];
-        client_tx
-            .send(ClientPacket::Command(SimCommand::SummonEntity {
-                entity_key: "meadow_slime".to_string(),
-                x: px + 3.0,
-                y: py,
-                z: pz,
-            }))
-            ;
+        client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+            entity_key: "meadow_slime".to_string(),
+            x: px + 3.0,
+            y: py,
+            z: pz,
+        }));
         srv.tick(0.05);
-        client_tx
-            .send(ClientPacket::Command(SimCommand::RunCommand {
-                line: "/save".to_string(),
-            }))
-            ;
+        client_tx.send(ClientPacket::Command(SimCommand::RunCommand {
+            line: "/save".to_string(),
+        }));
         srv.tick(0.05);
     }
 
     let (_client_tx2, server_tx2) = LocalTransport::pair();
     let srv2 = IntegratedServer::new_with_storage(42, reg, dir.clone(), Box::new(server_tx2));
     let snap = srv2.snapshot();
-    assert!((snap.player_hp - 55.0).abs() < 0.01, "player_hp should be restored");
+    assert!(
+        (snap.player_hp - 55.0).abs() < 0.01,
+        "player_hp should be restored"
+    );
     assert!(
         snap.entities.iter().any(|e| e.entity_key == "meadow_slime"),
         "saved entities should be restored"
@@ -595,14 +579,12 @@ fn twenty_four_entities_tick_under_five_ms() {
     let py = srv.player_pos[1];
     let pz = srv.player_pos[2];
     for i in 0..24 {
-        client_tx
-            .send(ClientPacket::Command(SimCommand::SummonEntity {
-                entity_key: "meadow_slime".to_string(),
-                x: px + (i % 6) as f32 * 2.0,
-                y: py,
-                z: pz + (i / 6) as f32 * 2.0,
-            }))
-            ;
+        client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+            entity_key: "meadow_slime".to_string(),
+            x: px + (i % 6) as f32 * 2.0,
+            y: py,
+            z: pz + (i / 6) as f32 * 2.0,
+        }));
     }
     srv.tick(0.05);
     let start = std::time::Instant::now();

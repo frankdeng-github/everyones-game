@@ -15,11 +15,14 @@ const CHUNK_SIZE: int = 16
 @export var terrain_shader: Shader = preload("res://shaders/voxel_terrain.gdshader")
 
 const CompanionVisualScript = preload("res://scripts/companions/companion_visual.gd")
+const EntityVisualScript = preload("res://scripts/entities/entity_visual.gd")
 
 var world_node: Node
 var _beacon_lights: Dictionary = {} # Vector3i -> OmniLight3D
 var _terrain_material: ShaderMaterial
 var _companions: Dictionary = {} # int -> CompanionVisual
+var _entities: Dictionary = {} # int -> EntityVisual
+var _entity_snapshots: Array = []
 var _tick_count: int = 0
 
 func _ready() -> void:
@@ -178,6 +181,30 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 				_companions[existing_id].queue_free()
 				_companions.erase(existing_id)
 
+	if parsed.has("entities") and typeof(parsed["entities"]) == TYPE_ARRAY:
+		_entity_snapshots = parsed["entities"]
+		var active_entity_ids: Dictionary = {}
+		for e in _entity_snapshots:
+			if typeof(e) != TYPE_DICTIONARY:
+				continue
+			if str(e.get("category", "")) == "player":
+				continue
+			var eid := int(e.get("id", 0))
+			active_entity_ids[eid] = true
+			var evis: Node3D
+			if _entities.has(eid):
+				evis = _entities[eid]
+			else:
+				evis = EntityVisualScript.new()
+				evis.name = "EntityVisual_%d" % eid
+				add_child(evis)
+				_entities[eid] = evis
+			evis.apply_snapshot(e)
+		for existing_eid in _entities.keys():
+			if not active_entity_ids.has(existing_eid):
+				_entities[existing_eid].queue_free()
+				_entities.erase(existing_eid)
+
 	if parsed.has("beacons") and typeof(parsed["beacons"]) == TYPE_ARRAY:
 		var active_keys: Dictionary = {}
 		for b in parsed["beacons"]:
@@ -212,3 +239,9 @@ func get_total_vertices() -> int:
 
 func get_beacon_light_count() -> int:
 	return _beacon_lights.size()
+
+func get_entity_visual_count() -> int:
+	return _entities.size()
+
+func get_entity_snapshot_list() -> Array:
+	return _entity_snapshots

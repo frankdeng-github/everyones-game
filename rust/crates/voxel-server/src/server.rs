@@ -472,14 +472,19 @@ impl IntegratedServer {
             };
             let ground_y_at = |x: i32, z: i32| -> Option<f32> {
                 let dw = dw_opt?;
-                let cpos = ChunkPos::new(x.div_euclid(CHUNK_SIZE_I32), 0, z.div_euclid(CHUNK_SIZE_I32));
-                let chunk = dw.chunks.get(&cpos)?;
+                let cx = x.div_euclid(CHUNK_SIZE_I32);
+                let cz = z.div_euclid(CHUNK_SIZE_I32);
                 let lx = x.rem_euclid(CHUNK_SIZE_I32) as usize;
                 let lz = z.rem_euclid(CHUNK_SIZE_I32) as usize;
-                for y in (1..255).rev() {
-                    let bid = chunk.get(lx, y, lz);
-                    if registry.block(bid).is_some_and(|b| b.solid) {
-                        return Some((y + 1) as f32);
+                for cy in (-1..=2).rev() {
+                    let Some(chunk) = dw.chunks.get(&ChunkPos::new(cx, cy, cz)) else {
+                        continue;
+                    };
+                    for ly in (0..CHUNK_SIZE_I32).rev() {
+                        let bid = chunk.get(lx, ly as usize, lz);
+                        if registry.block(bid).is_some_and(|b| b.solid) {
+                            return Some((cy * CHUNK_SIZE_I32 + ly + 1) as f32);
+                        }
                     }
                 }
                 None
@@ -637,7 +642,9 @@ impl IntegratedServer {
             inventory,
             companion: first_comp,
             companions: self.companions.iter().map(|c| c.snapshot()).collect(),
-            entities: self.entities.snapshots(&self.registry, self.active_dimension.clone()),
+            entities: self
+                .entities
+                .snapshots(&self.registry, self.active_dimension.clone()),
             recent_combat_events: self.recent_combat_events.clone(),
             active_dialogue: self.active_dialogue.clone(),
             beacons,
@@ -1001,8 +1008,11 @@ impl IntegratedServer {
                 }
             }
             ParsedCommand::Summon { entity_key, pos } => {
-                let spawn_p =
-                    pos.unwrap_or([self.player_pos[0] + 2.0, self.player_pos[1], self.player_pos[2]]);
+                let spawn_p = pos.unwrap_or([
+                    self.player_pos[0] + 2.0,
+                    self.player_pos[1],
+                    self.player_pos[2],
+                ]);
                 if let Some(id) = self.entities.spawn_entity(
                     &self.registry,
                     &entity_key,
