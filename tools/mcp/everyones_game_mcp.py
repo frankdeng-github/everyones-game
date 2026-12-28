@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Stdlib-only JSON-RPC 2.0 stdio MCP Server for Everyone's Game.
+
+Supports both Content-Length framed (LSP/MCP) and newline-delimited JSON-RPC
+messages on stdin/stdout, and exposes 22 tools across Content, Art/CreateArt,
+and Godot Editor/Headless bridges.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = REPO_ROOT / "data"
+CREATE_ART_BRIDGE = REPO_ROOT / "tools" / "assets" / "create_art_bridge.py"
+GODOT_BRIDGE_HOST = "127.0.0.1"
+GODOT_BRIDGE_PORT = 18085
+PROTOCOL_VERSION = "2024-11-05"
+SERVER_INFO = {"name": "everyones-game", "version": "0.1.0"}
+
+
+def _read_json_file(path: Path, default: Any) -> Any:
+    if not path.exists():
+        return default
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_json_file(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str = "id") -> dict[str, Any]:
+    path = DATA_DIR / filename
+    data = _read_json_file(path, [])
+    entry_id = entry.get(key_field)
+    if not entry_id:
+        raise ValueError(f"Missing required field '{key_field}'")
+
+    if isinstance(data, list):
+        for idx, item in enumerate(data):
+            if isinstance(item, dict) and item.get(key_field) == entry_id:
+                data[idx] = {**item, **entry}
+                _write_json_file(path, data)
+                return {"ok": True, "action": "updated", "file": str(path.relative_to(REPO_ROOT)), "id": entry_id}
+        data.append(entry)
+        _write_json_file(path, data)
+        return {"ok": True, "action": "inserted", "file": str(path.relative_to(REPO_ROOT)), "id": entry_id}
+
+    if isinstance(data, dict):
+        action = "updated" if entry_id in data else "inserted"
+        existing = data.get(entry_id, {})
+        data[entry_id] = {**existing, **entry} if isinstance(existing, dict) else entry
+        _write_json_file(path, data)
+        return {"ok": True, "action": action, "file": str(path.relative_to(REPO_ROOT)), "id": entry_id}
+
+    raise ValueError(f"Unsupported JSON container in {filename}")
+
+
+def _tool_eg_get_catalog(args: dict[str, Any]) -> dict[str, Any]:
+    kind = args.get("kind", "all")
+    files = {
+        "blocks": DATA_DIR / "blocks.json",
+        "items": DATA_DIR / "items.json",
+        "recipes": DATA_DIR / "recipes.json",
+        "entities": DATA_DIR / "entities.json",
+        "biomes": DATA_DIR / "biomes.json",
+    }
+    if kind == "all":
+        return {"ok": True, "catalog": {k: _read_json_file(p, []) for k, p in files.items()}}
+    if kind in files:
+        return {"ok": True, "kind": kind, "data": _read_json_file(files[kind], [])}
+    return {"ok": False, "error": f"Unknown catalog kind: {kind}"}
+
+
+def _tool_eg_upsert_named_file(subdir: str, args: dict[str, Any]) -> dict[str, Any]:
+    entry_id = str(args.get("id", "")).strip()
+    if not entry_id:
+        return {"ok": False, "error": "Missing required 'id'"}
+    payload = args.get("data", args)
+    target = DATA_DIR / subdir / f"{entry_id}.json"
+    action = "updated" if target.exists() else "inserted"
+    _write_json_file(target, payload)
+    return {"ok": True, "action": action, "file": str(target.relative_to(REPO_ROOT)), "id": entry_id}
+
+
+def _tool_eg_run_verify(args: dict[str, Any]) -> dict[str, Any]:
+    full = bool(args.get("full", False))
+    cmd = ["./scripts/verify.sh", "--full"] if full else [sys.executable, "scripts/verify.py", "--fast"]
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=300)
+    return {
+        "ok": proc.returncode == 0,
+        "returncode": proc.returncode,
+        "stdout": proc.stdout[-4000:],
+        "stderr": proc.stderr[-2000:],
+    }
+
+
+def _run_create_art_bridge(subcommand: str, extra_args: list[str] | None = None) -> dict[str, Any]:
+    if not CREATE_ART_BRIDGE.exists():
+        return {"ok": False, "error": f"Missing {CREATE_ART_BRIDGE.relative_to(REPO_ROOT)}"}
+    cmd = [sys.executable, str(CREATE_ART_BRIDGE), subcommand, *(extra_args or [])]
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=180)
+    out = proc.stdout.strip()
+    parsed: Any = None
+    if out:
+        try:
+            parsed = json.loads(out)
+        except json.JSONDecodeError:
+            parsed = out
+    return {
+        "ok": proc.returncode == 0,
+        "returncode": proc.returncode,
+        "result": parsed,
+        "stderr": proc.stderr.strip(),
+    }
+
+
+def _godot_tcp_request(op: str, args: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    payload = json.dumps({"op": op, "args": args or {}}) + "\n"
+    try:
+        with socket.create_connection((GODOT_BRIDGE_HOST, GODOT_BRIDGE_PORT), timeout=2.5) as sock:
+            sock.sendall(payload.encode("utf-8"))
+            buf = b""
+            while b"\n" not in buf:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+            line = buf.decode("utf-8", errors="replace").strip()
+            if not line:
+                return {"ok": False, "error": "empty_response_from_godot_bridge"}
+            return json.loads(line)
+    except OSError:
+        return None
+
+
+def _godot_headless_inspect() -> dict[str, Any]:
+    flatpak = shutil.which("flatpak")
+    if not flatpak:
+        return {"ok": False, "error": "godot_bridge_unreachable_and_flatpak_missing"}
+    cmd = [
+        flatpak,
+        "run",
+        "org.godotengine.Godot",
+        "--headless",
+        "--path",
+        str(REPO_ROOT / "godot"),
+        "--script",
+        "res://addons/eg_mcp_bridge/headless_inspect.gd",
+    ]
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
+    for line in reversed(proc.stdout.splitlines()):
+        line = line.strip()
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                return json.loads(line)
+            except json.JSONDecodeError:
+                pass
+    return {
+        "ok": False,
+        "error": "headless_inspect_failed",
+        "returncode": proc.returncode,
+        "stderr": proc.stderr[-1000:],
+    }
+
+
+def _godot_call(op: str, args: dict[str, Any] | None = None, *, headless_fallback: bool = False) -> dict[str, Any]:
+    resp = _godot_tcp_request(op, args)
+    if resp is not None:
+        return resp
+    if headless_fallback and op == "scene_tree":
+        return _godot_headless_inspect()
+    if headless_fallback and op == "status":
+        return {"ok": True, "mode": "headless_fallback", "bridge_connected": False}
+    return {"ok": False, "error": f"Godot EditorPlugin bridge not reachable on {GODOT_BRIDGE_HOST}:{GODOT_BRIDGE_PORT}"}
+
+
+TOOL_SPECS: list[dict[str, Any]] = [
+    {"name": "eg_get_catalog", "description": "Read game data catalogs (blocks, items, recipes, entities, biomes, or all).", "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "default": "all"}}}},
+    {"name": "eg_upsert_block", "description": "Insert or update a block definition in data/blocks.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "eg_upsert_item", "description": "Insert or update an item definition in data/items.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "eg_upsert_recipe", "description": "Insert or update a recipe definition in data/recipes.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "eg_upsert_entity", "description": "Insert or update an entity definition in data/entities.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "eg_upsert_biome", "description": "Insert or update a biome definition in data/biomes.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "eg_upsert_map", "description": "Insert or update a map definition in data/maps/<id>.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "data": {"type": "object"}}, "required": ["id"]}},
+    {"name": "eg_upsert_structure", "description": "Insert or update a structure definition in data/structures/<id>.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "data": {"type": "object"}}, "required": ["id"]}},
+    {"name": "eg_run_verify", "description": "Run project verification (scripts/verify.py --fast or scripts/verify.sh --full).", "inputSchema": {"type": "object", "properties": {"full": {"type": "boolean", "default": False}}}},
+    {"name": "art_scan_gaps", "description": "Scan assets/manifest.json for missing or outdated art assets via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "art_enqueue_create_art", "description": "Enqueue missing art jobs to CreateArt via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}}}},
+    {"name": "art_sync_create_art", "description": "Sync completed CreateArt outputs into repo assets via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "art_generate_via_gateway", "description": "Generate an art asset directly via CreateArt gateway in create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "prompt": {"type": "string"}}}},
+    {"name": "godot_get_status", "description": "Get Godot EditorPlugin bridge status (with headless fallback).", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "godot_get_scene_tree", "description": "Get current Godot scene tree (with headless Flatpak fallback).", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "godot_get_runtime_errors", "description": "Get recorded Godot EditorPlugin runtime errors.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "godot_add_node", "description": "Add a node to the currently edited Godot scene.", "inputSchema": {"type": "object", "properties": {"parent_path": {"type": "string"}, "node_type": {"type": "string"}, "node_name": {"type": "string"}}, "required": ["node_type", "node_name"]}},
+    {"name": "godot_update_node_properties", "description": "Update properties on a node in the currently edited Godot scene.", "inputSchema": {"type": "object", "properties": {"node_path": {"type": "string"}, "properties": {"type": "object"}}, "required": ["node_path", "properties"]}},
+    {"name": "godot_delete_node", "description": "Delete a node from the currently edited Godot scene.", "inputSchema": {"type": "object", "properties": {"node_path": {"type": "string"}}, "required": ["node_path"]}},
+    {"name": "godot_save_scene", "description": "Save the currently edited Godot scene.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "godot_reimport_assets", "description": "Trigger Godot EditorFileSystem reimport or scan.", "inputSchema": {"type": "object", "properties": {"paths": {"type": "array", "items": {"type": "string"}}}}},
+    {"name": "godot_capture_screenshot", "description": "Capture a 3D viewport screenshot into outputs/godot-captures/.", "inputSchema": {"type": "object", "properties": {"filename": {"type": "string", "default": "editor_capture.png"}}}},
+]
+
+
+def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    if name == "eg_get_catalog":
+        return _tool_eg_get_catalog(args)
+    if name == "eg_upsert_block":
+        return _upsert_catalog_entry("blocks.json", args)
+    if name == "eg_upsert_item":
+        return _upsert_catalog_entry("items.json", args)
+    if name == "eg_upsert_recipe":
+        return _upsert_catalog_entry("recipes.json", args)
+    if name == "eg_upsert_entity":
+        return _upsert_catalog_entry("entities.json", args)
+    if name == "eg_upsert_biome":
+        return _upsert_catalog_entry("biomes.json", args)
+    if name == "eg_upsert_map":
+        return _tool_eg_upsert_named_file("maps", args)
+    if name == "eg_upsert_structure":
+        return _tool_eg_upsert_named_file("structures", args)
+    if name == "eg_run_verify":
+        return _tool_eg_run_verify(args)
+
+    if name == "art_scan_gaps":
+        return _run_create_art_bridge("scan-gaps")
+    if name == "art_enqueue_create_art":
+        extra = ["--asset-id", str(args["asset_id"])] if args.get("asset_id") else []
+        return _run_create_art_bridge("enqueue", extra)
+    if name == "art_sync_create_art":
+        return _run_create_art_bridge("sync")
+    if name == "art_generate_via_gateway":
+        extra: list[str] = []
+        if args.get("asset_id"):
+            extra.extend(["--asset-id", str(args["asset_id"])])
+        if args.get("prompt"):
+            extra.extend(["--prompt", str(args["prompt"])])
+        return _run_create_art_bridge("generate", extra)
+
+    if name == "godot_get_status":
+        return _godot_call("status", headless_fallback=True)
+    if name == "godot_get_scene_tree":
+        return _godot_call("scene_tree", headless_fallback=True)
+    if name == "godot_get_runtime_errors":
+        return _godot_call("errors")
+    if name == "godot_add_node":
+        return _godot_call("add_node", args)
+    if name == "godot_update_node_properties":
+        return _godot_call("update_node", args)
+    if name == "godot_delete_node":
+        return _godot_call("delete_node", args)
+    if name == "godot_save_scene":
+        return _godot_call("save_scene")
+    if name == "godot_reimport_assets":
+        return _godot_call("reimport", args)
+    if name == "godot_capture_screenshot":
+        return _godot_call("screenshot", args)
+
+    return {"ok": False, "error": f"Unknown tool: {name}"}
+
+
+def handle_rpc_request(req: dict[str, Any]) -> dict[str, Any] | None:
+    req_id = req.get("id")
+    method = req.get("method", "")
+    params = req.get("params") or {}
+
+    if method == "notifications/initialized":
+        return None
+
+    if method == "initialize":
+        result = {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": SERVER_INFO,
+        }
+        return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOL_SPECS}}
+
+    if method == "tools/call":
+        tool_name = params.get("name", "")
+        tool_args = params.get("arguments") or {}
+        try:
+            payload = dispatch_tool(tool_name, tool_args)
+            is_error = not bool(payload.get("ok", True))
+        except Exception as exc:  # noqa: BLE001
+            payload = {"ok": False, "error": str(exc)}
+            is_error = True
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                "isError": is_error,
+            },
+        }
+
+    if req_id is None:
+        return None
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+
+def _read_message(stream: Any) -> tuple[dict[str, Any] | None, str]:
+    while True:
+        raw_line = stream.readline()
+        if not raw_line:
+            return None, "newline"
+        line = raw_line.decode("utf-8", errors="replace").strip()
+        if not line:
+            continue
+        if line.lower().startswith("content-length:"):
+            length = int(line.split(":", 1)[1].strip())
+            while True:
+                hdr = stream.readline()
+                if not hdr or hdr in (b"\r\n", b"\n"):
+                    break
+            body = stream.read(length)
+            return json.loads(body.decode("utf-8")), "content-length"
+        return json.loads(line), "newline"
+
+
+def _write_message(stream: Any, payload: dict[str, Any], framing: str) -> None:
+    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    if framing == "content-length":
+        header = f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii")
+        stream.write(header + encoded)
+    else:
+        stream.write(encoded + b"\n")
+    stream.flush()
+
+
+def main() -> int:
+    stdin = sys.stdin.buffer
+    stdout = sys.stdout.buffer
+    while True:
+        try:
+            req, framing = _read_message(stdin)
+        except Exception as exc:  # noqa: BLE001
+            _write_message(
+                stdout,
+                {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}},
+                "newline",
+            )
+            continue
+        if req is None:
+            break
+        resp = handle_rpc_request(req)
+        if resp is not None:
+            _write_message(stdout, resp, framing)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
