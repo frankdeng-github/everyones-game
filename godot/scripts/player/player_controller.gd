@@ -4,6 +4,7 @@ class_name PlayerController
 signal camera_mode_changed(is_first_person: bool)
 signal hotbar_selected(slot_index: int)
 signal craft_toggled
+signal world_saved
 
 const MOVE_SPEED: float = 6.5
 const JUMP_VELOCITY: float = 6.2
@@ -15,9 +16,7 @@ const REACH_DISTANCE: float = 5.5
 
 var is_first_person: bool = false
 var selected_hotbar_index: int = 0
-var hotbar_items: Array[String] = [
-	"dirt", "stone", "cobblestone", "oak_log", "planks", "sand", "camp_beacon", "dirt", "stone"
-]
+var hotbar_items: Array[String] = ["", "", "", "", "", "", "", "", ""]
 
 var _yaw: float = 0.0
 var _pitch: float = deg_to_rad(THIRD_PERSON_PITCH_DEG)
@@ -27,6 +26,7 @@ var _hero_sprite: Sprite3D
 var _voxel_cursor: Node3D
 var _world_node: Node
 var _walk_time: float = 0.0
+var _last_synced_pos: Vector3 = Vector3.INF
 
 func _ready() -> void:
 	_setup_collision()
@@ -35,6 +35,8 @@ func _ready() -> void:
 	_voxel_cursor = get_node_or_null("../VoxelCursor")
 	_build_cursor_wireframe()
 	_world_node = get_node_or_null("../PixelRealmWorld")
+	if _world_node != null and _world_node.has_signal("snapshot_updated"):
+		_world_node.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_apply_camera_mode()
 	call_deferred("_snap_to_surface")
@@ -43,17 +45,29 @@ func _snap_to_surface() -> void:
 	if _world_node != null and _world_node.has_method("get_surface_height"):
 		var sy: int = _world_node.get_surface_height(int(floor(global_position.x)), int(floor(global_position.z)))
 		global_position.y = float(sy) + 1.5
+	_sync_player_pos_to_sim(true)
 	_sync_hotbar_from_snapshot()
 
 func _sync_hotbar_from_snapshot() -> void:
 	if _world_node == null or not _world_node.has_method("get_snapshot_json"):
 		return
-	var parsed = JSON.parse_string(_world_node.get_snapshot_json())
-	if typeof(parsed) == TYPE_DICTIONARY and parsed.has("hotbar") and typeof(parsed["hotbar"]) == TYPE_ARRAY:
-		var hb: Array = parsed["hotbar"]
-		for i in range(min(9, hb.size())):
-			if typeof(hb[i]) == TYPE_DICTIONARY and hb[i].has("item_key"):
-				hotbar_items[i] = str(hb[i]["item_key"])
+	_apply_hotbar_from_json(_world_node.get_snapshot_json())
+
+func _on_snapshot_updated(snapshot_json: String) -> void:
+	_apply_hotbar_from_json(snapshot_json)
+
+func _apply_hotbar_from_json(snapshot_json: String) -> void:
+	var parsed = JSON.parse_string(snapshot_json)
+	if typeof(parsed) != TYPE_DICTIONARY or not parsed.has("hotbar") or typeof(parsed["hotbar"]) != TYPE_ARRAY:
+		return
+	var hb: Array = parsed["hotbar"]
+	for i in range(9):
+		hotbar_items[i] = ""
+		if i < hb.size() and typeof(hb[i]) == TYPE_DICTIONARY:
+			var raw_key = hb[i].get("item_key", null)
+			var count := int(hb[i].get("count", 0))
+			if typeof(raw_key) == TYPE_STRING and not raw_key.is_empty() and count > 0:
+				hotbar_items[i] = raw_key
 
 func _setup_collision() -> void:
 	if get_node_or_null("CollisionShape3D") == null:
@@ -148,17 +162,21 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event.is_action_pressed("save_world"):
 		if _world_node != null and _world_node.has_method("save_all_dirty"):
-			_world_node.save_all_dirty()
+			if _world_node.save_all_dirty():
+				world_saved.emit()
 
 	for i in range(9):
 		if event.is_action_pressed("hotbar_%d" % (i + 1)):
 			selected_hotbar_index = i
 			hotbar_selected.emit(i)
+			if _world_node != null and _world_node.has_method("send_command_json"):
+				_world_node.send_command_json(JSON.stringify({"type": "select_hotbar", "slot": i}))
 
-	if event.is_action_pressed("dig"):
-		_send_voxel_action(true)
-	elif event.is_action_pressed("place"):
-		_send_voxel_action(false)
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if event.is_action_pressed("dig"):
+			_send_voxel_action(true)
+		elif event.is_action_pressed("place"):
+			_send_voxel_action(false)
 
 func _apply_camera_mode() -> void:
 	if _spring_arm == null:
@@ -196,25 +214,45 @@ func _physics_process(delta: float) -> void:
 		_hero_sprite.position.y = 0.66 + abs(sin(_walk_time)) * 0.07
 		if abs(input_dir.x) > 0.1:
 			_hero_sprite.flip_h = input_dir.x < 0.0
-		_send_move_command(move_dir * MOVE_SPEED * delta)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, MOVE_SPEED)
 		velocity.z = move_toward(velocity.z, 0.0, MOVE_SPEED)
 		_hero_sprite.position.y = 0.66
 
 	move_and_slide()
+	_sync_player_pos_to_sim(false)
 	_update_voxel_cursor()
+
+func _sync_player_pos_to_sim(force: bool) -> void:
+	if _world_node == null or not _world_node.has_method("send_command_json"):
+		return
+	if force or global_position.distance_squared_to(_last_synced_pos) > 0.0025:
+		_last_synced_pos = global_position
+		_world_node.send_command_json(JSON.stringify({
+			"type": "set_player_pos",
+			"x": global_position.x,
+			"y": global_position.y,
+			"z": global_position.z
+		}))
 
 func _get_target_voxel() -> Dictionary:
 	if _camera == null or _world_node == null:
 		return {}
 	var origin := _camera.global_position
 	var dir := -_camera.global_transform.basis.z.normalized()
+	var eye_pos := _spring_arm.global_position if _spring_arm != null else global_position + Vector3(0, 1.35, 0)
+	var ray_dist := origin.distance_to(eye_pos) + REACH_DISTANCE
 	if _world_node.has_method("raycast_voxel"):
-		var hit: Dictionary = _world_node.raycast_voxel(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, REACH_DISTANCE)
+		var hit: Dictionary = _world_node.raycast_voxel(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, ray_dist)
 		if hit.get("hit", false):
+			var hx := int(hit.get("x", 0))
+			var hy := int(hit.get("y", 0))
+			var hz := int(hit.get("z", 0))
+			var hit_center := Vector3(float(hx) + 0.5, float(hy) + 0.5, float(hz) + 0.5)
+			if hit_center.distance_to(eye_pos) > REACH_DISTANCE + 1.0:
+				return {}
 			return {
-				"pos": Vector3i(int(hit.get("x", 0)), int(hit.get("y", 0)), int(hit.get("z", 0))),
+				"pos": Vector3i(hx, hy, hz),
 				"place_pos": Vector3i(int(hit.get("place_x", 0)), int(hit.get("place_y", 0)), int(hit.get("place_z", 0)))
 			}
 	return {}
@@ -248,4 +286,6 @@ func _send_voxel_action(is_dig: bool) -> void:
 	else:
 		var p: Vector3i = hit["place_pos"]
 		var item_key := hotbar_items[clamp(selected_hotbar_index, 0, hotbar_items.size() - 1)]
+		if item_key.is_empty():
+			return
 		_world_node.send_command_json(JSON.stringify({"type": "place_block", "x": p.x, "y": p.y, "z": p.z, "item_key": item_key}))

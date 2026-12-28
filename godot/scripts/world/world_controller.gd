@@ -9,22 +9,22 @@ const CHUNK_SIZE: int = 16
 @export var world_seed: int = 42
 @export var data_dir: String = "res://../data"
 @export var manifest_path: String = "res://../assets/manifest.json"
+@export var save_dir: String = "user://saves/default"
+@export var use_storage: bool = true
 @export var terrain_shader: Shader = preload("res://shaders/voxel_terrain.gdshader")
 
 const CompanionVisualScript = preload("res://scripts/companions/companion_visual.gd")
 
 var world_node: Node
-var _chunk_meshes: Dictionary = {} # Vector3i -> MeshInstance3D
 var _beacon_lights: Dictionary = {} # Vector3i -> OmniLight3D
 var _terrain_material: ShaderMaterial
-var _companion: Node3D
+var _companions: Dictionary = {} # int -> CompanionVisual
 var _tick_count: int = 0
-var _total_vertices: int = 0
 
 func _ready() -> void:
 	_setup_material()
 	_setup_world_node()
-	_setup_companion()
+	call_deferred("_sync_initial_snapshot")
 	world_ready.emit()
 
 func _setup_material() -> void:
@@ -81,88 +81,58 @@ func _setup_world_node() -> void:
 	world_node = get_node_or_null("../PixelRealmWorld")
 	if world_node == null:
 		return
-	if world_node.has_signal("chunk_dirty"):
-		world_node.connect("chunk_dirty", Callable(self, "_on_chunk_dirty"))
 	if world_node.has_signal("snapshot_updated"):
 		world_node.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 	if world_node.has_signal("sim_error"):
 		world_node.connect("sim_error", Callable(self, "_on_sim_error"))
 	if world_node.has_method("set_chunk_material") and _terrain_material != null:
 		world_node.set_chunk_material(_terrain_material)
-	if world_node.has_method("init_world"):
+
+	var env_save := OS.get_environment("PIXELREALM_SAVE_DIR")
+	var target_save := env_save if not env_save.is_empty() else save_dir
+	var is_default_headless := DisplayServer.get_name() == "headless" and env_save.is_empty() and save_dir == "user://saves/default"
+	if use_storage and not target_save.is_empty() and not is_default_headless and world_node.has_method("init_world_with_storage"):
+		var abs_save := ProjectSettings.globalize_path(target_save)
+		DirAccess.make_dir_recursive_absolute(abs_save)
+		world_node.init_world_with_storage(ProjectSettings.globalize_path(data_dir), world_seed, abs_save)
+	elif world_node.has_method("init_world"):
 		world_node.init_world(ProjectSettings.globalize_path(data_dir), world_seed)
 
-func _setup_companion() -> void:
-	_companion = CompanionVisualScript.new()
-	_companion.name = "CompanionVisual"
-	add_child(_companion)
+func _sync_initial_snapshot() -> void:
+	if world_node != null and world_node.has_method("get_snapshot_json"):
+		_on_snapshot_updated(world_node.get_snapshot_json())
 
 func _process(_delta: float) -> void:
 	if world_node != null:
 		_tick_count += 1
 		telemetry_updated.emit(get_chunk_count(), get_total_vertices(), _tick_count)
 
-func _on_chunk_dirty(cx: int, cy: int, cz: int) -> void:
-	if world_node == null or not world_node.has_method("get_chunk_mesh_dict"):
-		return
-	var key := Vector3i(cx, cy, cz)
-	var mesh_dict: Dictionary = world_node.get_chunk_mesh_dict(cx, cy, cz)
-	var positions: PackedVector3Array = mesh_dict.get("positions", PackedVector3Array())
-	var indices: PackedInt32Array = mesh_dict.get("indices", PackedInt32Array())
-
-	if positions.is_empty() or indices.is_empty():
-		if _chunk_meshes.has(key):
-			var old_mi: MeshInstance3D = _chunk_meshes[key]
-			old_mi.queue_free()
-			_chunk_meshes.erase(key)
-		_recount_vertices()
-		return
-
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = positions
-	arrays[Mesh.ARRAY_NORMAL] = mesh_dict.get("normals", PackedVector3Array())
-	arrays[Mesh.ARRAY_TEX_UV] = mesh_dict.get("uvs", PackedVector2Array())
-	arrays[Mesh.ARRAY_TEX_UV2] = mesh_dict.get("uv2s", PackedVector2Array())
-	if mesh_dict.has("colors"):
-		arrays[Mesh.ARRAY_COLOR] = mesh_dict["colors"]
-	arrays[Mesh.ARRAY_INDEX] = indices
-
-	var arr_mesh := ArrayMesh.new()
-	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	arr_mesh.surface_set_material(0, _terrain_material)
-
-	var mi: MeshInstance3D
-	if _chunk_meshes.has(key):
-		mi = _chunk_meshes[key]
-	else:
-		mi = MeshInstance3D.new()
-		mi.name = "Chunk_%d_%d_%d" % [cx, cy, cz]
-		mi.position = Vector3(cx * CHUNK_SIZE, cy * CHUNK_SIZE, cz * CHUNK_SIZE)
-		add_child(mi)
-		_chunk_meshes[key] = mi
-	mi.mesh = arr_mesh
-	_recount_vertices()
-
-func _recount_vertices() -> void:
-	var total := 0
-	for mi in _chunk_meshes.values():
-		if mi.mesh != null and mi.mesh.get_surface_count() > 0:
-			var arr: Array = mi.mesh.surface_get_arrays(0)
-			if arr.size() > Mesh.ARRAY_VERTEX and arr[Mesh.ARRAY_VERTEX] != null:
-				total += (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
-	_total_vertices = total
-
 func _on_snapshot_updated(snapshot_json: String) -> void:
 	var parsed = JSON.parse_string(snapshot_json)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
-	if parsed.has("companion") and typeof(parsed["companion"]) == TYPE_DICTIONARY:
-		var c: Dictionary = parsed["companion"]
-		var pos := Vector3(float(c.get("x", 0.0)), float(c.get("y", 0.0)), float(c.get("z", 0.0)))
-		var mode := str(c.get("mode", "follow"))
-		if _companion != null:
-			_companion.apply_state(pos, mode)
+	if parsed.has("companions") and typeof(parsed["companions"]) == TYPE_ARRAY:
+		var active_ids: Dictionary = {}
+		for c in parsed["companions"]:
+			if typeof(c) != TYPE_DICTIONARY:
+				continue
+			var cid := int(c.get("id", 0))
+			active_ids[cid] = true
+			var pos := Vector3(float(c.get("x", 0.0)), float(c.get("y", 0.0)), float(c.get("z", 0.0)))
+			var mode := str(c.get("state", c.get("mode", "idle")))
+			var vis: Node3D
+			if _companions.has(cid):
+				vis = _companions[cid]
+			else:
+				vis = CompanionVisualScript.new()
+				vis.name = "CompanionVisual_%d" % cid
+				add_child(vis)
+				_companions[cid] = vis
+			vis.apply_state(pos, mode)
+		for existing_id in _companions.keys():
+			if not active_ids.has(existing_id):
+				_companions[existing_id].queue_free()
+				_companions.erase(existing_id)
 
 	if parsed.has("beacons") and typeof(parsed["beacons"]) == TYPE_ARRAY:
 		var active_keys: Dictionary = {}
@@ -189,9 +159,9 @@ func _on_sim_error(message: String) -> void:
 func get_chunk_count() -> int:
 	if world_node != null and world_node.has_method("get_chunk_count"):
 		return world_node.get_chunk_count()
-	return _chunk_meshes.size()
+	return 0
 
 func get_total_vertices() -> int:
 	if world_node != null and world_node.has_method("get_total_vertices"):
 		return world_node.get_total_vertices()
-	return _total_vertices
+	return 0
