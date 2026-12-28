@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use crate::registry::DataError;
+use crate::resource_id::ResourceId;
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlockTextures {
@@ -68,4 +71,34 @@ pub struct EntityDef {
     pub move_speed: f32,
     pub width: f32,
     pub height: f32,
+}
+
+impl BlockDef {
+    pub fn resource_id(&self) -> Result<ResourceId, DataError> {
+        ResourceId::parse(&self.key)
+    }
+}
+
+impl ItemDef {
+    pub fn resource_id(&self) -> Result<ResourceId, DataError> {
+        ResourceId::parse(&self.key)
+    }
+}
+
+impl RecipeDef {
+    pub fn resource_id(&self) -> Result<ResourceId, DataError> {
+        ResourceId::parse(&self.key)
+    }
+}
+
+impl BiomeDef {
+    pub fn resource_id(&self) -> Result<ResourceId, DataError> {
+        ResourceId::parse(&self.key)
+    }
+}
+
+impl EntityDef {
+    pub fn resource_id(&self) -> Result<ResourceId, DataError> {
+        ResourceId::parse(&self.key)
+    }
 }

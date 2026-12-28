@@ -1,0 +1,23 @@
+[
+  {
+    "tag": "everyones_game:logs",
+    "values": ["everyones_game:oak_log"]
+  },
+  {
+    "tag": "everyones_game:building_blocks",
+    "values": [
+      "everyones_game:dirt",
+      "everyones_game:stone",
+      "everyones_game:cobblestone",
+      "everyones_game:planks",
+      "everyones_game:sand"
+    ]
+  },
+  {
+    "tag": "everyones_game:fuel",
+    "values": [
+      "everyones_game:coal",
+      "#everyones_game:logs"
+    ]
+  }
+]

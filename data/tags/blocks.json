@@ -1,0 +1,26 @@
+[
+  {
+    "tag": "everyones_game:logs",
+    "values": ["everyones_game:oak_log"]
+  },
+  {
+    "tag": "everyones_game:mineable_pickaxe",
+    "values": [
+      "everyones_game:stone",
+      "everyones_game:cobblestone",
+      "everyones_game:coal_ore"
+    ]
+  },
+  {
+    "tag": "everyones_game:mineable_shovel",
+    "values": [
+      "everyones_game:grass",
+      "everyones_game:dirt",
+      "everyones_game:sand"
+    ]
+  },
+  {
+    "tag": "everyones_game:light_sources",
+    "values": ["everyones_game:camp_beacon"]
+  }
+]

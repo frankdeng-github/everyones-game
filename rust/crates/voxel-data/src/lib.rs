@@ -1,9 +1,28 @@
+pub mod components;
+pub mod fixer;
+pub mod pack;
+pub mod region;
 pub mod registry;
+pub mod resource_id;
 pub mod storage;
+pub mod tags;
 pub mod types;
+pub mod world_meta;
 
+pub use components::{DataComponentMap, DataComponentValue, ItemStack};
+pub use fixer::{DataFixer, CURRENT_SAVE_SCHEMA_VERSION, OVERWORLD_DIM_STR};
+pub use pack::{DataPackLoader, PackManifest, SUPPORTED_PACK_FORMAT};
+pub use region::{
+    ChunkPayloadV2, DecodedChunkV2, RegionCoord, RegionStore, CHUNK_V2_MAGIC, CHUNK_V2_VERSION,
+    REGION_DIM_X, REGION_DIM_Y, REGION_DIM_Z, REGION_MAGIC, REGION_SLOT_COUNT, REGION_VERSION,
+};
 pub use registry::{DataError, GameDataRegistry};
-pub use storage::{ChunkBinaryCodec, StorageError};
+pub use resource_id::{ResourceId, DEFAULT_NAMESPACE};
+pub use storage::{ChunkBinaryCodec, StorageError, CHUNK_VOLUME};
+pub use tags::{TagFileEntry, TagKind, TagRegistry};
 pub use types::{
     BiomeDef, BlockDef, BlockTextures, EntityDef, ItemDef, RecipeDef, RecipeIngredient,
+};
+pub use world_meta::{
+    BeaconSaveState, CompanionSaveState, PlayerSaveState, WorldMetaSave, WORLD_META_FILE,
 };

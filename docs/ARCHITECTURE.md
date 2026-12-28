@@ -1,100 +1,41 @@
-# Everyone's Game v0.1 Architecture & Frozen Interface Contract
+# Everyone's Game v0.2 Architecture & Frozen Interface Contract
 
-## 1. Data Plane (`data/*.json` + `voxel-data`)
+> **Status**: Milestone 1 (`voxel-data` v0.2 foundation) implemented; Milestone 2/3 (`voxel-world`, `voxel-protocol`, `voxel-server`, `voxel-client`, `voxel-gdext`) contracts locked below. During Milestone 1, legacy `voxel-core` / `voxel-sim` remain operational until Milestone 2 completes the 6-Crate cutover.
+
+## 1. Data Plane (`data/*.json`, `data/tags/*.json` + `voxel-data`)
 
 All JSON files use `#[serde(deny_unknown_fields)]`.
 
-### `data/blocks.json`
-Array of `BlockDef` with sequential `id` `0..=11`:
-- `id: u16`
-- `key: String` (e.g. `"air"`, `"grass"`, `"dirt"`, `"stone"`, `"oak_log"`, `"oak_leaves"`, `"sand"`, `"water"`, `"planks"`, `"cobblestone"`, `"coal_ore"`, `"camp_beacon"`)
-- `name: String`
-- `solid: bool`
-- `transparent: bool`
-- `hardness: f32`
-- `light_emission: u8`
-- `textures: { top: String, side: String, bottom: String }`
-- `drop_item: Option<String>` (must reference `items.json` `key`)
+### `ResourceId`, `TagRegistry`, `DataComponentMap`, `DataPackLoader`
+- `ResourceId` (`<namespace>:<path>`, default namespace `everyones_game`): deserialization accepts short keys (`"oak_log"`) and normalizes to `"everyones_game:oak_log"`; serialization and saves always emit full `"ns:path"`.
+- `TagRegistry` (`data/tags/{blocks,items,biomes,entities}.json`): supports nested `#namespace:tag` expansion with cycle detection. Recipe inputs support both exact items and `#tag` references.
+- `DataComponentMap` / `ItemStack`: sparse per-stack `BTreeMap<ResourceId, DataComponentValue>` with strict stacking equality (`item` + `components`).
+- `DataPackLoader::load(base_dir, overlay_dirs)`: deterministic multi-pack overlay preserving sequential runtime block IDs.
 
-### `data/items.json`
-Array of `ItemDef`:
-- `key: String`
-- `name: String`
-- `max_stack: u16`
-- `place_block: Option<String>` (must reference `blocks.json` `key`)
+### `.egr` Region Storage & `DataFixer`
+- Region files: `dimensions/<ns>/<path>/regions/r.<rx>.<ry>.<rz>.egr` (`8×4×8 = 256` chunks per region, `EGRG` header + 256-slot `(offset, len, crc32)` table + atomic `.egr.tmp` → `sync_all()` → `rename()`).
+- Chunk v2 payload (`EGC2`): `ResourceId` string palette + RLE + optional `light` & `state_meta` extension sections + trailing IEEE CRC32.
+- World metadata: `world_meta.json` (`WorldMetaSave` with `schema_version = 2`, seed, tick_count, player, companions, beacons, camp_stockpile).
+- `DataFixer`: migrates `v1 -> v2` `world_meta.json` and provides read-only fallback/migration from legacy `chunk_<x>_<y>_<z>.egmc`.
 
-### `data/recipes.json`
-Array of `RecipeDef`:
-- `key: String`
-- `name: String`
-- `inputs: Vec<{ item: String, count: u16 }>`
-- `output: { item: String, count: u16 }`
+---
 
-### `data/biomes.json`
-Array of `BiomeDef`:
-- `key: String`
-- `name: String`
-- `base_height: i32`
-- `height_amplitude: i32`
-- `surface_block: String`
-- `subsurface_block: String`
-- `deep_block: String`
+## 2. Frozen v0.2 6-Crate Target Contracts (Milestone 2 / 3)
 
-### `data/entities.json`
-Array of `EntityDef`:
-- `key: String`
-- `name: String`
-- `max_hp: f32`
-- `move_speed: f32`
-- `width: f32`
-- `height: f32`
+### `voxel-world` (replaces `voxel-core` world/physics; NO meshing)
+- `DimensionId(ResourceId)` (default `everyones_game:overworld`), `DimChunkPos { dim, pos }`.
+- `ChunkData` (palette + RLE/dense + optional `light` / `state_meta` slots), `TerrainGenerator`, `raycast_voxel`.
+- `phys::Aabb`, `sweep_aabb` (axis-separated voxel collision).
 
-### `EGMC` Binary Chunk Format (`voxel-data::storage::ChunkBinaryCodec`)
-- Magic: `b"EGMC"` (4 bytes)
-- Version: `1u8` (1 byte)
-- Palette length: `u16` LE
-- Palette entries: `u16` LE × palette_len
-- RLE pairs: `(run_len: u16 LE, palette_idx: u16 LE)` until `CHUNK_VOLUME` (`16*16*16 = 4096`)
-- Trailing IEEE CRC32: `u32` LE over all preceding bytes
-- Atomic write: write `.tmp` -> `sync_all()` -> `rename()`
+### `voxel-protocol` (C/S packet & transport boundary)
+- `ClientPacket` / `ServerPacket` (zero-copy `Arc<ChunkData>` on `LocalTransport::pair()`, `BlockDelta`, `WorldSnapshot`, `RunCommand` / `CommandOutput`).
+- `ClientTransport` / `ServerTransport` traits.
 
-## 2. `voxel-core` Public Contract
-- Constants: `CHUNK_SIZE: usize = 16`, `CHUNK_VOLUME: usize = 4096`
-- Types: `ChunkPos { x: i32, y: i32, z: i32 }`, `VoxelCoord { x: i32, y: i32, z: i32 }`
-- `ChunkData`: `new(pos: ChunkPos)`, `get(x, y, z) -> u16`, `set(x, y, z, id: u16)`, `as_slice() -> &[u16]`
-- `MeshBuffer`: `positions: Vec<[f32; 3]>`, `normals: Vec<[f32; 3]>`, `uvs: Vec<[f32; 2]>`, `uv2s: Vec<[f32; 2]>`, `indices: Vec<u32>`
-- `GreedyMesher::mesh(chunk: &ChunkData, registry: &GameDataRegistry) -> MeshBuffer`
-- `TerrainGenerator::generate_chunk(seed: u64, pos: ChunkPos, registry: &GameDataRegistry) -> ChunkData`
+### `voxel-server` (replaces `voxel-sim` server; NO meshing, NO Godot)
+- `IntegratedServer`: 20 TPS authoritative loop, `DimensionWorld` map, `ChunkTicketManager` (load/unload tickets), async `RegionStore` I/O, `CommandDispatcher` (`/tp`, `/give`, `/setblock`, `/save`, `/companion`, `/dim`, `/help`), `CompanionBrain`.
 
-## 3. `voxel-sim` Public Contract
-- `SimCommand`:
-  - `MovePlayer { dx: f32, dy: f32, dz: f32 }`
-  - `BreakBlock { x: i32, y: i32, z: i32 }`
-  - `PlaceBlock { x: i32, y: i32, z: i32, item_key: String }`
-  - `Craft { recipe_key: String }`
-  - `SetCompanionMode { mode: String }`
-- `SimEvent`:
-  - `ChunkDirty { pos: ChunkPos }`
-  - `InventoryChanged`
-  - `CompanionUpdated { x: f32, y: f32, z: f32, mode: String }`
-  - `Crafted { recipe_key: String }`
-  - `Error { message: String }`
-- `InventorySlot { item_key: String, count: u16 }`
-- `CompanionState { x: f32, y: f32, z: f32, mode: String }`
-- `WorldSnapshot { player_pos: [f32; 3], companion: CompanionState, inventory: Vec<InventorySlot> }`
-- `CompanionBrain`: `tick(&mut self, player_pos: [f32; 3], dt: f32) -> CompanionState`
-- `SimRuntime`: `new(seed: u64, registry: Arc<GameDataRegistry>) -> Self`, `enqueue(&mut self, cmd: SimCommand)`, `tick(&mut self, dt: f32) -> Vec<SimEvent>`, `snapshot(&self) -> WorldSnapshot`
+### `voxel-client` (pure Rust client; NO server, NO Godot)
+- `GreedyMesher` (moved from `voxel-core`, keeping `< 2.0 ms/chunk` release budget), `MeshPool`, `ClientWorld` (read-only chunk cache, neighbor re-meshing, client-side DDA raycast, unload queue).
 
-## 4. `OurWorld` GDExtension Contract (`voxel-gdext`)
-- Class name: `OurWorld` (inherits `Node3D`, main scene `godot/scenes/OurWorld.tscn`)
-- `#[func]` methods:
-  - `init_world(&mut self, data_dir: GString, seed: i64) -> bool`
-  - `step(&mut self, dt: f64)`
-  - `send_command_json(&mut self, cmd_json: GString) -> bool`
-  - `get_snapshot_json(&self) -> GString`
-  - `get_chunk_mesh_dict(&self, cx: i32, cy: i32, cz: i32) -> Dictionary`
-  - `get_texture_layers(&self) -> PackedStringArray`
-- Godot Signals:
-  - `#[signal] fn chunk_dirty(cx: i32, cy: i32, cz: i32);`
-  - `#[signal] fn snapshot_updated(snapshot_json: GString);`
-  - `#[signal] fn sim_error(message: GString);`
+### `voxel-gdext` (`OurWorld` Node3D; ONLY crate importing `godot 0.5.6`)
+- Connects `IntegratedServer` ↔ `LocalTransport` ↔ `ClientWorld`, throttles GPU mesh uploads (`<= 4 chunks/frame`), frees unloaded chunk nodes, and exposes `execute_command` + `command_output` signal.

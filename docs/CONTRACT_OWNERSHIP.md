@@ -1,9 +1,16 @@
-# Everyone's Game v0.1 Contract Ownership
+# Everyone's Game v0.2 Contract Ownership
 
-| Phase / Role | Owned Paths | Forbidden Paths |
+## Milestone 1 (Active)
+- `voxel-data` (`rust/crates/voxel-data/*`, `data/*`): Data-driven schemas, `ResourceId`, `TagRegistry`, `DataComponentMap`, `DataPackLoader`, `.egr` `RegionStore`, `WorldMetaSave`, `DataFixer`.
+
+## Milestone 2/3 Frozen 6-Crate Ownership Matrix
+
+| Crate / Layer | Owned Paths | Forbidden Dependencies |
 |---|---|---|
-| Phase 0 (`contract-base`) | `LICENSE`, `CLA.md`, `CONTRIBUTING.md`, `README.md`, `AGENTS.md`, `.gitignore`, `docs/*`, `data/*`, `rust/Cargo.toml`, `rust/crates/voxel-data/*`, `scripts/*`, `tools/*`, `assets/*` | — |
-| `voxel-core` | `rust/crates/voxel-core/src/*` | `voxel-data`, `voxel-sim`, `voxel-gdext`, `godot/` |
-| `voxel-sim` | `rust/crates/voxel-sim/src/*` | `voxel-data`, `voxel-core`, `voxel-gdext`, `godot/` |
-| `voxel-gdext` | `rust/crates/voxel-gdext/src/*` | `voxel-data`, `voxel-core`, `voxel-sim`, `godot/` |
-| `godot-ui` | `godot/scenes/*`, `godot/scripts/*`, `godot/project.godot` | `rust/`, `data/` |
+| `voxel-data` | `rust/crates/voxel-data/*`, `data/*` | `voxel-world`, `voxel-protocol`, `voxel-server`, `voxel-client`, `voxel-gdext`, `godot` |
+| `voxel-world` | `rust/crates/voxel-world/*` | `voxel-protocol`, `voxel-server`, `voxel-client`, `voxel-gdext`, `godot` |
+| `voxel-protocol` | `rust/crates/voxel-protocol/*` | `voxel-server`, `voxel-client`, `voxel-gdext`, `godot` |
+| `voxel-server` | `rust/crates/voxel-server/*` | `voxel-client`, `voxel-gdext`, `godot` |
+| `voxel-client` | `rust/crates/voxel-client/*` | `voxel-server`, `voxel-gdext`, `godot` |
+| `voxel-gdext` | `rust/crates/voxel-gdext/*` | `rand::`, `tokio::`, `std::fs::write` (thin bridge only) |
+| `godot` | `godot/scenes/*`, `godot/scripts/*`, `godot/project.godot` | `OS.execute`, direct simulation rules or chunk persistence |

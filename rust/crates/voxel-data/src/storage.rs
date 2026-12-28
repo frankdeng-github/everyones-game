@@ -25,6 +25,16 @@ pub enum StorageError {
     InvalidPaletteIndex(u16),
     #[error("Decoded voxel count {0} does not match CHUNK_VOLUME")]
     InvalidVolume(usize),
+    #[error("Unknown resource id: {0}")]
+    UnknownResourceId(String),
+    #[error("Unsupported save schema version: {0}")]
+    UnsupportedSchemaVersion(u32),
+    #[error("Invalid region header")]
+    InvalidRegionHeader,
+    #[error("Invalid region slot index: {0}")]
+    InvalidSlotIndex(usize),
+    #[error("World metadata JSON error: {0}")]
+    MetaJson(String),
 }
 
 pub struct ChunkBinaryCodec;
