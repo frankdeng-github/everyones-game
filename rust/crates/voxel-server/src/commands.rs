@@ -60,6 +60,12 @@ pub enum ParsedCommand {
         z2: i32,
     },
     Preset,
+    Summon {
+        entity_key: String,
+        pos: Option<[f32; 3]>,
+    },
+    Heal,
+    KillMobs,
     Help,
 }
 
@@ -201,11 +207,37 @@ impl CommandDispatcher {
                 })
             }
             "preset" => Ok(ParsedCommand::Preset),
+            "heal" => Ok(ParsedCommand::Heal),
+            "kill_mobs" => Ok(ParsedCommand::KillMobs),
+            "summon" => {
+                if parts.len() != 2 && parts.len() != 5 {
+                    return Err("Usage: /summon <entity_key> [x y z]".to_string());
+                }
+                let entity_key = parts[1].to_string();
+                if registry.entity_by_id(&entity_key).is_none() {
+                    return Err(format!("Unknown entity: {entity_key}"));
+                }
+                let pos = if parts.len() == 5 {
+                    let x = parts[2]
+                        .parse::<f32>()
+                        .map_err(|_| format!("Invalid x: {}", parts[2]))?;
+                    let y = parts[3]
+                        .parse::<f32>()
+                        .map_err(|_| format!("Invalid y: {}", parts[3]))?;
+                    let z = parts[4]
+                        .parse::<f32>()
+                        .map_err(|_| format!("Invalid z: {}", parts[4]))?;
+                    Some([x, y, z])
+                } else {
+                    None
+                };
+                Ok(ParsedCommand::Summon { entity_key, pos })
+            }
             other => Err(format!("Unknown command '/{other}'. Try /help")),
         }
     }
 
     pub fn help_text() -> &'static str {
-        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /help"
+        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /summon <entity_key> [x y z], /heal, /kill_mobs, /help"
     }
 }

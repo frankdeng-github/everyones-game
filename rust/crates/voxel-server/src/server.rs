@@ -8,8 +8,9 @@ use voxel_data::{
     ResourceId, StructureDef, WorldMetaSave, WorldPresetDef, CURRENT_SAVE_SCHEMA_VERSION,
 };
 use voxel_protocol::{
-    BeaconPosSnapshot, ClientPacket, CompanionState, HotbarSlotSnapshot, InventorySlot,
-    PerfStatsSnapshot, ServerPacket, ServerTransport, SimCommand, WorldSnapshot, PROTOCOL_VERSION,
+    BeaconPosSnapshot, ClientPacket, CombatEvent, CompanionState, DialogueSnapshot,
+    HotbarSlotSnapshot, InventorySlot, PerfStatsSnapshot, ServerPacket, ServerTransport,
+    SimCommand, WorldSnapshot, PROTOCOL_VERSION,
 };
 use voxel_world::{
     extract_structure_from_voxels, preview::sample_column, world_to_chunk_and_local, ChunkData,
@@ -19,6 +20,7 @@ use voxel_world::{
 
 use crate::commands::{CommandDispatcher, CommandResult, ParsedCommand};
 use crate::companion::{CompanionBrain, DeterministicGatherBrain, WorldAccess};
+use crate::entities::{EntityManager, WorldPhysicsView};
 use crate::gen_pool::{GenPool, GenTask};
 use crate::storage_io::{StorageIo, StorageResult};
 use crate::tickets::{chunk_priority, ChunkTicketManager, TicketKind};
@@ -51,10 +53,16 @@ pub struct IntegratedServer {
     gen_pool: GenPool,
     storage_io: Option<StorageIo>,
     pub player_pos: [f32; 3],
+    pub spawn_pos: [f32; 3],
+    pub player_hp: f32,
+    pub player_max_hp: f32,
     pub selected_hotbar: usize,
     inventory: Vec<ItemStack>,
     camp_stockpile: Vec<ItemStack>,
     companions: Vec<Box<dyn CompanionBrain>>,
+    pub entities: EntityManager,
+    recent_combat_events: Vec<CombatEvent>,
+    active_dialogue: Option<DialogueSnapshot>,
     tick_count: u64,
     last_tick_ms: f32,
     snapshot_dirty: bool,
@@ -148,7 +156,20 @@ impl IntegratedServer {
         let mut companions: Vec<Box<dyn CompanionBrain>> = Vec::new();
         let mut dimensions: HashMap<DimensionId, DimensionWorld> = HashMap::new();
 
+        let player_max_hp = registry
+            .entity_by_id("player")
+            .map(|d| d.max_hp)
+            .filter(|&hp| hp > 0.0)
+            .unwrap_or(100.0);
+        let mut player_hp = player_max_hp;
+        let mut entities = EntityManager::new(effective_seed);
+        let spawn_pos = player_pos;
+
         if let Some(meta) = loaded_meta {
+            if let Some(hp) = meta.player.hp {
+                player_hp = hp.clamp(1.0, player_max_hp);
+            }
+            entities.load_from_save(&registry, &meta.entities);
             active_dimension = DimensionId(meta.player.dimension.clone());
             player_pos = meta.player.position;
             selected_hotbar = meta.player.selected_hotbar.min(HOTBAR_SIZE - 1);
@@ -206,10 +227,16 @@ impl IntegratedServer {
             gen_pool,
             storage_io,
             player_pos,
+            spawn_pos,
+            player_hp,
+            player_max_hp,
             selected_hotbar,
             inventory,
             camp_stockpile,
             companions,
+            entities,
+            recent_combat_events: Vec::new(),
+            active_dialogue: None,
             tick_count,
             last_tick_ms: 0.0,
             snapshot_dirty: true,
@@ -315,6 +342,7 @@ impl IntegratedServer {
         let start = Instant::now();
         let clamped_dt = dt.clamp(0.0, 0.1);
         self.tick_count = self.tick_count.wrapping_add(1);
+        self.recent_combat_events.clear();
 
         // 1. Drain inbound client packets
         let mut inbound = Vec::new();
@@ -419,6 +447,103 @@ impl IntegratedServer {
             self.snapshot_dirty = true;
         }
 
+        // 6. Tick EntityManager (AI, physics, dual-track spawning, combat)
+        {
+            let dim = self.active_dimension.clone();
+            let dw_opt = self.dimensions.get(&dim);
+            let registry = &self.registry;
+            let seed = self.seed;
+            let is_solid = |x: i32, y: i32, z: i32| -> bool {
+                let Some(dw) = dw_opt else {
+                    return false;
+                };
+                let (cpos, lpos) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+                let Some(chunk) = dw.chunks.get(&cpos) else {
+                    return false;
+                };
+                let bid = chunk.get(lpos.x as usize, lpos.y as usize, lpos.z as usize);
+                registry.block(bid).is_some_and(|b| b.solid)
+            };
+            let is_chunk_loaded = |cx: i32, cz: i32| -> bool {
+                let Some(dw) = dw_opt else {
+                    return false;
+                };
+                dw.chunks.contains_key(&ChunkPos::new(cx, 0, cz))
+            };
+            let ground_y_at = |x: i32, z: i32| -> Option<f32> {
+                let dw = dw_opt?;
+                let cpos = ChunkPos::new(x.div_euclid(CHUNK_SIZE_I32), 0, z.div_euclid(CHUNK_SIZE_I32));
+                let chunk = dw.chunks.get(&cpos)?;
+                let lx = x.rem_euclid(CHUNK_SIZE_I32) as usize;
+                let lz = z.rem_euclid(CHUNK_SIZE_I32) as usize;
+                for y in (1..255).rev() {
+                    let bid = chunk.get(lx, y, lz);
+                    if registry.block(bid).is_some_and(|b| b.solid) {
+                        return Some((y + 1) as f32);
+                    }
+                }
+                None
+            };
+            let height_noise = GradientNoise::new(seed);
+            let biome_noise = GradientNoise::new(seed.wrapping_add(1));
+            let preset_ref = self.active_preset.as_deref();
+            let biome_at = |x: i32, z: i32| -> Option<String> {
+                let col = sample_column(x, z, registry, preset_ref, &height_noise, &biome_noise);
+                registry.biomes.get(col.biome_index).map(|b| b.key.clone())
+            };
+            let view = WorldPhysicsView {
+                is_solid: &is_solid,
+                is_chunk_loaded: &is_chunk_loaded,
+                ground_y_at: &ground_y_at,
+                biome_at: &biome_at,
+            };
+            let ent_res = self.entities.tick(
+                clamped_dt,
+                self.tick_count,
+                dim,
+                self.player_pos,
+                registry,
+                self.active_preset.as_deref(),
+                &view,
+            );
+            if ent_res.player_damage > 0.0 {
+                self.player_hp -= ent_res.player_damage;
+                if self.player_hp <= 0.0 {
+                    self.player_hp = self.player_max_hp;
+                    self.player_pos = self.spawn_pos;
+                    self.recent_combat_events.push(CombatEvent {
+                        kind: "player_respawned".to_string(),
+                        attacker_id: None,
+                        target_id: Some(0),
+                        damage: 0.0,
+                        target_pos: self.spawn_pos,
+                        message: "Player respawned at spawn".to_string(),
+                    });
+                }
+            }
+            if !ent_res.combat_events.is_empty() {
+                self.recent_combat_events.extend(ent_res.combat_events);
+                self.snapshot_dirty = true;
+            }
+            if ent_res.changed {
+                self.snapshot_dirty = true;
+            }
+        }
+
+        // 7. Clear active_dialogue if player moved > 8 blocks away or entity is gone
+        if let Some(dlg) = &self.active_dialogue {
+            let keep = self.entities.get(dlg.entity_id).is_some_and(|e| {
+                let dx = e.pos[0] - self.player_pos[0];
+                let dy = e.pos[1] - self.player_pos[1];
+                let dz = e.pos[2] - self.player_pos[2];
+                (dx * dx + dy * dy + dz * dz) <= 64.0
+            });
+            if !keep {
+                self.active_dialogue = None;
+                self.snapshot_dirty = true;
+            }
+        }
+
         self.last_tick_ms = start.elapsed().as_secs_f32() * 1000.0;
 
         if self.snapshot_dirty {
@@ -503,18 +628,18 @@ impl IntegratedServer {
                 .map(|p| p.key.clone())
                 .unwrap_or_default(),
             player_pos: self.player_pos,
-            player_hp: 100.0,
-            player_max_hp: 100.0,
-            player_dead: false,
+            player_hp: self.player_hp,
+            player_max_hp: self.player_max_hp,
+            player_dead: self.player_hp <= 0.0,
             player_sprite: "hero".to_string(),
             selected_hotbar: self.selected_hotbar,
             hotbar,
             inventory,
             companion: first_comp,
             companions: self.companions.iter().map(|c| c.snapshot()).collect(),
-            entities: Vec::new(),
-            recent_combat_events: Vec::new(),
-            active_dialogue: None,
+            entities: self.entities.snapshots(&self.registry, self.active_dimension.clone()),
+            recent_combat_events: self.recent_combat_events.clone(),
+            active_dialogue: self.active_dialogue.clone(),
             beacons,
             camp_stockpile,
             perf: PerfStatsSnapshot {
@@ -724,10 +849,86 @@ impl IntegratedServer {
                     message: res.message,
                 });
             }
-            SimCommand::PlayerAttack { .. }
-            | SimCommand::InteractEntity { .. }
-            | SimCommand::RespawnPlayer
-            | SimCommand::SummonEntity { .. } => {}
+            SimCommand::PlayerAttack {
+                origin,
+                dir,
+                max_dist,
+            } => {
+                let base_dmg = self
+                    .registry
+                    .entity_by_id("player")
+                    .map(|d| d.attack_damage)
+                    .filter(|&d| d > 0.0)
+                    .unwrap_or(6.0);
+                let weapon_dmg = self
+                    .inventory
+                    .get(self.selected_hotbar)
+                    .and_then(|stack| self.registry.item_by_id(stack.item.as_str()))
+                    .map(|item| item.attack_damage)
+                    .unwrap_or(0.0);
+                let total_dmg = base_dmg + weapon_dmg;
+                if let Some(hit) = self.entities.handle_player_attack(
+                    self.active_dimension.clone(),
+                    origin,
+                    dir,
+                    max_dist,
+                    total_dmg,
+                    &self.registry,
+                    self.active_preset.as_deref(),
+                ) {
+                    for (item_key, count) in hit.drops {
+                        if let Ok(rid) = ResourceId::parse(&item_key) {
+                            if let Some(existing) =
+                                self.inventory.iter_mut().find(|s| s.item == rid)
+                            {
+                                existing.count = existing.count.saturating_add(count);
+                            } else {
+                                self.inventory.push(ItemStack::new(rid, count));
+                            }
+                        }
+                    }
+                    self.recent_combat_events.extend(hit.events);
+                    self.snapshot_dirty = true;
+                }
+            }
+            SimCommand::InteractEntity { entity_id } => {
+                if let Some(ent) = self.entities.get(entity_id) {
+                    let dx = ent.pos[0] - self.player_pos[0];
+                    let dy = ent.pos[1] - self.player_pos[1];
+                    let dz = ent.pos[2] - self.player_pos[2];
+                    if (dx * dx + dy * dy + dz * dz) <= 5.5 * 5.5 {
+                        if let Some(def) = self.registry.entity_by_id(&ent.entity_key) {
+                            self.active_dialogue = Some(DialogueSnapshot {
+                                entity_id: ent.id,
+                                speaker: def.name.clone(),
+                                lines: def.dialogue.clone(),
+                            });
+                            self.snapshot_dirty = true;
+                        }
+                    }
+                }
+            }
+            SimCommand::RespawnPlayer => {
+                self.player_hp = self.player_max_hp;
+                self.player_pos = self.spawn_pos;
+                self.snapshot_dirty = true;
+            }
+            SimCommand::SummonEntity {
+                entity_key,
+                x,
+                y,
+                z,
+            } => {
+                self.entities.spawn_entity(
+                    &self.registry,
+                    &entity_key,
+                    self.active_dimension.clone(),
+                    [x, y, z],
+                    None,
+                    None,
+                );
+                self.snapshot_dirty = true;
+            }
         }
     }
 
@@ -798,6 +999,33 @@ impl IntegratedServer {
                 } else {
                     CommandResult::ok(format!("Active preset: default seed={}", self.seed))
                 }
+            }
+            ParsedCommand::Summon { entity_key, pos } => {
+                let spawn_p =
+                    pos.unwrap_or([self.player_pos[0] + 2.0, self.player_pos[1], self.player_pos[2]]);
+                if let Some(id) = self.entities.spawn_entity(
+                    &self.registry,
+                    &entity_key,
+                    self.active_dimension.clone(),
+                    spawn_p,
+                    None,
+                    None,
+                ) {
+                    self.snapshot_dirty = true;
+                    CommandResult::ok(format!("Summoned {entity_key} (id={id})"))
+                } else {
+                    CommandResult::err(format!("Unknown entity: {entity_key}"))
+                }
+            }
+            ParsedCommand::Heal => {
+                self.player_hp = self.player_max_hp;
+                self.snapshot_dirty = true;
+                CommandResult::ok(format!("Healed player to {:.1} HP", self.player_hp))
+            }
+            ParsedCommand::KillMobs => {
+                let count = self.entities.kill_non_npc_mobs(&self.registry);
+                self.snapshot_dirty = true;
+                CommandResult::ok(format!("Killed {count} mobs"))
             }
         }
     }
@@ -997,10 +1225,10 @@ impl IntegratedServer {
                 position: self.player_pos,
                 selected_hotbar: self.selected_hotbar,
                 inventory: self.inventory.clone(),
-                hp: None,
+                hp: Some(self.player_hp),
             },
             companions,
-            entities: Vec::new(),
+            entities: self.entities.to_save_states(),
             beacons,
             camp_stockpile: self.camp_stockpile.clone(),
         }
