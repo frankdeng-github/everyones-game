@@ -30,12 +30,16 @@ jobs:
             echo "gitleaks not installed on runner; skipping CI secret gate."
           fi
 
+      - name: Ensure Python test dependencies
+        run: |
+          python3 -c "import PIL" 2>/dev/null || pip install --no-cache-dir -q pillow
+
+      - name: Validate harness contract and script syntax
+        run: |
+          python3 -c 'import json; d = json.load(open(".harness.json", encoding="utf-8")); assert d["stack"] == "rust"'
+          python3 -m py_compile scripts/verify.py scripts/arch_guard.py scripts/install_hooks.py
+          bash -n scripts/verify.sh
+
       - name: Run repository verification
         run: |
-          if [ -f scripts/verify.py ]; then
-            python3 scripts/verify.py --fast
-          elif [ -d tests ]; then
-            pytest -q tests/
-          else
-            echo "No scripts/verify.py or tests/ found; skipping."
-          fi
+          python3 scripts/verify.py --fast

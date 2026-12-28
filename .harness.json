@@ -1,10 +1,7 @@
 {
   "schema_version": 1,
-  "stack": "python",
-  "ui_globs": [
-    "web/src/**",
-    "frontend/src/**"
-  ],
+  "stack": "rust",
+  "ui_globs": [],
   "protected_paths": [
     "AGENTS.md",
     ".harness.json",
