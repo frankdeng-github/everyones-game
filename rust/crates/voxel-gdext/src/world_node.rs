@@ -1,8 +1,8 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use godot::classes::{MeshInstance3D, ShaderMaterial};
+use godot::classes::{Material, MeshInstance3D, ShaderMaterial};
 use godot::prelude::*;
 use voxel_core::ChunkPos;
 use voxel_data::GameDataRegistry;
@@ -21,6 +21,8 @@ pub struct PixelRealmWorld {
     accumulator: f64,
     chunk_material: Option<Gd<ShaderMaterial>>,
     chunk_nodes: HashMap<ChunkPos, Gd<MeshInstance3D>>,
+    chunk_verts: HashMap<ChunkPos, i32>,
+    total_vertices: i32,
 }
 
 #[godot_api]
@@ -32,6 +34,8 @@ impl INode3D for PixelRealmWorld {
             accumulator: 0.0,
             chunk_material: None,
             chunk_nodes: HashMap::new(),
+            chunk_verts: HashMap::new(),
+            total_vertices: 0,
         }
     }
 
@@ -66,7 +70,39 @@ impl PixelRealmWorld {
         let path_str = data_dir.to_string();
         match GameDataRegistry::load_from_dir(Path::new(&path_str)) {
             Ok(reg) => {
-                self.runtime = Some(SimRuntime::new(seed as u64, Arc::new(reg)));
+                let mut rt = SimRuntime::new(seed as u64, Arc::new(reg));
+                rt.ensure_chunks_around_player(3);
+                self.runtime = Some(rt);
+                self.accumulator = 0.0;
+                true
+            }
+            Err(e) => {
+                let msg = GString::from(e.to_string().as_str());
+                self.base_mut()
+                    .emit_signal("sim_error", &[msg.to_variant()]);
+                false
+            }
+        }
+    }
+
+    #[func]
+    pub fn init_world_with_storage(
+        &mut self,
+        data_dir: GString,
+        seed: i64,
+        save_dir: GString,
+    ) -> bool {
+        let path_str = data_dir.to_string();
+        let save_str = save_dir.to_string();
+        match GameDataRegistry::load_from_dir(Path::new(&path_str)) {
+            Ok(reg) => {
+                let mut rt = SimRuntime::new_with_storage(
+                    seed as u64,
+                    Arc::new(reg),
+                    PathBuf::from(save_str),
+                );
+                rt.ensure_chunks_around_player(3);
+                self.runtime = Some(rt);
                 self.accumulator = 0.0;
                 true
             }
@@ -81,6 +117,10 @@ impl PixelRealmWorld {
 
     #[func]
     pub fn set_chunk_material(&mut self, material: Gd<ShaderMaterial>) {
+        let mat_upcast = material.clone().upcast::<Material>();
+        for node in self.chunk_nodes.values_mut() {
+            node.set_material_override(&mat_upcast);
+        }
         self.chunk_material = Some(material);
     }
 
@@ -165,6 +205,65 @@ impl PixelRealmWorld {
     }
 
     #[func]
+    pub fn get_total_vertices(&self) -> i32 {
+        self.total_vertices
+    }
+
+    #[func]
+    pub fn get_surface_height(&mut self, wx: i32, wz: i32) -> i32 {
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.surface_height_at(wx, wz)
+        } else {
+            0
+        }
+    }
+
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    pub fn raycast_voxel(
+        &self,
+        ox: f32,
+        oy: f32,
+        oz: f32,
+        dx: f32,
+        dy: f32,
+        dz: f32,
+        max_dist: f32,
+    ) -> VarDictionary {
+        let mut dict = VarDictionary::new();
+        if let Some(rt) = self.runtime.as_ref() {
+            if let Some(hit) = rt.raycast_voxel([ox, oy, oz], [dx, dy, dz], max_dist) {
+                let place_x = hit.pos.x + hit.normal[0];
+                let place_y = hit.pos.y + hit.normal[1];
+                let place_z = hit.pos.z + hit.normal[2];
+                let _ = dict.insert("hit", true);
+                let _ = dict.insert("x", hit.pos.x);
+                let _ = dict.insert("y", hit.pos.y);
+                let _ = dict.insert("z", hit.pos.z);
+                let _ = dict.insert("nx", hit.normal[0]);
+                let _ = dict.insert("ny", hit.normal[1]);
+                let _ = dict.insert("nz", hit.normal[2]);
+                let _ = dict.insert("place_x", place_x);
+                let _ = dict.insert("place_y", place_y);
+                let _ = dict.insert("place_z", place_z);
+                return dict;
+            }
+        }
+        let _ = dict.insert("hit", false);
+        dict
+    }
+
+    #[func]
+    pub fn save_all_dirty(&mut self) -> bool {
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.flush_all_dirty_to_storage();
+            true
+        } else {
+            false
+        }
+    }
+
+    #[func]
     pub fn get_texture_layers(&self) -> PackedStringArray {
         let mut arr = PackedStringArray::new();
         if let Some(rt) = self.runtime.as_ref() {
@@ -187,10 +286,16 @@ impl PixelRealmWorld {
             if let Some(mut old_node) = self.chunk_nodes.remove(&pos) {
                 old_node.queue_free();
             }
+            if let Some(old_verts) = self.chunk_verts.remove(&pos) {
+                self.total_vertices -= old_verts;
+            }
 
+            let vert_count = mesh_data.positions.len() as i32;
             if let Some(node) = create_chunk_node(pos, &mesh_data, self.chunk_material.as_ref()) {
                 self.base_mut().add_child(&node);
                 self.chunk_nodes.insert(pos, node);
+                self.chunk_verts.insert(pos, vert_count);
+                self.total_vertices += vert_count;
             }
         }
     }

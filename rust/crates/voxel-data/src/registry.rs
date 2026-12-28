@@ -209,7 +209,9 @@ mod tests {
 
     #[test]
     fn loads_repo_data_dir() {
-        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join("data");
+        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("data");
         let reg = GameDataRegistry::load_from_dir(&data_dir).expect("load data dir");
         assert_eq!(reg.blocks.len(), 12);
         assert_eq!(reg.block_id("air"), Some(0));

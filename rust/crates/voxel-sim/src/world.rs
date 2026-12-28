@@ -85,7 +85,38 @@ impl SimRuntime {
         rt.add_item("camp_beacon", 1);
         rt.add_item("planks", 16);
         rt.add_item("cobblestone", 16);
+        rt.ensure_chunks_around_player(3);
         rt
+    }
+
+    pub fn raycast_voxel(
+        &self,
+        origin: [f32; 3],
+        dir: [f32; 3],
+        max_dist: f32,
+    ) -> Option<voxel_core::RaycastHit> {
+        let air_id = self.registry.block_id("air").unwrap_or(0);
+        voxel_core::raycast_voxel(origin, dir, max_dist, |wpos| {
+            let (cpos, local) = world_to_chunk_and_local(wpos);
+            let Some(chunk) = self.chunks.get(&cpos) else {
+                return air_id;
+            };
+            let id = chunk.get(local.x as usize, local.y as usize, local.z as usize);
+            if self.registry.block(id).is_some_and(|b| b.solid) {
+                id
+            } else {
+                air_id
+            }
+        })
+    }
+
+    pub fn flush_all_dirty_to_storage(&self) {
+        let Some(storage) = &self.storage_io else {
+            return;
+        };
+        for (pos, chunk) in &self.chunks {
+            storage.request_save(*pos, chunk.to_dense());
+        }
     }
 
     pub fn enqueue(&mut self, cmd: SimCommand) {
@@ -158,6 +189,7 @@ impl SimRuntime {
 
     pub fn insert_chunk_for_test(&mut self, chunk: ChunkData) {
         let pos = chunk.pos;
+        self.pending_gen.remove(&pos);
         self.chunks.insert(pos, Arc::new(chunk));
         self.dirty_chunks.insert(pos);
     }
@@ -225,9 +257,11 @@ impl SimRuntime {
             match res {
                 crate::worker::WorkerResult::ChunkGenerated { pos, chunk } => {
                     self.pending_gen.remove(&pos);
-                    self.chunks.insert(pos, Arc::new(chunk));
-                    self.dirty_chunks.insert(pos);
-                    events.push(SimEvent::ChunkDirty { pos });
+                    if let std::collections::hash_map::Entry::Vacant(e) = self.chunks.entry(pos) {
+                        e.insert(Arc::new(chunk));
+                        self.dirty_chunks.insert(pos);
+                        events.push(SimEvent::ChunkDirty { pos });
+                    }
                 }
                 crate::worker::WorkerResult::ChunkMeshed { pos, mesh } => {
                     self.pending_mesh.remove(&pos);
@@ -345,12 +379,20 @@ impl SimRuntime {
     fn handle_command(&mut self, cmd: SimCommand, events: &mut Vec<SimEvent>) {
         match cmd {
             SimCommand::MovePlayer { dx, dy, dz } => {
+                let prev_chunk = self.player_chunk();
                 self.player_pos[0] += dx;
                 self.player_pos[1] += dy;
                 self.player_pos[2] += dz;
+                if self.player_chunk() != prev_chunk {
+                    self.ensure_chunks_around_player(3);
+                }
             }
             SimCommand::SetPlayerPos { x, y, z } => {
+                let prev_chunk = self.player_chunk();
                 self.player_pos = [x, y, z];
+                if self.player_chunk() != prev_chunk {
+                    self.ensure_chunks_around_player(3);
+                }
             }
             SimCommand::SelectHotbar { slot } => {
                 if slot < HOTBAR_SIZE {

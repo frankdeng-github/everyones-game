@@ -38,11 +38,11 @@ impl ChunkBinaryCodec {
         let mut palette: Vec<u16> = Vec::new();
         let mut palette_map: HashMap<u16, u16> = HashMap::new();
         for &v in voxels {
-            if !palette_map.contains_key(&v) {
+            palette_map.entry(v).or_insert_with(|| {
                 let idx = palette.len() as u16;
                 palette.push(v);
-                palette_map.insert(v, idx);
-            }
+                idx
+            });
         }
 
         let mut buf = Vec::with_capacity(256);
@@ -154,11 +154,11 @@ mod tests {
     #[test]
     fn roundtrip_prmc_codec() {
         let mut voxels = vec![0u16; CHUNK_VOLUME];
-        for i in 0..512 {
-            voxels[i] = 3;
+        for v in voxels.iter_mut().take(512) {
+            *v = 3;
         }
-        for i in 512..600 {
-            voxels[i] = 1;
+        for v in voxels.iter_mut().take(600).skip(512) {
+            *v = 1;
         }
         let encoded = ChunkBinaryCodec::encode(&voxels).expect("encode");
         let decoded = ChunkBinaryCodec::decode(&encoded).expect("decode");
