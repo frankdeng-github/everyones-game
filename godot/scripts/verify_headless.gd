@@ -231,9 +231,11 @@ func _init() -> void:
 
 	# M3 E2E: village_elder interact_entity -> active_dialogue
 	var elder_id: int = -1
+	var elder_pos := Vector3(4.0, 19.0, 2.0)
 	for ent in snap_after_kill.get("entities", []):
 		if typeof(ent) == TYPE_DICTIONARY and str(ent.get("entity_key", "")) == "village_elder":
 			elder_id = int(ent.get("id", -1))
+			elder_pos = Vector3(float(ent.get("x", 4.0)), float(ent.get("y", 19.0)), float(ent.get("z", 2.0)))
 			break
 	if elder_id < 0:
 		world_node.execute_command("/summon village_elder 5 20 5")
@@ -243,6 +245,7 @@ func _init() -> void:
 		for ent in snap_elder.get("entities", []):
 			if typeof(ent) == TYPE_DICTIONARY and str(ent.get("entity_key", "")) == "village_elder":
 				elder_id = int(ent.get("id", -1))
+				elder_pos = Vector3(float(ent.get("x", 5.0)), float(ent.get("y", 20.0)), float(ent.get("z", 5.0)))
 				break
 	if elder_id < 0:
 		printerr("[HEADLESS_VERIFY] FAIL: village_elder not found")
@@ -250,11 +253,12 @@ func _init() -> void:
 		quit(1)
 		return
 
-	player.global_position = Vector3(4.0, 19.0, 2.0)
-	world_node.send_command_json(JSON.stringify({"type": "set_player_pos", "x": 4.0, "y": 19.0, "z": 2.0}))
+	player.global_position = elder_pos
+	world_node.send_command_json(JSON.stringify({"type": "set_player_pos", "x": elder_pos.x, "y": elder_pos.y, "z": elder_pos.z}))
 	for i in range(3):
 		await process_frame
 	world_node.send_command_json(JSON.stringify({"type": "interact_entity", "entity_id": elder_id}))
+	world_node.step(0.05)
 	for i in range(5):
 		await process_frame
 	var snap_dlg = JSON.parse_string(world_node.get_snapshot_json())
@@ -296,6 +300,7 @@ func _init() -> void:
 
 	# Verify ChunkTicketManager unload convergence on far teleport
 	world_node.set_unload_grace_ticks(2)
+	player.global_position = Vector3(512.0, 24.0, 512.0)
 	world_node.execute_command("/tp 512 24 512")
 	for i in range(25):
 		await process_frame

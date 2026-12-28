@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Idempotent installer for the Everyone's Game MCP server configuration."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SERVER_SCRIPT = REPO_ROOT / "tools" / "mcp" / "everyones_game_mcp.py"
+
+
+def build_server_entry() -> dict[str, Any]:
+    return {
+        "command": "python3",
+        "args": [str(SERVER_SCRIPT)],
+        "cwd": str(REPO_ROOT),
+    }
+
+
+def upsert_json_mcp_config(config_path: Path, dry_run: bool = False) -> dict[str, Any]:
+    existing: dict[str, Any] = {}
+    if config_path.exists():
+        existing = json.loads(config_path.read_text(encoding="utf-8"))
+    servers = existing.setdefault("mcpServers", {})
+    servers["everyones-game"] = build_server_entry()
+    rendered = json.dumps(existing, indent=2, ensure_ascii=False) + "\n"
+
+    if not dry_run:
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        if config_path.exists():
+            shutil.copy2(config_path, config_path.with_suffix(config_path.suffix + ".bak"))
+        config_path.write_text(rendered, encoding="utf-8")
+
+    return {"target": str(config_path), "dry_run": dry_run, "server": "everyones-game"}
+
+
+def upsert_codex_toml_config(config_path: Path, dry_run: bool = False) -> dict[str, Any]:
+    section_header = "[mcp_servers.everyones-game]"
+    block = (
+        f'{section_header}\n'
+        f'command = "python3"\n'
+        f'args = ["{SERVER_SCRIPT}"]\n'
+        f'cwd = "{REPO_ROOT}"\n'
+    )
+    content = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
+    lines = content.splitlines()
+    out_lines: list[str] = []
+    skip = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            skip = stripped == section_header
+        if not skip:
+            out_lines.append(line)
+
+    new_content = "\n".join(out_lines).rstrip()
+    if new_content:
+        new_content += "\n\n"
+    new_content += block
+
+    if not dry_run:
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        if config_path.exists():
+            shutil.copy2(config_path, config_path.with_suffix(config_path.suffix + ".bak"))
+        config_path.write_text(new_content, encoding="utf-8")
+
+    return {"target": str(config_path), "dry_run": dry_run, "server": "everyones-game"}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Install Everyone's Game MCP config.")
+    parser.add_argument("--dry-run", action="store_true", help="Print planned changes without writing files.")
+    parser.add_argument(
+        "--antigravity-config",
+        type=Path,
+        default=Path.home() / ".gemini" / "antigravity" / "mcp_config.json",
+        help="Path to Antigravity mcp_config.json",
+    )
+    parser.add_argument(
+        "--codex-config",
+        type=Path,
+        default=Path.home() / ".codex" / "config.toml",
+        help="Path to Codex config.toml",
+    )
+    args = parser.parse_args(argv)
+
+    results = [
+        upsert_json_mcp_config(args.antigravity_config, dry_run=args.dry_run),
+        upsert_codex_toml_config(args.codex_config, dry_run=args.dry_run),
+    ]
+    print(json.dumps({"ok": True, "results": results}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
