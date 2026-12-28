@@ -177,6 +177,25 @@ func _init() -> void:
 	for i in range(20):
 		await process_frame
 
+	var hud := root_node2.get_node_or_null("HudLayer")
+	if hud == null:
+		printerr("[HEADLESS_VERIFY] FAIL: Missing HudLayer")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if hud.is_debug_visible():
+		printerr("[HEADLESS_VERIFY] FAIL: Debug overlay should be hidden by default")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	hud.open_workbench()
+	hud.open_menu()
+	hud.close_all_modals()
+
 	var reloaded = JSON.parse_string(world_node2.get_snapshot_json())
 	root_node2.queue_free()
 	await process_frame

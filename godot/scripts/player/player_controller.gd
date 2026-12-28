@@ -39,8 +39,11 @@ func _ready() -> void:
 	if _world_node != null and _world_node.has_signal("snapshot_updated"):
 		_world_node.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 	var hud := get_node_or_null("../HudLayer")
-	if hud != null and hud.has_signal("command_bar_toggled"):
-		hud.connect("command_bar_toggled", Callable(self, "_on_command_bar_toggled"))
+	if hud != null:
+		if hud.has_signal("command_bar_toggled"):
+			hud.connect("command_bar_toggled", Callable(self, "_on_command_bar_toggled"))
+		if hud.has_signal("ui_blocking_changed"):
+			hud.connect("ui_blocking_changed", Callable(self, "_on_command_bar_toggled"))
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_apply_camera_mode()
 	call_deferred("_snap_to_surface")
