@@ -7,6 +7,7 @@ signal telemetry_updated(chunk_count: int, vertex_count: int, tick_count: int)
 const CHUNK_SIZE: int = 16
 
 @export var world_seed: int = 42
+@export var map_preset: String = ""
 @export var data_dir: String = "res://../data"
 @export var manifest_path: String = "res://../assets/manifest.json"
 @export var save_dir: String = "user://saves/default"
@@ -77,6 +78,40 @@ func _build_texture_array() -> Texture2DArray:
 		return null
 	return tex_array
 
+func _resolve_active_preset() -> String:
+	var env_preset := OS.get_environment("EVERYONES_GAME_MAP_PRESET").strip_edges()
+	if not env_preset.is_empty():
+		return env_preset
+	if not map_preset.strip_edges().is_empty():
+		return map_preset.strip_edges()
+	var wb_path := data_dir.path_join("workbench.json")
+	if FileAccess.file_exists(wb_path):
+		var f := FileAccess.open(wb_path, FileAccess.READ)
+		if f != null:
+			var parsed = JSON.parse_string(f.get_as_text())
+			if typeof(parsed) == TYPE_DICTIONARY:
+				var active := str(parsed.get("active_map", "")).strip_edges()
+				if not active.is_empty():
+					return active
+	return "sunlit_grove"
+
+func _delete_dir_recursive(dir_path: String) -> void:
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		return
+	dir.list_dir_begin()
+	var fname := dir.get_next()
+	while fname != "":
+		if fname != "." and fname != "..":
+			var full := dir_path.path_join(fname)
+			if dir.current_is_dir():
+				_delete_dir_recursive(full)
+			else:
+				dir.remove(fname)
+		fname = dir.get_next()
+	dir.list_dir_end()
+	DirAccess.remove_absolute(dir_path)
+
 func _setup_world_node() -> void:
 	world_node = get_node_or_null("../OurWorld")
 	if world_node == null:
@@ -88,12 +123,21 @@ func _setup_world_node() -> void:
 	if world_node.has_method("set_chunk_material") and _terrain_material != null:
 		world_node.set_chunk_material(_terrain_material)
 
-	var env_save := OS.get_environment("EVERYONES_GAME_SAVE_DIR")
-	var target_save := env_save if not env_save.is_empty() else save_dir
-	var is_default_headless := DisplayServer.get_name() == "headless" and env_save.is_empty() and save_dir == "user://saves/default"
-	if use_storage and not target_save.is_empty() and not is_default_headless and world_node.has_method("init_world_with_storage"):
-		var abs_save := ProjectSettings.globalize_path(target_save)
+	var active_preset := _resolve_active_preset()
+	var env_save := OS.get_environment("EVERYONES_GAME_SAVE_DIR").strip_edges()
+	var has_custom_save := not env_save.is_empty() or (not save_dir.is_empty() and save_dir != "user://saves/default")
+	var target_save := env_save if not env_save.is_empty() else (save_dir if has_custom_save else "user://saves/" + active_preset)
+	var is_default_headless := DisplayServer.get_name() == "headless" and not has_custom_save
+	var abs_save := ""
+	if use_storage and not target_save.is_empty() and not is_default_headless:
+		abs_save = ProjectSettings.globalize_path(target_save)
+		if OS.get_environment("EVERYONES_GAME_RESET_SAVE") == "1":
+			_delete_dir_recursive(abs_save)
 		DirAccess.make_dir_recursive_absolute(abs_save)
+
+	if world_node.has_method("init_world_with_preset"):
+		world_node.init_world_with_preset(ProjectSettings.globalize_path(data_dir), active_preset, abs_save)
+	elif not abs_save.is_empty() and world_node.has_method("init_world_with_storage"):
 		world_node.init_world_with_storage(ProjectSettings.globalize_path(data_dir), world_seed, abs_save)
 	elif world_node.has_method("init_world"):
 		world_node.init_world(ProjectSettings.globalize_path(data_dir), world_seed)

@@ -115,7 +115,7 @@ func _build_ui() -> void:
 	_status_label = Label.new()
 	_status_label.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
 	_status_label.add_theme_font_size_override("font_size", 13)
-	_status_label.text = "阳光林地 · 坐标 0, 0, 0"
+	_status_label.text = "%s · 坐标 0, 0, 0" % _resolve_map_display_name()
 	status_margin.add_child(_status_label)
 
 	# Bottom-right subtle keycap hint pill
@@ -408,11 +408,34 @@ func _build_command_bar() -> void:
 	_command_input.text_submitted.connect(_on_command_submitted)
 	_command_bar_panel.add_child(_command_input)
 
+func _resolve_map_display_name() -> String:
+	var active_map := OS.get_environment("EVERYONES_GAME_MAP_PRESET").strip_edges()
+	if active_map.is_empty():
+		var wb_path := "res://../data/workbench.json"
+		if FileAccess.file_exists(wb_path):
+			var wf := FileAccess.open(wb_path, FileAccess.READ)
+			if wf != null:
+				var wp = JSON.parse_string(wf.get_as_text())
+				if typeof(wp) == TYPE_DICTIONARY:
+					active_map = str(wp.get("active_map", "")).strip_edges()
+	if active_map.is_empty():
+		active_map = "sunlit_grove"
+	var map_path := "res://../data/maps/%s.json" % active_map
+	if FileAccess.file_exists(map_path):
+		var mf := FileAccess.open(map_path, FileAccess.READ)
+		if mf != null:
+			var mp = JSON.parse_string(mf.get_as_text())
+			if typeof(mp) == TYPE_DICTIONARY:
+				var friendly := str(mp.get("name", "")).strip_edges()
+				if not friendly.is_empty():
+					return friendly
+	return active_map if not active_map.is_empty() else "阳光林地"
+
 func _update_status_pill() -> void:
 	if _status_label == null or _player == null:
 		return
 	var pos: Vector3 = _player.global_position
-	_status_label.text = "阳光林地 · 位置 %d, %d, %d" % [int(round(pos.x)), int(round(pos.y)), int(round(pos.z))]
+	_status_label.text = "%s · 位置 %d, %d, %d" % [_resolve_map_display_name(), int(round(pos.x)), int(round(pos.y)), int(round(pos.z))]
 
 func _refresh_hotbar() -> void:
 	if _player == null:

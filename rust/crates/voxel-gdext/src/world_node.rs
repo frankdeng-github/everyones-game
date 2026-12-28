@@ -115,6 +115,28 @@ impl OurWorld {
     }
 
     #[func]
+    pub fn init_world_with_preset(
+        &mut self,
+        data_dir: GString,
+        preset_key: GString,
+        save_dir: GString,
+    ) -> bool {
+        let preset_str = preset_key.to_string();
+        let preset_opt = if preset_str.is_empty() {
+            None
+        } else {
+            Some(preset_str)
+        };
+        let save_str = save_dir.to_string();
+        let save_opt = if save_str.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(save_str))
+        };
+        self.init_internal_with_preset(&data_dir.to_string(), &[], 42, save_opt, preset_opt)
+    }
+
+    #[func]
     pub fn execute_command(&mut self, line: GString) -> GString {
         let Some(srv) = self.server.as_mut() else {
             let msg = "World not initialized";
@@ -301,6 +323,17 @@ impl OurWorld {
         seed: u64,
         save_dir: Option<PathBuf>,
     ) -> bool {
+        self.init_internal_with_preset(data_dir, pack_dirs, seed, save_dir, None)
+    }
+
+    fn init_internal_with_preset(
+        &mut self,
+        data_dir: &str,
+        pack_dirs: &[PathBuf],
+        seed: u64,
+        save_dir: Option<PathBuf>,
+        preset_key: Option<String>,
+    ) -> bool {
         for (_, mut node) in self.chunk_nodes.drain() {
             node.queue_free();
         }
@@ -316,14 +349,25 @@ impl OurWorld {
             Ok(reg) => {
                 let arc_reg = Arc::new(reg);
                 let (client_tx, server_tx) = LocalTransport::pair();
-                let srv = match save_dir {
-                    Some(dir) => IntegratedServer::new_with_storage(
+                let srv = if let Some(preset) = preset_key {
+                    IntegratedServer::new_with_preset(
                         seed,
                         Arc::clone(&arc_reg),
-                        dir,
+                        Some(PathBuf::from(data_dir)),
+                        Some(preset),
+                        save_dir,
                         Box::new(server_tx),
-                    ),
-                    None => IntegratedServer::new(seed, Arc::clone(&arc_reg), Box::new(server_tx)),
+                    )
+                } else {
+                    match save_dir {
+                        Some(dir) => IntegratedServer::new_with_storage(
+                            seed,
+                            Arc::clone(&arc_reg),
+                            dir,
+                            Box::new(server_tx),
+                        ),
+                        None => IntegratedServer::new(seed, Arc::clone(&arc_reg), Box::new(server_tx)),
+                    }
                 };
                 let cli = ClientWorld::new(arc_reg, Box::new(client_tx));
                 self.server = Some(srv);
