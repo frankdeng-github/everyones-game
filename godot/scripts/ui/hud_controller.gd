@@ -1,6 +1,8 @@
 extends CanvasLayer
 class_name HudController
 
+signal command_bar_toggled(is_open: bool)
+
 var _telemetry_label: Label
 var _status_label: Label
 var _status_timer: float = 0.0
@@ -11,6 +13,8 @@ var _hotbar_container: HBoxContainer
 var _hotbar_labels: Array[Label] = []
 var _craft_panel: PanelContainer
 var _craft_list: VBoxContainer
+var _cmd_panel: PanelContainer
+var _cmd_input: LineEdit
 var _selected_slot: int = 0
 var _world_node: Node
 
@@ -124,6 +128,24 @@ func _build_ui() -> void:
 		btn.pressed.connect(func(): _on_craft_pressed(recipe_key))
 		_craft_list.add_child(btn)
 
+	# Command bar (toggled by / or T)
+	_cmd_panel = PanelContainer.new()
+	_cmd_panel.anchor_left = 0.0
+	_cmd_panel.anchor_top = 1.0
+	_cmd_panel.anchor_right = 0.0
+	_cmd_panel.anchor_bottom = 1.0
+	_cmd_panel.offset_left = 12
+	_cmd_panel.offset_top = -104
+	_cmd_panel.offset_right = 460
+	_cmd_panel.offset_bottom = -64
+	_cmd_panel.visible = false
+	add_child(_cmd_panel)
+
+	_cmd_input = LineEdit.new()
+	_cmd_input.placeholder_text = "/help, /give planks 8, /tp 0 24 0, /save"
+	_cmd_input.text_submitted.connect(_on_command_submitted)
+	_cmd_panel.add_child(_cmd_input)
+
 func _connect_signals() -> void:
 	var wc := get_node_or_null("../WorldController")
 	if wc != null and wc.has_signal("telemetry_updated"):
@@ -140,10 +162,57 @@ func _connect_signals() -> void:
 			player.connect("world_saved", Callable(self, "_on_world_saved"))
 	if _world_node != null and _world_node.has_signal("snapshot_updated"):
 		_world_node.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
+	if _world_node != null and _world_node.has_signal("command_output"):
+		_world_node.connect("command_output", Callable(self, "_on_command_output"))
 
 func _sync_initial_snapshot() -> void:
 	if _world_node != null and _world_node.has_method("get_snapshot_json"):
 		_on_snapshot_updated(_world_node.get_snapshot_json())
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if _cmd_panel != null and _cmd_panel.visible:
+			if event.keycode == KEY_ESCAPE:
+				_set_command_bar_open(false)
+				get_viewport().set_input_as_handled()
+			return
+		if (_craft_panel == null or not _craft_panel.visible) and (event.keycode == KEY_SLASH or event.keycode == KEY_T):
+			_set_command_bar_open(true, "/" if event.keycode == KEY_SLASH else "")
+			get_viewport().set_input_as_handled()
+
+func _set_command_bar_open(is_open: bool, initial_text: String = "") -> void:
+	if _cmd_panel == null or _cmd_input == null:
+		return
+	_cmd_panel.visible = is_open
+	command_bar_toggled.emit(is_open)
+	if is_open:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_cmd_input.text = initial_text
+		_cmd_input.grab_focus()
+		_cmd_input.caret_column = initial_text.length()
+	else:
+		_cmd_input.release_focus()
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _on_command_submitted(raw_text: String) -> void:
+	var cmd := raw_text.strip_edges()
+	_set_command_bar_open(false)
+	if cmd.is_empty() or _world_node == null or not _world_node.has_method("execute_command"):
+		return
+	var res_json: String = _world_node.execute_command(cmd)
+	var parsed = JSON.parse_string(res_json)
+	if typeof(parsed) == TYPE_DICTIONARY and parsed.get("ok", false) and cmd.begins_with("/tp"):
+		var snap = JSON.parse_string(_world_node.get_snapshot_json())
+		if typeof(snap) == TYPE_DICTIONARY and snap.has("player_pos") and typeof(snap["player_pos"]) == TYPE_ARRAY:
+			var pp: Array = snap["player_pos"]
+			var player := get_node_or_null("../PlayerRig")
+			if player != null and player.has_method("teleport_to") and pp.size() >= 3:
+				player.teleport_to(Vector3(float(pp[0]), float(pp[1]), float(pp[2])))
+
+func _on_command_output(ok: bool, message: String) -> void:
+	if _status_label != null:
+		_status_label.text = message if ok else ("ERR: " + message)
+		_status_timer = 3.5
 
 func _on_world_saved() -> void:
 	if _status_label != null:
@@ -203,7 +272,8 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 			var raw_key = slots[i].get("item_key", null)
 			var c := int(slots[i].get("count", 0))
 			if typeof(raw_key) == TYPE_STRING and not raw_key.is_empty() and c > 0:
-				_hotbar_labels[i].text = "%s\nx%d" % [raw_key.substr(0, 7), c]
+				var short_name: String = raw_key.trim_prefix("everyones_game:")
+				_hotbar_labels[i].text = "%s\nx%d" % [short_name.substr(0, 7), c]
 				placed = true
 		if not placed:
 			_hotbar_labels[i].text = "[%d]" % (i + 1)

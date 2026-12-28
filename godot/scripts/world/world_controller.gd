@@ -165,3 +165,6 @@ func get_total_vertices() -> int:
 	if world_node != null and world_node.has_method("get_total_vertices"):
 		return world_node.get_total_vertices()
 	return 0
+
+func get_beacon_light_count() -> int:
+	return _beacon_lights.size()

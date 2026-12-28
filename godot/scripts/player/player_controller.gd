@@ -27,6 +27,7 @@ var _voxel_cursor: Node3D
 var _world_node: Node
 var _walk_time: float = 0.0
 var _last_synced_pos: Vector3 = Vector3.INF
+var _ui_blocking: bool = false
 
 func _ready() -> void:
 	_setup_collision()
@@ -37,6 +38,9 @@ func _ready() -> void:
 	_world_node = get_node_or_null("../OurWorld")
 	if _world_node != null and _world_node.has_signal("snapshot_updated"):
 		_world_node.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
+	var hud := get_node_or_null("../HudLayer")
+	if hud != null and hud.has_signal("command_bar_toggled"):
+		hud.connect("command_bar_toggled", Callable(self, "_on_command_bar_toggled"))
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_apply_camera_mode()
 	call_deferred("_snap_to_surface")
@@ -137,7 +141,17 @@ func _build_cursor_wireframe() -> void:
 	_voxel_cursor.add_child(mi)
 	_voxel_cursor.visible = false
 
+func _on_command_bar_toggled(is_open: bool) -> void:
+	_ui_blocking = is_open
+
+func teleport_to(target: Vector3) -> void:
+	global_position = target
+	velocity = Vector3.ZERO
+	_last_synced_pos = target
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _ui_blocking:
+		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_yaw -= event.relative.x * MOUSE_SENSITIVITY
 		_pitch = clamp(_pitch - event.relative.y * MOUSE_SENSITIVITY, deg_to_rad(-85.0), deg_to_rad(75.0))
@@ -197,14 +211,15 @@ func _physics_process(delta: float) -> void:
 		velocity.y = JUMP_VELOCITY
 
 	var input_dir := Vector2.ZERO
-	if Input.is_action_pressed("move_forward"):
-		input_dir.y -= 1.0
-	if Input.is_action_pressed("move_back"):
-		input_dir.y += 1.0
-	if Input.is_action_pressed("move_left"):
-		input_dir.x -= 1.0
-	if Input.is_action_pressed("move_right"):
-		input_dir.x += 1.0
+	if not _ui_blocking:
+		if Input.is_action_pressed("move_forward"):
+			input_dir.y -= 1.0
+		if Input.is_action_pressed("move_back"):
+			input_dir.y += 1.0
+		if Input.is_action_pressed("move_left"):
+			input_dir.x -= 1.0
+		if Input.is_action_pressed("move_right"):
+			input_dir.x += 1.0
 
 	var move_dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	if move_dir.length() > 0.01:

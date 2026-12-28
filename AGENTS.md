@@ -1,21 +1,24 @@
-# AGENTS.md — Everyone's Game v0.1
+# AGENTS.md — Everyone's Game v0.2
 
-## 1. Authoritative Verification Command
-Every code or data change must pass:
+## 1. Authoritative Verification Commands
+Fast check (local & Forgejo CI):
 ```bash
-./scripts/verify.sh
+python3 scripts/verify.py --fast
 ```
-Which runs:
-1. `python3 scripts/arch_guard.py`
-2. `cargo test --manifest-path rust/Cargo.toml -p voxel-data`
-3. `cargo check --manifest-path rust/Cargo.toml --workspace`
+Full gate (Rust fmt/clippy/workspace tests + release bench + `voxel-gdext` + Godot headless E2E + Go `-race` tests):
+```bash
+./scripts/verify.sh --full
+```
 
-## 2. 3-Plane Boundaries (Enforced by `scripts/arch_guard.py`)
-- `voxel-data` must NEVER import `voxel-core`, `voxel-sim`, `voxel-gdext`, or `godot`.
-- `voxel-core` must NEVER import `voxel-sim`, `voxel-gdext`, or `godot`.
-- `voxel-sim` must NEVER import `voxel-gdext` or `godot`.
+## 2. 6-Crate & Control-Plane Boundaries (Enforced by `scripts/arch_guard.py`)
+- `voxel-data` must NEVER import `voxel-world`, `voxel-protocol`, `voxel-server`, `voxel-client`, `voxel-gdext`, or `godot`.
+- `voxel-world` must NEVER import `voxel-protocol`, `voxel-server`, `voxel-client`, `voxel-gdext`, `godot`, `GreedyMesher`, or `ChunkMeshData`.
+- `voxel-protocol` must NEVER import `voxel-server`, `voxel-client`, `voxel-gdext`, or `godot`.
+- `voxel-server` must NEVER import `voxel-client`, `voxel-gdext`, `godot`, `GreedyMesher`, or `ChunkMeshData`.
+- `voxel-client` must NEVER import `voxel-server`, `voxel-gdext`, or `godot`.
 - `voxel-gdext` is the ONLY crate that imports `godot` (`godot = { version = "0.5.6", features = ["api-4-7"] }`).
 - `godot/scripts/` must NEVER implement simulation rules or chunk persistence; it calls `OurWorld` and listens to its signals.
+- `services/multiplayer/` is the stdlib-only Go multiplayer control plane (lobby, node registry, signed join tickets) and must not embed Rust simulation rules.
 
 ## 3. Module Ownership
 See [docs/CONTRACT_OWNERSHIP.md](docs/CONTRACT_OWNERSHIP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
