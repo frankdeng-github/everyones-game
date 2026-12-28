@@ -149,6 +149,117 @@ func _init() -> void:
 		quit(1)
 		return
 
+	# M3 E2E: /summon stone_golem, /give stone_sword, player_attack -> cobblestone drop
+	var cobble_before := _count_item(parsed_after, "cobblestone")
+	var summon_golem = JSON.parse_string(world_node.execute_command("/summon stone_golem 3 20 3"))
+	if typeof(summon_golem) != TYPE_DICTIONARY or not summon_golem.get("ok", false):
+		printerr("[HEADLESS_VERIFY] FAIL: /summon stone_golem failed: %s" % str(summon_golem))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	for i in range(5):
+		await process_frame
+
+	var snap_golem = JSON.parse_string(world_node.get_snapshot_json())
+	var golem_id: int = -1
+	var golem_pos := Vector3(3.0, 20.0, 3.0)
+	for ent in snap_golem.get("entities", []):
+		if typeof(ent) == TYPE_DICTIONARY and str(ent.get("kind", "")) == "stone_golem":
+			golem_id = int(ent.get("id", -1))
+			var pos_arr: Array = ent.get("position", [3.0, 20.0, 3.0])
+			if pos_arr.size() >= 3:
+				golem_pos = Vector3(float(pos_arr[0]), float(pos_arr[1]), float(pos_arr[2]))
+			break
+	if golem_id < 0:
+		printerr("[HEADLESS_VERIFY] FAIL: stone_golem not found in snapshot entities")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	var give_sword = JSON.parse_string(world_node.execute_command("/give stone_sword 1"))
+	if typeof(give_sword) != TYPE_DICTIONARY or not give_sword.get("ok", false):
+		printerr("[HEADLESS_VERIFY] FAIL: /give stone_sword 1 failed")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	for i in range(5):
+		await process_frame
+
+	var sword_slot := player.hotbar_items.find("stone_sword")
+	if sword_slot >= 0:
+		player.selected_hotbar_index = sword_slot
+
+	# Move player near stone_golem and attack until defeated
+	var p_pos: Vector3 = player.global_position
+	var aim_dir := (golem_pos - p_pos).normalized()
+	if aim_dir.length_squared() < 0.01:
+		aim_dir = Vector3(0.0, 0.0, 1.0)
+	var golem_defeated := false
+	for attempt in range(25):
+		world_node.send_command_json(JSON.stringify({
+			"type": "player_attack",
+			"origin": [golem_pos.x - aim_dir.x * 1.5, golem_pos.y + 0.5, golem_pos.z - aim_dir.z * 1.5],
+			"direction": [aim_dir.x, 0.0, aim_dir.z],
+			"held_item": "stone_sword",
+		}))
+		for f in range(4):
+			await process_frame
+		var s_chk = JSON.parse_string(world_node.get_snapshot_json())
+		var still_alive := false
+		for ent in s_chk.get("entities", []):
+			if typeof(ent) == TYPE_DICTIONARY and int(ent.get("id", -1)) == golem_id:
+				still_alive = true
+				break
+		if not still_alive:
+			golem_defeated = true
+			break
+
+	if not golem_defeated:
+		printerr("[HEADLESS_VERIFY] FAIL: stone_golem was not defeated")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	var snap_after_kill = JSON.parse_string(world_node.get_snapshot_json())
+	var cobble_after := _count_item(snap_after_kill, "cobblestone")
+	if cobble_after <= cobble_before:
+		printerr("[HEADLESS_VERIFY] FAIL: expected cobblestone > %d after stone_golem kill, got %d" % [cobble_before, cobble_after])
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# M3 E2E: village_elder interact_entity -> active_dialogue
+	var elder_id: int = -1
+	for ent in snap_after_kill.get("entities", []):
+		if typeof(ent) == TYPE_DICTIONARY and str(ent.get("kind", "")) == "village_elder":
+			elder_id = int(ent.get("id", -1))
+			break
+	if elder_id < 0:
+		world_node.execute_command("/summon village_elder 5 20 5")
+		for i in range(5):
+			await process_frame
+		var snap_elder = JSON.parse_string(world_node.get_snapshot_json())
+		for ent in snap_elder.get("entities", []):
+			if typeof(ent) == TYPE_DICTIONARY and str(ent.get("kind", "")) == "village_elder":
+				elder_id = int(ent.get("id", -1))
+				break
+	if elder_id < 0:
+		printerr("[HEADLESS_VERIFY] FAIL: village_elder not found")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	world_node.send_command_json(JSON.stringify({"type": "interact_entity", "entity_id": elder_id}))
+	for i in range(5):
+		await process_frame
+	var snap_dlg = JSON.parse_string(world_node.get_snapshot_json())
+	var dlg = snap_dlg.get("active_dialogue", null)
+	if typeof(dlg) != TYPE_DICTIONARY or str(dlg.get("speaker", "")).is_empty() or dlg.get("lines", []).is_empty():
+		printerr("[HEADLESS_VERIFY] FAIL: expected active_dialogue with speaker and lines, got %s" % str(dlg))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
 	var save_res = JSON.parse_string(world_node.execute_command("/save"))
 	if typeof(save_res) != TYPE_DICTIONARY or not save_res.get("ok", false):
 		printerr("[HEADLESS_VERIFY] FAIL: /save command failed")
