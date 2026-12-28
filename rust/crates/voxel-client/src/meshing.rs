@@ -1,7 +1,6 @@
 use voxel_data::GameDataRegistry;
 
-use crate::chunk::{BlockId, ChunkData};
-use crate::coords::{CHUNK_SIZE, CHUNK_SIZE_I32};
+use voxel_world::{BlockId, ChunkData, CHUNK_SIZE, CHUNK_SIZE_I32};
 
 #[derive(Debug, Clone, Default)]
 pub struct ChunkMeshData {

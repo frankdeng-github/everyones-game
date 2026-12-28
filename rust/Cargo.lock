@@ -252,11 +252,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "voxel-core"
+name = "voxel-client"
 version = "0.1.0"
 dependencies = [
- "serde",
  "voxel-data",
+ "voxel-protocol",
+ "voxel-world",
 ]
 
 [[package]]
@@ -275,18 +276,37 @@ version = "0.1.0"
 dependencies = [
  "godot",
  "serde_json",
- "voxel-core",
+ "voxel-client",
  "voxel-data",
- "voxel-sim",
+ "voxel-protocol",
+ "voxel-server",
+ "voxel-world",
 ]
 
 [[package]]
-name = "voxel-sim"
+name = "voxel-protocol"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
- "voxel-core",
+ "voxel-data",
+ "voxel-world",
+]
+
+[[package]]
+name = "voxel-server"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "voxel-data",
+ "voxel-protocol",
+ "voxel-world",
+]
+
+[[package]]
+name = "voxel-world"
+version = "0.1.0"
+dependencies = [
+ "serde",
  "voxel-data",
 ]
 

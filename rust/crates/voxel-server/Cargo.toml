@@ -1,0 +1,11 @@
+[package]
+name = "voxel-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+voxel-data = { path = "../voxel-data" }
+voxel-world = { path = "../voxel-world" }
+voxel-protocol = { path = "../voxel-protocol" }
+serde.workspace = true

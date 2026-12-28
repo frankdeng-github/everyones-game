@@ -1,71 +1,19 @@
 use std::path::Path;
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use voxel_core::{
-    build_chunk_mesh, chunk_and_local_to_world, generate_chunk, raycast_voxel,
-    world_to_chunk_and_local, ChunkData, ChunkNeighborhood, ChunkPos, WorldVoxelPos, CHUNK_SIZE,
-};
+use voxel_client::{build_chunk_mesh, ChunkNeighborhood, ClientWorld};
 use voxel_data::GameDataRegistry;
+use voxel_protocol::{LocalTransport, ServerPacket, ServerTransport};
+use voxel_world::{
+    generate_chunk, ChunkData, ChunkPos, DimChunkPos, DimensionId, LocalVoxelPos, CHUNK_SIZE,
+};
 
 fn load_registry() -> GameDataRegistry {
     let data_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
         .join("data");
     GameDataRegistry::load_from_dir(&data_dir).expect("load data dir")
-}
-
-#[test]
-fn coords_round_trip_negative_and_positive() {
-    for wx in [-33, -17, -16, -1, 0, 1, 15, 16, 31] {
-        for wy in [-16, 0, 16] {
-            for wz in [-17, 0, 17] {
-                let w = WorldVoxelPos::new(wx, wy, wz);
-                let (c, l) = world_to_chunk_and_local(w);
-                assert_eq!(chunk_and_local_to_world(c, l), w);
-            }
-        }
-    }
-}
-
-#[test]
-fn palette_round_trip() {
-    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
-    assert!(chunk.is_uniform());
-    assert_eq!(chunk.palette_len(), 1);
-
-    // Upgrade to Indexed8
-    chunk.set(1, 2, 3, 5);
-    assert!(!chunk.is_uniform());
-    assert_eq!(chunk.palette_len(), 2);
-    assert_eq!(chunk.get(1, 2, 3), 5);
-    assert_eq!(chunk.get(0, 0, 0), 0);
-
-    // Upgrade to Dense16 (>256 unique IDs)
-    for i in 0..300u16 {
-        let x = (i as usize) % CHUNK_SIZE;
-        let y = ((i as usize) / CHUNK_SIZE) % CHUNK_SIZE;
-        let z = (i as usize) / (CHUNK_SIZE * CHUNK_SIZE);
-        chunk.set(x, y, z, i + 10);
-    }
-    assert_eq!(chunk.palette_len(), 302);
-    for i in 0..300u16 {
-        let x = (i as usize) % CHUNK_SIZE;
-        let y = ((i as usize) / CHUNK_SIZE) % CHUNK_SIZE;
-        let z = (i as usize) / (CHUNK_SIZE * CHUNK_SIZE);
-        assert_eq!(chunk.get(x, y, z), i + 10);
-    }
-
-    // Downgrade back to Uniform
-    for y in 0..CHUNK_SIZE {
-        for z in 0..CHUNK_SIZE {
-            for x in 0..CHUNK_SIZE {
-                chunk.set(x, y, z, 7);
-            }
-        }
-    }
-    assert!(chunk.is_uniform());
-    assert_eq!(chunk.palette_len(), 1);
-    assert_eq!(chunk.get(8, 8, 8), 7);
 }
 
 #[test]
@@ -76,7 +24,7 @@ fn outward_ccw_normal_dot_product_positive_all_6_faces() {
 
     let neighbors = ChunkNeighborhood::new(&chunk);
     let mesh = build_chunk_mesh(&chunk, &neighbors, &reg);
-    assert_eq!(mesh.indices.len(), 36); // 6 faces * 2 tris * 3 indices
+    assert_eq!(mesh.indices.len(), 36);
 
     for &tri in mesh.indices.as_chunks::<3>().0 {
         let p0 = mesh.positions[tri[0] as usize];
@@ -109,7 +57,6 @@ fn greedy_meshing_vertex_reduction_ge_50_percent() {
     let neighbors = ChunkNeighborhood::new(&chunk);
     let mesh = build_chunk_mesh(&chunk, &neighbors, &reg);
 
-    // Naive meshing of 16x16x1 slab has at least 16*16*2*4 = 2048 vertices (top+bottom) + sides
     let naive_min_vertices = 16 * 16 * 2 * 4;
     assert!(
         mesh.positions.len() <= naive_min_vertices / 2,
@@ -122,8 +69,8 @@ fn greedy_meshing_vertex_reduction_ge_50_percent() {
 fn ao_corner_darkening() {
     let reg = load_registry();
     let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
-    chunk.set(8, 8, 8, 3); // stone
-    chunk.set(9, 9, 8, 3); // occluder next to +Y face of (8,8,8)
+    chunk.set(8, 8, 8, 3);
+    chunk.set(9, 9, 8, 3);
 
     let neighbors = ChunkNeighborhood::new(&chunk);
     let mesh = build_chunk_mesh(&chunk, &neighbors, &reg);
@@ -133,19 +80,51 @@ fn ao_corner_darkening() {
 }
 
 #[test]
-fn dda_exact_hit_and_face_normal() {
-    let hit = raycast_voxel([0.5, 0.5, 0.5], [1.0, 0.0, 0.0], 10.0, |pos| {
-        if pos == WorldVoxelPos::new(4, 0, 0) {
-            3
-        } else {
-            0
-        }
-    })
-    .expect("should hit");
+fn client_world_handles_chunk_load_delta_unload_and_raycast() {
+    let reg = Arc::new(load_registry());
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut cw = ClientWorld::new(Arc::clone(&reg), Box::new(client_tx));
 
-    assert_eq!(hit.pos, WorldVoxelPos::new(4, 0, 0));
-    assert_eq!(hit.normal, [-1, 0, 0]);
-    assert_eq!(hit.block_id, 3);
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    chunk.set(4, 0, 0, reg.block_id("stone").unwrap());
+    server_tx.send(ServerPacket::ChunkLoaded {
+        pos: dpos.clone(),
+        chunk: Arc::new(chunk),
+    });
+
+    cw.poll();
+    assert_eq!(cw.cached_chunk_count(), 1);
+    let hit = cw
+        .raycast_voxel([0.5, 0.5, 0.5], [1.0, 0.0, 0.0], 10.0)
+        .expect("client raycast should hit stone");
+    assert_eq!(hit.pos.x, 4);
+
+    // BlockDelta removes stone -> raycast misses
+    server_tx.send(ServerPacket::BlockDelta {
+        pos: dpos.clone(),
+        local: LocalVoxelPos::new(4, 0, 0),
+        block_id: 0,
+    });
+    cw.poll();
+    assert!(cw
+        .raycast_voxel([0.5, 0.5, 0.5], [1.0, 0.0, 0.0], 10.0)
+        .is_none());
+
+    // Wait briefly for mesh pool
+    for _ in 0..20 {
+        cw.poll();
+        if !cw.drain_ready_meshes(8).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Unload
+    server_tx.send(ServerPacket::ChunkUnloaded { pos: dpos.clone() });
+    cw.poll();
+    assert_eq!(cw.cached_chunk_count(), 0);
+    assert_eq!(cw.drain_unloaded_chunks(), vec![dpos]);
 }
 
 #[test]

@@ -36,10 +36,30 @@ def test_clean_repo_passes(tmp_path: Path) -> None:
 def test_rust_three_plane_violation_fails(tmp_path: Path) -> None:
     _make_minimal_repo(tmp_path)
     (tmp_path / "rust" / "crates" / "voxel-data" / "src" / "lib.rs").write_text(
-        "use voxel_core::Chunk;\n", encoding="utf-8"
+        "use voxel_world::ChunkData;\n", encoding="utf-8"
     )
     errors = arch_guard.check_repo(tmp_path)
-    assert any("voxel_core" in e for e in errors)
+    assert any("voxel_world" in e for e in errors)
+
+
+def test_rust_six_crate_cs_isolation_fails(tmp_path: Path) -> None:
+    _make_minimal_repo(tmp_path)
+    (tmp_path / "rust" / "crates" / "voxel-server" / "src").mkdir(parents=True)
+    (tmp_path / "rust" / "crates" / "voxel-server" / "src" / "lib.rs").write_text(
+        "use voxel_client::ClientWorld;\n", encoding="utf-8"
+    )
+    (tmp_path / "rust" / "crates" / "voxel-client" / "src").mkdir(parents=True)
+    (tmp_path / "rust" / "crates" / "voxel-client" / "src" / "lib.rs").write_text(
+        "use voxel_server::IntegratedServer;\n", encoding="utf-8"
+    )
+    (tmp_path / "rust" / "crates" / "voxel-world" / "src").mkdir(parents=True)
+    (tmp_path / "rust" / "crates" / "voxel-world" / "src" / "lib.rs").write_text(
+        "use voxel_protocol::ClientPacket;\n", encoding="utf-8"
+    )
+    errors = arch_guard.check_repo(tmp_path)
+    assert any("voxel_client" in e for e in errors)
+    assert any("voxel_server" in e for e in errors)
+    assert any("voxel_protocol" in e for e in errors)
 
 
 def test_missing_asset_license_fails(tmp_path: Path) -> None:

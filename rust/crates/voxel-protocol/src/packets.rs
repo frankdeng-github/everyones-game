@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
-use voxel_core::ChunkPos;
+use voxel_world::{BlockId, ChunkData, DimChunkPos, DimensionId, LocalVoxelPos};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -34,29 +36,11 @@ pub enum SimCommand {
     SelectHotbar {
         slot: usize,
     },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum SimEvent {
-    ChunkDirty {
-        pos: ChunkPos,
+    RunCommand {
+        line: String,
     },
-    MeshReady {
-        pos: ChunkPos,
-    },
-    InventoryChanged,
-    CompanionUpdated {
-        x: f32,
-        y: f32,
-        z: f32,
-        mode: String,
-    },
-    Crafted {
-        recipe_key: String,
-    },
-    Error {
-        message: String,
+    SwitchDimension {
+        dimension: String,
     },
 }
 
@@ -92,6 +76,13 @@ pub struct CompanionSnapshot {
     pub carried_count: u16,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BeaconPosSnapshot {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PerfStatsSnapshot {
     pub tick_ms: f32,
@@ -99,16 +90,54 @@ pub struct PerfStatsSnapshot {
     pub pending_meshes: usize,
     pub ready_meshes: usize,
     pub active_companions: usize,
+    pub active_tickets: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WorldSnapshot {
+    pub dimension: String,
     pub player_pos: [f32; 3],
     pub selected_hotbar: usize,
     pub hotbar: Vec<HotbarSlotSnapshot>,
     pub inventory: Vec<InventorySlot>,
     pub companion: CompanionState,
     pub companions: Vec<CompanionSnapshot>,
+    pub beacons: Vec<BeaconPosSnapshot>,
     pub camp_stockpile: Vec<InventorySlot>,
     pub perf: PerfStatsSnapshot,
+}
+
+#[derive(Debug, Clone)]
+pub enum ClientPacket {
+    Handshake { protocol_version: u32 },
+    Command(SimCommand),
+    RequestSave,
+}
+
+#[derive(Debug, Clone)]
+pub enum ServerPacket {
+    HandshakeAck {
+        protocol_version: u32,
+        default_dimension: DimensionId,
+    },
+    ChunkLoaded {
+        pos: DimChunkPos,
+        chunk: Arc<ChunkData>,
+    },
+    ChunkUnloaded {
+        pos: DimChunkPos,
+    },
+    BlockDelta {
+        pos: DimChunkPos,
+        local: LocalVoxelPos,
+        block_id: BlockId,
+    },
+    WorldSnapshot(WorldSnapshot),
+    CommandOutput {
+        ok: bool,
+        message: String,
+    },
+    Error {
+        message: String,
+    },
 }

@@ -10,13 +10,36 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 FORBIDDEN_RUST = {
-    "voxel-data": ["voxel_core", "voxel_sim", "voxel_gdext", "godot"],
-    "voxel-core": ["voxel_sim", "voxel_gdext", "godot"],
-    "voxel-sim": ["voxel_gdext", "godot"],
+    "voxel-data": [
+        "voxel_world",
+        "voxel_protocol",
+        "voxel_server",
+        "voxel_client",
+        "voxel_gdext",
+        "godot",
+    ],
+    "voxel-world": [
+        "voxel_protocol",
+        "voxel_server",
+        "voxel_client",
+        "voxel_gdext",
+        "godot",
+        "GreedyMesher",
+        "ChunkMeshData",
+    ],
+    "voxel-protocol": ["voxel_server", "voxel_client", "voxel_gdext", "godot"],
+    "voxel-server": [
+        "voxel_client",
+        "voxel_gdext",
+        "godot",
+        "GreedyMesher",
+        "ChunkMeshData",
+    ],
+    "voxel-client": ["voxel_server", "voxel_gdext", "godot"],
 }
 
 GDEXT_BANNED = ["rand::", "tokio::", "std::fs::write"]
-GODOT_BANNED = ["OS.execute", "voxel_sim"]
+GODOT_BANNED = ["OS.execute", "voxel_sim", "voxel_server"]
 HARDCODED_TMP_RE = re.compile(r"""['"]/tmp/""")
 
 
