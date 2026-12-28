@@ -153,6 +153,7 @@ func (s *Store) CreateRoom(hostPlayerID string, req protocol.CreateRoomRequest) 
 		NodeAddr:        best.PublicAddr,
 		Seed:            req.Seed,
 		Dimension:       dim,
+		MapPreset:       strings.TrimSpace(req.MapPreset),
 		ProtocolVersion: protocol.ProtocolVersion,
 		MaxPlayers:      maxPlayers,
 		CurrentPlayers:  0,

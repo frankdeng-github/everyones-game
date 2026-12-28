@@ -5,6 +5,7 @@ use std::process;
 use voxel_data::{GameDataRegistry, WorldPresetDef};
 use voxel_world::preview::generate_map_preview;
 
+#[allow(clippy::type_complexity)]
 fn parse_args() -> Result<(PathBuf, Option<String>, bool, i32, i32, u32, u32), String> {
     let mut args = std::env::args().skip(1);
     let mut data_dir: Option<PathBuf> = None;

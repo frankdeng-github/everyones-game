@@ -63,6 +63,7 @@ type RoomInfo struct {
 	NodeAddr        string     `json:"node_addr"`
 	Seed            uint64     `json:"seed"`
 	Dimension       string     `json:"dimension"`
+	MapPreset       string     `json:"map_preset,omitempty"`
 	ProtocolVersion uint32     `json:"protocol_version"`
 	MaxPlayers      int        `json:"max_players"`
 	CurrentPlayers  int        `json:"current_players"`
@@ -74,6 +75,7 @@ type CreateRoomRequest struct {
 	Name       string `json:"name"`
 	Seed       uint64 `json:"seed"`
 	Dimension  string `json:"dimension,omitempty"`
+	MapPreset  string `json:"map_preset,omitempty"`
 	MaxPlayers int    `json:"max_players,omitempty"`
 	Region     string `json:"region,omitempty"`
 }

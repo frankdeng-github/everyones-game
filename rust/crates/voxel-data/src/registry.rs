@@ -7,7 +7,8 @@ use crate::pack::DataPackLoader;
 use crate::resource_id::ResourceId;
 use crate::tags::{resolve_kind, TagKind, TagRegistry};
 use crate::types::{
-    BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, RecipeIngredient, StructureDef, WorldPresetDef,
+    BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, RecipeIngredient, StructureDef,
+    WorldPresetDef,
 };
 
 #[derive(Debug, Error)]

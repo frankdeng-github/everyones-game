@@ -171,7 +171,12 @@ def stop_pid_file(pid_file: Path, wait_seconds: float = 5.0) -> bool:
 def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tuple[bool, int | None]:
     """Ensure Go control plane is running on addr with workbench enabled; returns (started_by_us, pid)."""
     mp_dir = ROOT / "services" / "multiplayer"
-    stale = rebuild and needs_rebuild(BACKEND_BIN, [mp_dir], (".go",), ("go.mod", "go.sum"))
+    stale = rebuild and needs_rebuild(
+        BACKEND_BIN,
+        [mp_dir],
+        (".go", ".html", ".js", ".css", ".svg"),
+        ("go.mod", "go.sum"),
+    )
     health = get_backend_health(addr)
     if health is not None and not stale and health.get("workbench_enabled") is True:
         _log(f"Reusing healthy workbench backend at {addr}")
@@ -237,6 +242,25 @@ def ensure_gdext_and_import(env: dict[str, str], rebuild: bool = True) -> None:
             check=True,
         )
 
+    map_preview_bin = ROOT / "rust" / "target" / "debug" / "voxel-map-preview"
+    if rebuild and needs_rebuild(map_preview_bin, rust_sources, (".rs",), ("Cargo.toml", "Cargo.lock")):
+        _log("Building Rust voxel-map-preview...")
+        subprocess.run(
+            [
+                "cargo",
+                "build",
+                "--manifest-path",
+                str(ROOT / "rust" / "Cargo.toml"),
+                "-p",
+                "voxel-world",
+                "--bin",
+                "voxel-map-preview",
+            ],
+            cwd=str(ROOT),
+            env=env,
+            check=True,
+        )
+
     ext_cfg = ROOT / "godot" / ".godot" / "extension_list.cfg"
     if not ext_cfg.is_file():
         _log("Importing Godot project metadata...")
@@ -258,7 +282,14 @@ def ensure_gdext_and_import(env: dict[str, str], rebuild: bool = True) -> None:
         )
 
 
-def _launch_godot(editor: bool, addr: str, keep_backend: bool, no_build: bool) -> int:
+def _launch_godot(
+    editor: bool,
+    addr: str,
+    keep_backend: bool,
+    no_build: bool,
+    map_preset: str | None = None,
+    reset_save: bool = False,
+) -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     lock_fh = LOCK_FILE.open("w", encoding="utf-8")
     try:
@@ -268,6 +299,10 @@ def _launch_godot(editor: bool, addr: str, keep_backend: bool, no_build: bool) -
         return 0
 
     env = build_runtime_env()
+    if map_preset:
+        env["EVERYONES_GAME_MAP_PRESET"] = map_preset
+    if reset_save:
+        env["EVERYONES_GAME_RESET_SAVE"] = "1"
     started_backend = False
     try:
         started_backend, _ = ensure_backend(addr, env, rebuild=not no_build)
@@ -323,7 +358,14 @@ def cmd_start(args: argparse.Namespace) -> int:
         if args.notify:
             notify("Everyone's Game 后端已就绪", msg)
         return 0
-    return _launch_godot(editor=False, addr=args.addr, keep_backend=args.keep_backend, no_build=args.no_build)
+    return _launch_godot(
+        editor=False,
+        addr=args.addr,
+        keep_backend=args.keep_backend,
+        no_build=args.no_build,
+        map_preset=args.map_preset,
+        reset_save=args.reset_save,
+    )
 
 
 def open_browser(url: str, env: dict[str, str]) -> bool:
@@ -351,7 +393,14 @@ def cmd_workbench(args: argparse.Namespace) -> int:
 
 
 def cmd_editor(args: argparse.Namespace) -> int:
-    return _launch_godot(editor=True, addr=args.addr, keep_backend=args.keep_backend, no_build=args.no_build)
+    return _launch_godot(
+        editor=True,
+        addr=args.addr,
+        keep_backend=args.keep_backend,
+        no_build=args.no_build,
+        map_preset=args.map_preset,
+        reset_save=args.reset_save,
+    )
 
 
 def cmd_stop(args: argparse.Namespace) -> int:
@@ -397,6 +446,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_start.add_argument("--no-build", action="store_true", help="Skip Go/Rust incremental rebuild checks")
     p_start.add_argument("--notify", action="store_true", help="Send desktop notification")
     p_start.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
+    p_start.add_argument("--map", dest="map_preset", default=None, help="Map preset key (sets EVERYONES_GAME_MAP_PRESET)")
+    p_start.add_argument("--reset-save", action="store_true", help="Reset save on startup (sets EVERYONES_GAME_RESET_SAVE=1)")
 
     p_wb = sub.add_parser("workbench", help="Start backend + open AI Web Workbench in browser")
     p_wb.add_argument("--no-build", action="store_true", help="Skip Go/Rust incremental rebuild checks")
@@ -406,6 +457,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_editor.add_argument("--keep-backend", action="store_true", help="Keep backend running after Godot exits")
     p_editor.add_argument("--no-build", action="store_true", help="Skip Go/Rust incremental rebuild checks")
     p_editor.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
+    p_editor.add_argument("--map", dest="map_preset", default=None, help="Map preset key (sets EVERYONES_GAME_MAP_PRESET)")
+    p_editor.add_argument("--reset-save", action="store_true", help="Reset save on startup (sets EVERYONES_GAME_RESET_SAVE=1)")
 
     p_stop = sub.add_parser("stop", help="Stop running frontend and backend")
     p_stop.add_argument("--quiet", action="store_true", help="Suppress desktop notification")

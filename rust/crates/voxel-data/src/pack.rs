@@ -38,9 +38,8 @@ impl DataPackLoader {
 
         let mut structures = read_json_dir::<StructureDef>(&base_dir.join("structures"))?;
         let mut maps = read_json_dir::<WorldPresetDef>(&base_dir.join("maps"))?;
-        let mut workbench =
-            read_optional_json::<WorkbenchState>(&base_dir.join("workbench.json"))?
-                .unwrap_or_default();
+        let mut workbench = read_optional_json::<WorkbenchState>(&base_dir.join("workbench.json"))?
+            .unwrap_or_default();
 
         for overlay in overlay_dirs {
             let manifest_path = overlay.join("pack.json");
