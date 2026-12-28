@@ -46,23 +46,25 @@ def sync_assets(source_dir: Path, root: Path, use_pixelfixer: bool = True) -> di
     assets_dir = root / "assets"
     tex_dir = assets_dir / "textures" / "blocks"
     sprite_dir = assets_dir / "sprites"
+    icon_dir = assets_dir / "icons"
     audio_dir = assets_dir / "audio"
     manifest_path = assets_dir / "manifest.json"
 
     tex_dir.mkdir(parents=True, exist_ok=True)
     sprite_dir.mkdir(parents=True, exist_ok=True)
+    icon_dir.mkdir(parents=True, exist_ok=True)
     audio_dir.mkdir(parents=True, exist_ok=True)
 
-    manifest: dict[str, list[dict]] = {"textures": [], "sprites": [], "audio": []}
+    manifest: dict[str, list[dict]] = {"textures": [], "sprites": [], "icons": [], "audio": []}
     if manifest_path.is_file():
         loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for key in ("textures", "sprites", "audio"):
+        for key in ("textures", "sprites", "icons", "audio"):
             if key in loaded and isinstance(loaded[key], list):
                 manifest[key] = loaded[key]
 
     by_name = {
         key: {item["name"]: item for item in manifest[key]}
-        for key in ("textures", "sprites", "audio")
+        for key in ("textures", "sprites", "icons", "audio")
     }
 
     pixelfixer = find_pixelfixer(root) if use_pixelfixer else None
@@ -75,8 +77,15 @@ def sync_assets(source_dir: Path, root: Path, use_pixelfixer: bool = True) -> di
         name = src.stem
 
         if ext == ".png":
-            kind = "sprites" if "sprites" in rel_parts else "textures"
-            dest_dir = sprite_dir if kind == "sprites" else tex_dir
+            if "sprites" in rel_parts:
+                kind = "sprites"
+                dest_dir = sprite_dir
+            elif "icons" in rel_parts:
+                kind = "icons"
+                dest_dir = icon_dir
+            else:
+                kind = "textures"
+                dest_dir = tex_dir
             dest = dest_dir / f"{name}.png"
 
             if pixelfixer is not None:
@@ -101,7 +110,11 @@ def sync_assets(source_dir: Path, root: Path, use_pixelfixer: bool = True) -> di
                 )
 
             rel_path = dest.relative_to(root).as_posix()
-            by_name[kind][name] = {"name": name, "path": rel_path, "size": [w, h]}
+            entry = {"name": name, "path": rel_path, "size": [w, h]}
+            existing = by_name[kind].get(name)
+            if existing and "source" in existing:
+                entry["source"] = existing["source"]
+            by_name[kind][name] = entry
 
         elif ext in AUDIO_EXTS:
             dest = audio_dir / src.name
@@ -113,6 +126,8 @@ def sync_assets(source_dir: Path, root: Path, use_pixelfixer: bool = True) -> di
         "textures": sorted(by_name["textures"].values(), key=lambda x: x["name"]),
         "sprites": sorted(by_name["sprites"].values(), key=lambda x: x["name"]),
     }
+    if by_name["icons"]:
+        out_manifest["icons"] = sorted(by_name["icons"].values(), key=lambda x: x["name"])
     if by_name["audio"]:
         out_manifest["audio"] = sorted(by_name["audio"].values(), key=lambda x: x["name"])
 
