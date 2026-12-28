@@ -1,4 +1,4 @@
-name: PixelRealm CI
+name: Everyone's Game CI
 
 on:
   push:
@@ -10,9 +10,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python test dependencies
+        run: python3 -m pip install --no-cache-dir pytest pillow
       - uses: dtolnay/rust-toolchain@stable
       - name: Architecture Guard
         run: python3 scripts/arch_guard.py
+      - name: Python Guardrail & Asset Tests
+        run: python3 -m pytest -q tests/
       - name: Voxel Data Tests
         run: cargo test --manifest-path rust/Cargo.toml -p voxel-data
       - name: Workspace Check
