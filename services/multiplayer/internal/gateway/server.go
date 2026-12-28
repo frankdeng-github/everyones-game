@@ -25,6 +25,7 @@ type Server struct {
 	tokens *auth.TokenService
 	logger *slog.Logger
 	mux    *http.ServeMux
+	ai     *workbenchAIService
 }
 
 func NewServer(cfg config.Config, store *registry.Store, tokens *auth.TokenService, logger *slog.Logger) *Server {
@@ -37,6 +38,7 @@ func NewServer(cfg config.Config, store *registry.Store, tokens *auth.TokenServi
 		tokens: tokens,
 		logger: logger,
 		mux:    http.NewServeMux(),
+		ai:     newWorkbenchAIService(),
 	}
 	s.registerRoutes()
 	return s
@@ -62,12 +64,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/rooms/{id}", s.handleCloseRoom)
 
 	s.mux.HandleFunc("POST /api/v1/tickets/verify", s.handleVerifyTicket)
+	s.registerWorkbenchRoutes()
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":           "ok",
 		"protocol_version": protocol.ProtocolVersion,
+		"workbench_enabled": s.cfg.WorkbenchRoot != "",
 	})
 }
 
