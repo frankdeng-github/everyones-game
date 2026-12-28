@@ -1,8 +1,13 @@
 package gateway
 
 import (
+	"bytes"
+	"context"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
+	"image/png"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -10,13 +15,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 )
 
 //go:embed web/*
 var workbenchFS embed.FS
 
-var validBlockAssetRe = regexp.MustCompile(`^[a-z0-9_]+\.png$`)
+var (
+	validBlockAssetRe = regexp.MustCompile(`^[a-z0-9_]+\.png$`)
+	validSlugRe       = regexp.MustCompile(`^[a-z0-9_]+$`)
+)
 
 type workbenchBlock struct {
 	ID            int               `json:"id"`
@@ -47,10 +57,21 @@ func (s *Server) registerWorkbenchRoutes() {
 	s.mux.HandleFunc("GET /favicon.ico", s.handleWorkbenchFavicon)
 	s.mux.HandleFunc("GET /static/{file}", s.handleWorkbenchStatic)
 	s.mux.HandleFunc("GET /assets/blocks/{file}", s.handleBlockAsset)
+	s.mux.HandleFunc("GET /assets/sprites/{file}", s.handleSpriteAsset)
 
 	s.mux.HandleFunc("GET /api/v1/workbench/catalog", s.handleGetCatalog)
 	s.mux.HandleFunc("PUT /api/v1/workbench/blocks", s.handlePutBlocks)
 	s.mux.HandleFunc("PUT /api/v1/workbench/recipes", s.handlePutRecipes)
+	s.mux.HandleFunc("PUT /api/v1/workbench/items", s.handlePutItems)
+	s.mux.HandleFunc("PUT /api/v1/workbench/entities", s.handlePutEntities)
+	s.mux.HandleFunc("PUT /api/v1/workbench/biomes", s.handlePutBiomes)
+	s.mux.HandleFunc("PUT /api/v1/workbench/maps/{key}", s.handlePutMap)
+	s.mux.HandleFunc("DELETE /api/v1/workbench/maps/{key}", s.handleDeleteMap)
+	s.mux.HandleFunc("PUT /api/v1/workbench/active-map", s.handlePutActiveMap)
+	s.mux.HandleFunc("PUT /api/v1/workbench/structures/{key}", s.handlePutStructure)
+	s.mux.HandleFunc("DELETE /api/v1/workbench/structures/{key}", s.handleDeleteStructure)
+	s.mux.HandleFunc("POST /api/v1/workbench/sprites/{name}", s.handlePostSprite)
+	s.mux.HandleFunc("POST /api/v1/workbench/map-preview", s.handleMapPreview)
 	s.mux.HandleFunc("POST /api/v1/workbench/launch", s.handleLaunchWorkbench)
 
 	s.mux.HandleFunc("GET /api/v1/workbench/runtimes", s.handleGetRuntimes)
@@ -183,13 +204,30 @@ func (s *Server) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 
 	_, gdextErr := os.Stat(filepath.Join(s.cfg.WorkbenchRoot, "rust", "target", "debug", "libvoxel_gdext.so"))
 	_, godotErr := os.Stat(filepath.Join(s.cfg.WorkbenchRoot, "godot", "project.godot"))
+	_, previewReady := s.findMapPreviewBinary()
+
+	activeMap := s.readActiveMap()
+	items := readOptionalJSONArray(filepath.Join(s.cfg.WorkbenchRoot, "data", "items.json"))
+	entities := readOptionalJSONArray(filepath.Join(s.cfg.WorkbenchRoot, "data", "entities.json"))
+	biomes := readOptionalJSONArray(filepath.Join(s.cfg.WorkbenchRoot, "data", "biomes.json"))
+	maps := readOptionalJSONDir(filepath.Join(s.cfg.WorkbenchRoot, "data", "maps"))
+	structures := readOptionalJSONDir(filepath.Join(s.cfg.WorkbenchRoot, "data", "structures"))
+	sprites := s.readManifestSprites()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"workbench_root": s.cfg.WorkbenchRoot,
 		"gdext_ready":    gdextErr == nil,
 		"godot_ready":    godotErr == nil,
+		"preview_ready":  previewReady,
+		"active_map":     activeMap,
 		"blocks":         blocks,
+		"items":          items,
 		"recipes":        recipes,
+		"entities":       entities,
+		"biomes":         biomes,
+		"maps":           maps,
+		"structures":     structures,
+		"sprites":        sprites,
 	})
 }
 
@@ -280,7 +318,9 @@ func (s *Server) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Target string `json:"target"`
+		Target    string `json:"target"`
+		Map       string `json:"map,omitempty"`
+		ResetSave bool   `json:"reset_save,omitempty"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -301,8 +341,19 @@ func (s *Server) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	launcherPath := filepath.Join(s.cfg.WorkbenchRoot, "scripts", "launcher.py")
-	cmd := exec.Command("/usr/bin/python3", launcherPath, subcmd, "--keep-backend")
+	args := []string{filepath.Join(s.cfg.WorkbenchRoot, "scripts", "launcher.py"), subcmd, "--keep-backend"}
+	if mapKey := strings.TrimSpace(req.Map); mapKey != "" {
+		if !validSlugRe.MatchString(mapKey) {
+			writeError(w, http.StatusBadRequest, "invalid_map", "map key must match ^[a-z0-9_]+$")
+			return
+		}
+		args = append(args, "--map", mapKey)
+	}
+	if req.ResetSave {
+		args = append(args, "--reset-save")
+	}
+
+	cmd := exec.Command("/usr/bin/python3", args...)
 	cmd.Dir = s.cfg.WorkbenchRoot
 	if err := cmd.Start(); err != nil {
 		writeError(w, http.StatusInternalServerError, "launch_failed", err.Error())
@@ -320,14 +371,549 @@ func (s *Server) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeAtomicJSON(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
 	raw, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
 	raw = append(raw, '\n')
+	return writeAtomicBytes(path, raw)
+}
+
+func writeAtomicBytes(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+func readOptionalJSONArray(path string) []any {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return []any{}
+	}
+	var out []any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return []any{}
+	}
+	return out
+}
+
+func readOptionalJSONDir(dir string) []any {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []any{}
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	out := make([]any, 0, len(names))
+	for _, name := range names {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		var item any
+		if err := json.Unmarshal(raw, &item); err != nil {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func (s *Server) readActiveMap() string {
+	raw, err := os.ReadFile(filepath.Join(s.cfg.WorkbenchRoot, "data", "workbench.json"))
+	if err != nil {
+		return ""
+	}
+	var wb struct {
+		ActiveMap string `json:"active_map"`
+	}
+	if err := json.Unmarshal(raw, &wb); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(wb.ActiveMap)
+}
+
+func (s *Server) readManifestSprites() []any {
+	raw, err := os.ReadFile(filepath.Join(s.cfg.WorkbenchRoot, "assets", "manifest.json"))
+	if err != nil {
+		return []any{}
+	}
+	var manifest struct {
+		Sprites []any `json:"sprites"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil || manifest.Sprites == nil {
+		return []any{}
+	}
+	return manifest.Sprites
+}
+
+func (s *Server) findMapPreviewBinary() (string, bool) {
+	candidates := []string{
+		filepath.Join(s.cfg.WorkbenchRoot, "rust", "target", "debug", "voxel-map-preview"),
+		filepath.Join(s.cfg.WorkbenchRoot, "rust", "target", "release", "voxel-map-preview"),
+	}
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && !info.IsDir() {
+			return c, true
+		}
+	}
+	return "", false
+}
+
+func validateKeyedRecords(records []map[string]any, kind string) (map[string]struct{}, string, string) {
+	seen := make(map[string]struct{}, len(records))
+	for _, rec := range records {
+		key, _ := rec["key"].(string)
+		name, _ := rec["name"].(string)
+		key = strings.TrimSpace(key)
+		if key == "" || strings.TrimSpace(name) == "" {
+			return nil, "invalid_" + kind, kind + " key and name are required"
+		}
+		if _, dup := seen[key]; dup {
+			return nil, "duplicate_" + kind + "_key", "duplicate " + kind + " key: " + key
+		}
+		seen[key] = struct{}{}
+	}
+	return seen, "", ""
+}
+
+func (s *Server) handlePutItems(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	var items []map[string]any
+	if err := decodeJSON(w, r, &items); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if _, code, msg := validateKeyedRecords(items, "item"); code != "" {
+		writeError(w, http.StatusBadRequest, code, msg)
+		return
+	}
+	if err := writeAtomicJSON(filepath.Join(s.cfg.WorkbenchRoot, "data", "items.json"), items); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_items_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(items)})
+}
+
+func (s *Server) handlePutEntities(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	var entities []map[string]any
+	if err := decodeJSON(w, r, &entities); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	seen, code, msg := validateKeyedRecords(entities, "entity")
+	if code != "" {
+		writeError(w, http.StatusBadRequest, code, msg)
+		return
+	}
+	if _, ok := seen["player"]; !ok {
+		writeError(w, http.StatusBadRequest, "missing_player", "entities.json must keep key='player'")
+		return
+	}
+	if err := writeAtomicJSON(filepath.Join(s.cfg.WorkbenchRoot, "data", "entities.json"), entities); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_entities_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(entities)})
+}
+
+func (s *Server) handlePutBiomes(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	var biomes []map[string]any
+	if err := decodeJSON(w, r, &biomes); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if len(biomes) < 1 {
+		writeError(w, http.StatusBadRequest, "empty_biomes", "biomes.json must contain at least 1 biome")
+		return
+	}
+	if _, code, msg := validateKeyedRecords(biomes, "biome"); code != "" {
+		writeError(w, http.StatusBadRequest, code, msg)
+		return
+	}
+	if err := writeAtomicJSON(filepath.Join(s.cfg.WorkbenchRoot, "data", "biomes.json"), biomes); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_biomes_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(biomes)})
+}
+
+func (s *Server) handlePutMap(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	if !validSlugRe.MatchString(key) {
+		writeError(w, http.StatusBadRequest, "invalid_map_key", "map key must match ^[a-z0-9_]+$")
+		return
+	}
+	var preset map[string]any
+	if err := decodeJSON(w, r, &preset); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	name, _ := preset["name"].(string)
+	if strings.TrimSpace(name) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_map", "map name is required")
+		return
+	}
+	preset["key"] = key
+	target := filepath.Join(s.cfg.WorkbenchRoot, "data", "maps", key+".json")
+	if err := writeAtomicJSON(target, preset); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_map_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key": key})
+}
+
+func (s *Server) handleDeleteMap(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	if !validSlugRe.MatchString(key) {
+		writeError(w, http.StatusBadRequest, "invalid_map_key", "map key must match ^[a-z0-9_]+$")
+		return
+	}
+	if key == s.readActiveMap() {
+		writeError(w, http.StatusBadRequest, "cannot_delete_active_map", "cannot delete the active map")
+		return
+	}
+	mapsDir := filepath.Join(s.cfg.WorkbenchRoot, "data", "maps")
+	entries, err := os.ReadDir(mapsDir)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "map_not_found", "maps directory not found")
+		return
+	}
+	jsonCount := 0
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			jsonCount++
+		}
+	}
+	target := filepath.Join(mapsDir, key+".json")
+	if _, err := os.Stat(target); os.IsNotExist(err) {
+		writeError(w, http.StatusNotFound, "map_not_found", "map not found: "+key)
+		return
+	}
+	if jsonCount <= 1 {
+		writeError(w, http.StatusBadRequest, "cannot_delete_last_map", "cannot delete the last remaining map")
+		return
+	}
+	if err := os.Remove(target); err != nil {
+		writeError(w, http.StatusInternalServerError, "delete_map_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": key})
+}
+
+func (s *Server) handlePutActiveMap(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	var req struct {
+		ActiveMap string `json:"active_map"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	key := strings.TrimSpace(req.ActiveMap)
+	if !validSlugRe.MatchString(key) {
+		writeError(w, http.StatusBadRequest, "invalid_map_key", "active_map must match ^[a-z0-9_]+$")
+		return
+	}
+	mapPath := filepath.Join(s.cfg.WorkbenchRoot, "data", "maps", key+".json")
+	if _, err := os.Stat(mapPath); err != nil {
+		writeError(w, http.StatusNotFound, "map_not_found", "map not found: "+key)
+		return
+	}
+	wbPath := filepath.Join(s.cfg.WorkbenchRoot, "data", "workbench.json")
+	if err := writeAtomicJSON(wbPath, map[string]string{"active_map": key}); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_active_map_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "active_map": key})
+}
+
+func (s *Server) handlePutStructure(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	if !validSlugRe.MatchString(key) {
+		writeError(w, http.StatusBadRequest, "invalid_structure_key", "structure key must match ^[a-z0-9_]+$")
+		return
+	}
+	var st map[string]any
+	if err := decodeJSON(w, r, &st); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	rawSize, ok := st["size"].([]any)
+	if !ok || len(rawSize) != 3 {
+		writeError(w, http.StatusBadRequest, "invalid_structure_size", "structure size must be [x, y, z]")
+		return
+	}
+	for _, v := range rawSize {
+		num, ok := v.(float64)
+		if !ok || num < 1 || num > 32 || num != float64(int(num)) {
+			writeError(w, http.StatusBadRequest, "invalid_structure_size", "structure dimensions must be integers in 1..=32")
+			return
+		}
+	}
+	st["key"] = key
+	target := filepath.Join(s.cfg.WorkbenchRoot, "data", "structures", key+".json")
+	if err := writeAtomicJSON(target, st); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_structure_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key": key})
+}
+
+func (s *Server) handleDeleteStructure(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	if !validSlugRe.MatchString(key) {
+		writeError(w, http.StatusBadRequest, "invalid_structure_key", "structure key must match ^[a-z0-9_]+$")
+		return
+	}
+	target := filepath.Join(s.cfg.WorkbenchRoot, "data", "structures", key+".json")
+	if _, err := os.Stat(target); os.IsNotExist(err) {
+		writeError(w, http.StatusNotFound, "structure_not_found", "structure not found: "+key)
+		return
+	}
+	if err := os.Remove(target); err != nil {
+		writeError(w, http.StatusInternalServerError, "delete_structure_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": key})
+}
+
+func (s *Server) handleSpriteAsset(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, false) {
+		return
+	}
+	name := r.PathValue("file")
+	if !validBlockAssetRe.MatchString(name) {
+		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid sprite filename")
+		return
+	}
+	target := filepath.Join(s.cfg.WorkbenchRoot, "assets", "sprites", name)
+	data, err := os.ReadFile(target)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func isPow2(n int) bool {
+	return n >= 1 && (n&(n-1)) == 0
+}
+
+func isValidSpriteDimensions(w, h int) bool {
+	if w == 16 && h == 24 {
+		return true
+	}
+	return isPow2(w) && isPow2(h) && w <= 128 && h <= 128
+}
+
+func (s *Server) handlePostSprite(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	name := r.PathValue("name")
+	if !validSlugRe.MatchString(name) {
+		writeError(w, http.StatusBadRequest, "invalid_sprite_name", "sprite name must match ^[a-z0-9_]+$")
+		return
+	}
+
+	const maxSpriteBytes = 512 * 1024
+	r.Body = http.MaxBytesReader(w, r.Body, maxSpriteBytes)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "sprite payload exceeds 512 KiB or could not be read")
+		return
+	}
+
+	var rawPNG []byte
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.HasPrefix(ct, "image/png") {
+		rawPNG = body
+	} else {
+		var payload struct {
+			PNGBase64 string `json:"png_base64"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil || strings.TrimSpace(payload.PNGBase64) == "" {
+			writeError(w, http.StatusBadRequest, "invalid_sprite_payload", "expected image/png body or JSON {png_base64}")
+			return
+		}
+		b64 := strings.TrimSpace(payload.PNGBase64)
+		if idx := strings.Index(b64, ","); idx != -1 && strings.HasPrefix(b64[:idx], "data:image/png;base64") {
+			b64 = b64[idx+1:]
+		}
+		decoded, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_base64", err.Error())
+			return
+		}
+		rawPNG = decoded
+	}
+
+	cfg, err := png.DecodeConfig(bytes.NewReader(rawPNG))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_png", "invalid PNG image: "+err.Error())
+		return
+	}
+	if !isValidSpriteDimensions(cfg.Width, cfg.Height) {
+		writeError(w, http.StatusBadRequest, "invalid_sprite_dimensions", "sprite must be 16x24 or power-of-2 <= 128x128")
+		return
+	}
+
+	spriteRelPath := "assets/sprites/" + name + ".png"
+	spriteAbsPath := filepath.Join(s.cfg.WorkbenchRoot, spriteRelPath)
+	if err := writeAtomicBytes(spriteAbsPath, rawPNG); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_sprite_failed", err.Error())
+		return
+	}
+
+	if err := s.upsertManifestSprite(name, spriteRelPath, cfg.Width, cfg.Height); err != nil {
+		writeError(w, http.StatusInternalServerError, "update_manifest_failed", err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":   true,
+		"name": name,
+		"path": spriteRelPath,
+		"size": []int{cfg.Width, cfg.Height},
+	})
+}
+
+type manifestSpriteEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Size [2]int `json:"size"`
+}
+
+func (s *Server) upsertManifestSprite(name, relPath string, w, h int) error {
+	manifestPath := filepath.Join(s.cfg.WorkbenchRoot, "assets", "manifest.json")
+	manifest := map[string]any{
+		"textures": []any{},
+		"sprites":  []manifestSpriteEntry{},
+	}
+	if raw, err := os.ReadFile(manifestPath); err == nil {
+		_ = json.Unmarshal(raw, &manifest)
+	}
+
+	var sprites []manifestSpriteEntry
+	if existing, ok := manifest["sprites"]; ok {
+		if rawSprites, err := json.Marshal(existing); err == nil {
+			_ = json.Unmarshal(rawSprites, &sprites)
+		}
+	}
+
+	entry := manifestSpriteEntry{
+		Name: name,
+		Path: relPath,
+		Size: [2]int{w, h},
+	}
+	updated := false
+	for i := range sprites {
+		if sprites[i].Name == name {
+			sprites[i] = entry
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		sprites = append(sprites, entry)
+	}
+	sort.Slice(sprites, func(i, j int) bool {
+		return sprites[i].Name < sprites[j].Name
+	})
+	manifest["sprites"] = sprites
+	return writeAtomicJSON(manifestPath, manifest)
+}
+
+func (s *Server) handleMapPreview(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	binPath, ok := s.findMapPreviewBinary()
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "preview_unavailable", "voxel-map-preview binary not built")
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 2*1024*1024))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+
+	var stdinData []byte
+	if len(bytes.TrimSpace(body)) > 0 {
+		var req struct {
+			Preset json.RawMessage `json:"preset"`
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		if len(bytes.TrimSpace(req.Preset)) > 0 && string(bytes.TrimSpace(req.Preset)) != "null" {
+			stdinData = req.Preset
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, binPath)
+	cmd.Dir = s.cfg.WorkbenchRoot
+	if len(stdinData) > 0 {
+		cmd.Stdin = bytes.NewReader(stdinData)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			writeError(w, http.StatusGatewayTimeout, "preview_timeout", "voxel-map-preview timed out after 5s")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "preview_failed", strings.TrimSpace(stderr.String()))
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(stdout.Bytes())
 }

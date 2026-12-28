@@ -129,3 +129,35 @@ func TestStoreConcurrentAccessRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestCreateRoomMapPreset(t *testing.T) {
+	store := NewStore(func() time.Time { return time.Unix(1700000000, 0).UTC() })
+	if _, err := store.RegisterNode(protocol.RegisterNodeRequest{
+		ID:              "node-1",
+		PublicAddr:      "127.0.0.1:7001",
+		ProtocolVersion: protocol.ProtocolVersion,
+		MaxRooms:        8,
+		MaxPlayers:      64,
+	}); err != nil {
+		t.Fatalf("RegisterNode: %v", err)
+	}
+
+	room, err := store.CreateRoom("p-host", protocol.CreateRoomRequest{
+		Name:      "Preset Room",
+		Seed:      99,
+		MapPreset: "  highland_ruins  ",
+	})
+	if err != nil {
+		t.Fatalf("CreateRoom: %v", err)
+	}
+	if room.MapPreset != "highland_ruins" {
+		t.Fatalf("expected MapPreset=highland_ruins, got %q", room.MapPreset)
+	}
+	got, err := store.GetRoom(room.ID)
+	if err != nil {
+		t.Fatalf("GetRoom: %v", err)
+	}
+	if got.MapPreset != "highland_ruins" {
+		t.Fatalf("expected GetRoom MapPreset=highland_ruins, got %q", got.MapPreset)
+	}
+}
