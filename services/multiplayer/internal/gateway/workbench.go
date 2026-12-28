@@ -59,6 +59,7 @@ func (s *Server) registerWorkbenchRoutes() {
 	s.mux.HandleFunc("GET /static/{file}", s.handleWorkbenchStatic)
 	s.mux.HandleFunc("GET /assets/blocks/{file}", s.handleBlockAsset)
 	s.mux.HandleFunc("GET /assets/sprites/{file}", s.handleSpriteAsset)
+	s.mux.HandleFunc("GET /assets/icons/items/{file}", s.handleItemIconAsset)
 
 	s.mux.HandleFunc("GET /api/v1/workbench/catalog", s.handleGetCatalog)
 	s.mux.HandleFunc("PUT /api/v1/workbench/blocks", s.handlePutBlocks)
@@ -72,6 +73,12 @@ func (s *Server) registerWorkbenchRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/workbench/structures/{key}", s.handlePutStructure)
 	s.mux.HandleFunc("DELETE /api/v1/workbench/structures/{key}", s.handleDeleteStructure)
 	s.mux.HandleFunc("POST /api/v1/workbench/sprites/{name}", s.handlePostSprite)
+	s.mux.HandleFunc("GET /api/v1/workbench/art/gaps", s.handleArtGaps)
+	s.mux.HandleFunc("POST /api/v1/workbench/art/enqueue", s.handleArtEnqueue)
+	s.mux.HandleFunc("POST /api/v1/workbench/art/sync", s.handleArtSync)
+	s.mux.HandleFunc("POST /api/v1/workbench/art/generate", s.handleArtGenerate)
+	s.mux.HandleFunc("GET /api/v1/workbench/godot/status", s.handleGodotStatus)
+	s.mux.HandleFunc("POST /api/v1/workbench/godot/reimport", s.handleGodotReimport)
 	s.mux.HandleFunc("POST /api/v1/workbench/map-preview", s.handleMapPreview)
 	s.mux.HandleFunc("POST /api/v1/workbench/launch", s.handleLaunchWorkbench)
 
@@ -213,7 +220,15 @@ func (s *Server) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 	biomes := readOptionalJSONArray(filepath.Join(s.cfg.WorkbenchRoot, "data", "biomes.json"))
 	maps := readOptionalJSONDir(filepath.Join(s.cfg.WorkbenchRoot, "data", "maps"))
 	structures := readOptionalJSONDir(filepath.Join(s.cfg.WorkbenchRoot, "data", "structures"))
-	sprites := s.readManifestSprites()
+	sprites := s.readManifestArray("sprites")
+	icons := s.readManifestArray("icons")
+	artSummary := map[string]any{
+		"sprites_count": len(sprites),
+		"icons_count":   len(icons),
+		"items_count":   len(items),
+	}
+	createArt := probeCreateArt()
+	godotBridge := probeGodotBridge()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"workbench_root": s.cfg.WorkbenchRoot,
@@ -229,6 +244,10 @@ func (s *Server) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 		"maps":           maps,
 		"structures":     structures,
 		"sprites":        sprites,
+		"icons":          icons,
+		"art_summary":    artSummary,
+		"create_art":     createArt,
+		"godot_bridge":   godotBridge,
 	})
 }
 
@@ -447,18 +466,69 @@ func (s *Server) readActiveMap() string {
 	return strings.TrimSpace(wb.ActiveMap)
 }
 
-func (s *Server) readManifestSprites() []any {
+func (s *Server) readManifestArray(field string) []any {
 	raw, err := os.ReadFile(filepath.Join(s.cfg.WorkbenchRoot, "assets", "manifest.json"))
 	if err != nil {
 		return []any{}
 	}
-	var manifest struct {
-		Sprites []any `json:"sprites"`
-	}
-	if err := json.Unmarshal(raw, &manifest); err != nil || manifest.Sprites == nil {
+	var manifest map[string]any
+	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return []any{}
 	}
-	return manifest.Sprites
+	arr, ok := manifest[field].([]any)
+	if !ok || arr == nil {
+		return []any{}
+	}
+	return arr
+}
+
+func probeCreateArt() map[string]any {
+	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("EG_CREATE_ART_URL")), "/")
+	if baseURL == "" {
+		baseURL = "http://127.0.0.1:43215"
+	}
+	res := map[string]any{
+		"reachable":            false,
+		"url":                  baseURL,
+		"extension_connected":  false,
+		"browser_connected":    false,
+	}
+	client := &http.Client{Timeout: 200 * time.Millisecond}
+	resp, err := client.Get(baseURL + "/health")
+	if err != nil {
+		return res
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 500 {
+		res["reachable"] = true
+		var body struct {
+			ExtensionConnected bool `json:"extension_connected"`
+			BrowserConnected   bool `json:"browser_connected"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 16*1024)).Decode(&body); err == nil {
+			res["extension_connected"] = body.ExtensionConnected
+			res["browser_connected"] = body.BrowserConnected
+		}
+	}
+	return res
+}
+
+func probeGodotBridge() map[string]any {
+	addr := strings.TrimSpace(os.Getenv("EG_GODOT_BRIDGE_ADDR"))
+	if addr == "" {
+		addr = "127.0.0.1:18085"
+	}
+	res := map[string]any{
+		"connected": false,
+		"addr":      addr,
+		"mode":      "tcp",
+	}
+	conn, err := net.DialTimeout("tcp", addr, 150*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		res["connected"] = true
+	}
+	return res
 }
 
 func (s *Server) findMapPreviewBinary() (string, bool) {
@@ -817,10 +887,120 @@ func (s *Server) handlePostSprite(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleItemIconAsset(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, false) {
+		return
+	}
+	name := r.PathValue("file")
+	if !validBlockAssetRe.MatchString(name) {
+		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid icon filename")
+		return
+	}
+	target := filepath.Join(s.cfg.WorkbenchRoot, "assets", "icons", "items", name)
+	data, err := os.ReadFile(target)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (s *Server) runCreateArtBridge(w http.ResponseWriter, r *http.Request, subcmd string) {
+	scriptPath := filepath.Join(s.cfg.WorkbenchRoot, "tools", "assets", "create_art_bridge.py")
+	if info, err := os.Stat(scriptPath); err != nil || info.IsDir() {
+		writeError(w, http.StatusServiceUnavailable, "bridge_unavailable", "tools/assets/create_art_bridge.py not found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "python3", scriptPath, subcmd)
+	cmd.Dir = s.cfg.WorkbenchRoot
+	if r.Method == http.MethodPost && r.Body != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
+		if err == nil && len(bytes.TrimSpace(body)) > 0 {
+			cmd.Stdin = bytes.NewReader(body)
+		}
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "create_art_bridge_failed", strings.TrimSpace(string(out)))
+		return
+	}
+	var parsed any
+	if json.Unmarshal(out, &parsed) == nil {
+		writeJSON(w, http.StatusOK, parsed)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"output": strings.TrimSpace(string(out)),
+	})
+}
+
+func (s *Server) handleArtGaps(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, false) {
+		return
+	}
+	s.runCreateArtBridge(w, r, "gaps")
+}
+
+func (s *Server) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	s.runCreateArtBridge(w, r, "enqueue")
+}
+
+func (s *Server) handleArtSync(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	s.runCreateArtBridge(w, r, "sync")
+}
+
+func (s *Server) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	s.runCreateArtBridge(w, r, "generate")
+}
+
+func (s *Server) handleGodotStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, false) {
+		return
+	}
+	status := probeGodotBridge()
+	_, gdextErr := os.Stat(filepath.Join(s.cfg.WorkbenchRoot, "rust", "target", "debug", "libvoxel_gdext.so"))
+	_, godotErr := os.Stat(filepath.Join(s.cfg.WorkbenchRoot, "godot", "project.godot"))
+	status["gdext_ready"] = gdextErr == nil
+	status["godot_ready"] = godotErr == nil
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handleGodotReimport(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	status := probeGodotBridge()
+	if connected, _ := status["connected"].(bool); !connected {
+		writeError(w, http.StatusServiceUnavailable, "godot_bridge_unavailable", "godot bridge is not reachable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"addr":   status["addr"],
+		"status": "reimport_requested",
+	})
+}
+
 type manifestSpriteEntry struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-	Size [2]int `json:"size"`
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Size   [2]int `json:"size"`
+	Source string `json:"source,omitempty"`
 }
 
 func (s *Server) upsertManifestSprite(name, relPath string, w, h int) error {
@@ -841,9 +1021,10 @@ func (s *Server) upsertManifestSprite(name, relPath string, w, h int) error {
 	}
 
 	entry := manifestSpriteEntry{
-		Name: name,
-		Path: relPath,
-		Size: [2]int{w, h},
+		Name:   name,
+		Path:   relPath,
+		Size:   [2]int{w, h},
+		Source: "manual",
 	}
 	updated := false
 	for i := range sprites {

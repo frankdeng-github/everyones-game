@@ -2,11 +2,13 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -352,5 +354,184 @@ func TestWorkbenchM1Endpoints(t *testing.T) {
 	prevResp, err := http.Post(ts.URL+"/api/v1/workbench/map-preview", "application/json", bytes.NewBufferString(`{}`))
 	if err != nil || prevResp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 preview_unavailable, got %v, %v", err, prevResp)
+	}
+}
+
+func TestWorkbenchIconsAndManifestPreservation(t *testing.T) {
+	root := t.TempDir()
+	for _, sub := range []string{"data", "assets/icons/items", "assets/sprites"} {
+		if err := os.MkdirAll(filepath.Join(root, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "data", "blocks.json"), []byte(`[{"id":0,"key":"air","name":"Air","solid":false,"transparent":true,"hardness":0,"light_emission":0,"textures":{},"drop_item":null}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "data", "recipes.json"), []byte(`[]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write a 1x1 PNG icon
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+		0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+		0x42, 0x60, 0x82,
+	}
+	if err := os.WriteFile(filepath.Join(root, "assets", "icons", "items", "pickaxe.png"), pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	initialManifest := `{"textures":[],"icons":[{"name":"pickaxe","path":"assets/icons/items/pickaxe.png","source":"create_art"}],"sprites":[{"name":"existing_mob","path":"assets/sprites/existing_mob.png","size":[16,24],"source":"create_art"}]}`
+	if err := os.WriteFile(filepath.Join(root, "assets", "manifest.json"), []byte(initialManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(config.Config{WorkbenchRoot: root}, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Icon serving: 200 OK, 400 bad name, 404 missing
+	resp, err := http.Get(ts.URL + "/assets/icons/items/pickaxe.png")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for pickaxe.png, got %v, %v", err, resp)
+	}
+	_ = resp.Body.Close()
+
+	badResp, err := http.Get(ts.URL + "/assets/icons/items/BAD-NAME.png")
+	if err != nil || badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid icon name, got %v, %v", err, badResp)
+	}
+	_ = badResp.Body.Close()
+
+	missResp, err := http.Get(ts.URL + "/assets/icons/items/missing.png")
+	if err != nil || missResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing icon, got %v, %v", err, missResp)
+	}
+	_ = missResp.Body.Close()
+
+	// handlePostSprite preserves icons and existing sprite source, marks saved sprite as manual
+	postResp, err := http.Post(ts.URL+"/api/v1/workbench/sprites/hero", "image/png", bytes.NewReader(pngBytes))
+	if err != nil || postResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for POST sprite, got %v, %v", err, postResp)
+	}
+	_ = postResp.Body.Close()
+
+	rawManifest, err := os.ReadFile(filepath.Join(root, "assets", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(rawManifest, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	icons, _ := parsed["icons"].([]any)
+	if len(icons) != 1 {
+		t.Fatalf("expected icons preserved, got %v", parsed["icons"])
+	}
+	sprites, _ := parsed["sprites"].([]any)
+	if len(sprites) != 2 {
+		t.Fatalf("expected 2 sprites, got %v", parsed["sprites"])
+	}
+	sources := map[string]string{}
+	for _, s := range sprites {
+		m, _ := s.(map[string]any)
+		name, _ := m["name"].(string)
+		src, _ := m["source"].(string)
+		sources[name] = src
+	}
+	if sources["existing_mob"] != "create_art" || sources["hero"] != "manual" {
+		t.Fatalf("unexpected sprite sources: %v", sources)
+	}
+}
+
+func TestWorkbenchCatalogArtAndGodotProbe(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "data", "blocks.json"), []byte(`[{"id":0,"key":"air","name":"Air","solid":false,"transparent":true,"hardness":0,"light_emission":0,"textures":{},"drop_item":null}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "data", "recipes.json"), []byte(`[]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	t.Setenv("EG_GODOT_BRIDGE_ADDR", ln.Addr().String())
+	t.Setenv("EG_CREATE_ART_URL", "http://127.0.0.1:1")
+
+	srv := NewServer(config.Config{WorkbenchRoot: root}, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	catResp, err := http.Get(ts.URL + "/api/v1/workbench/catalog")
+	if err != nil || catResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 catalog, got %v, %v", err, catResp)
+	}
+	var cat map[string]any
+	if err := json.NewDecoder(catResp.Body).Decode(&cat); err != nil {
+		t.Fatal(err)
+	}
+	_ = catResp.Body.Close()
+	for _, key := range []string{"icons", "art_summary", "create_art", "godot_bridge"} {
+		if _, ok := cat[key]; !ok {
+			t.Fatalf("catalog missing %q", key)
+		}
+	}
+	gb, _ := cat["godot_bridge"].(map[string]any)
+	if connected, _ := gb["connected"].(bool); !connected {
+		t.Fatalf("expected godot_bridge.connected=true, got %v", gb)
+	}
+
+	stResp, err := http.Get(ts.URL + "/api/v1/workbench/godot/status")
+	if err != nil || stResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 godot/status, got %v, %v", err, stResp)
+	}
+	var st map[string]any
+	if err := json.NewDecoder(stResp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	_ = stResp.Body.Close()
+	if connected, _ := st["connected"].(bool); !connected {
+		t.Fatalf("expected godot/status connected=true, got %v", st)
+	}
+}
+
+func TestBuildAICommandMCPConfig(t *testing.T) {
+	workdir := t.TempDir()
+	mcpPath := filepath.Join(workdir, ".mcp.json")
+	if err := os.WriteFile(mcpPath, []byte(`{"mcpServers":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd, _ := buildAICommand(context.Background(), "claude", "claude", workdir, "acceptEdits", "", "sys", "hello")
+	foundMCP := false
+	for i := 0; i < len(cmd.Args)-1; i++ {
+		if cmd.Args[i] == "--mcp-config" && cmd.Args[i+1] == mcpPath {
+			foundMCP = true
+			break
+		}
+	}
+	if !foundMCP {
+		t.Fatalf("expected --mcp-config %s in args: %v", mcpPath, cmd.Args)
+	}
+	for _, env := range cmd.Env {
+		if env == "STUDIO_EXTERNAL_MCP_DISABLED=1" {
+			t.Fatalf("did not expect STUDIO_EXTERNAL_MCP_DISABLED=1 in env")
+		}
 	}
 }
