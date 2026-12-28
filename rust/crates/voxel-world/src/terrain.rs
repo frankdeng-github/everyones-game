@@ -247,6 +247,7 @@ pub fn generate_chunk(pos: ChunkPos, seed: u64, registry: &GameDataRegistry) -> 
     chunk
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stamp_structure_into_chunk(
     chunk: &mut ChunkData,
     structure: &StructureDef,
@@ -528,8 +529,8 @@ fn generate_chunk_preset_impl(
                     continue;
                 }
 
-                let prob =
-                    ((tree_density * preset.gen.tree_multiplier).max(0.0) as f64 / 97.0).clamp(0.0, 1.0);
+                let prob = ((tree_density * preset.gen.tree_multiplier).max(0.0) as f64 / 97.0)
+                    .clamp(0.0, 1.0);
                 let roll = ((col_hash >> 16) % 10_000) as f64 / 10_000.0;
                 if roll >= prob {
                     continue;
@@ -655,9 +656,7 @@ fn generate_chunk_preset_impl(
                 let matching: Vec<&StructureDef> = registry
                     .structures
                     .iter()
-                    .filter(|s| {
-                        s.biomes.is_empty() || s.biomes.iter().any(|b| b == &biome.key)
-                    })
+                    .filter(|s| s.biomes.is_empty() || s.biomes.iter().any(|b| b == &biome.key))
                     .collect();
                 if matching.is_empty() {
                     continue;

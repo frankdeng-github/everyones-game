@@ -133,6 +133,7 @@ pub enum ClientPacket {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum ServerPacket {
     HandshakeAck {
         protocol_version: u32,

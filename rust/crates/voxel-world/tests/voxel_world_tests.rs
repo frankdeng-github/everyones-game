@@ -257,8 +257,7 @@ fn sunlit_grove_flattens_origin_and_stamps_starter_camp_across_negative_chunks()
     let starter_camp = registry
         .structure_by_id("starter_camp")
         .expect("starter_camp structure must exist");
-    let expected_writes =
-        voxel_world::plan_structure_blocks(starter_camp, [-6, 19, -6], &registry);
+    let expected_writes = voxel_world::plan_structure_blocks(starter_camp, [-6, 19, -6], &registry);
     assert!(!expected_writes.is_empty());
 
     let c_neg = TerrainGenerator::generate_chunk_with_preset(

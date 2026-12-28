@@ -116,7 +116,9 @@ where
                         return Err(format!("unknown block id {block_id} at ({wx}, {wy}, {wz})"));
                     };
                     let Some(&ch) = palette_chars.get(next_char_idx) else {
-                        return Err("too many distinct block types for single-char palette".to_string());
+                        return Err(
+                            "too many distinct block types for single-char palette".to_string()
+                        );
                     };
                     next_char_idx += 1;
                     id_to_char.insert(block_id, ch);

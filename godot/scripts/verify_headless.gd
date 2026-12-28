@@ -66,6 +66,36 @@ func _init() -> void:
 		quit(1)
 		return
 
+	# Assert active_map == "sunlit_grove" in data/workbench.json
+	var wb_file := FileAccess.open("res://../data/workbench.json", FileAccess.READ)
+	var wb_parsed = JSON.parse_string(wb_file.get_as_text()) if wb_file != null else null
+	if typeof(wb_parsed) != TYPE_DICTIONARY or str(wb_parsed.get("active_map", "")) != "sunlit_grove":
+		printerr("[HEADLESS_VERIFY] FAIL: expected active_map == sunlit_grove")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# Verify starter_camp structure blocks exist near (-6, 19, -6)
+	var camp_hit: Dictionary = {}
+	for i in range(120):
+		camp_hit = world_node.raycast_voxel(-5.5, 30.0, -5.5, 0.0, -1.0, 0.0, 20.0)
+		if camp_hit.get("hit", false) and int(camp_hit.get("y", 0)) >= 19:
+			break
+		await process_frame
+	if not camp_hit.get("hit", false) or int(camp_hit.get("y", 0)) < 19:
+		printerr("[HEADLESS_VERIFY] FAIL: starter_camp blocks not found near (-6, 19, -6): %s" % str(camp_hit))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# Verify /place_structure starter_camp 10 20 10 returns ok == true
+	var place_res = JSON.parse_string(world_node.execute_command("/place_structure starter_camp 10 20 10"))
+	if typeof(place_res) != TYPE_DICTIONARY or not place_res.get("ok", false):
+		printerr("[HEADLESS_VERIFY] FAIL: /place_structure starter_camp 10 20 10 failed: %s" % str(place_res))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
 	if not player.hotbar_items.has("camp_beacon") or player.hotbar_items.has("<null>"):
 		printerr("[HEADLESS_VERIFY] FAIL: hotbar_items not synced cleanly: %s" % str(player.hotbar_items))
 		_cleanup_dir(save_dir)
