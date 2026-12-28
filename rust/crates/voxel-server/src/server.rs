@@ -5,15 +5,16 @@ use std::time::Instant;
 
 use voxel_data::{
     BeaconSaveState, CompanionSaveState, DataFixer, GameDataRegistry, ItemStack, PlayerSaveState,
-    ResourceId, WorldMetaSave, CURRENT_SAVE_SCHEMA_VERSION,
+    ResourceId, StructureDef, WorldMetaSave, WorldPresetDef, CURRENT_SAVE_SCHEMA_VERSION,
 };
 use voxel_protocol::{
     BeaconPosSnapshot, ClientPacket, CompanionState, HotbarSlotSnapshot, InventorySlot,
     PerfStatsSnapshot, ServerPacket, ServerTransport, SimCommand, WorldSnapshot, PROTOCOL_VERSION,
 };
 use voxel_world::{
-    world_to_chunk_and_local, ChunkData, ChunkPos, DimChunkPos, DimensionId, TerrainGenerator,
-    WorldVoxelPos, CHUNK_SIZE_I32,
+    extract_structure_from_voxels, preview::sample_column, world_to_chunk_and_local, ChunkData,
+    ChunkPos, DimChunkPos, DimensionId, GradientNoise, TerrainGenerator, WorldVoxelPos,
+    CHUNK_SIZE_I32,
 };
 
 use crate::commands::{CommandDispatcher, CommandResult, ParsedCommand};
@@ -38,6 +39,9 @@ struct DimensionWorld {
 pub struct IntegratedServer {
     pub seed: u64,
     pub registry: Arc<GameDataRegistry>,
+    data_dir: Option<PathBuf>,
+    active_preset: Option<Arc<WorldPresetDef>>,
+    runtime_structures: HashMap<String, StructureDef>,
     transport: Box<dyn ServerTransport>,
     active_dimension: DimensionId,
     dimensions: HashMap<DimensionId, DimensionWorld>,
@@ -62,7 +66,7 @@ impl IntegratedServer {
         registry: Arc<GameDataRegistry>,
         transport: Box<dyn ServerTransport>,
     ) -> Self {
-        Self::create(seed, registry, None, transport)
+        Self::create(seed, registry, None, None, None, transport)
     }
 
     pub fn new_with_storage(
@@ -71,37 +75,71 @@ impl IntegratedServer {
         save_dir: PathBuf,
         transport: Box<dyn ServerTransport>,
     ) -> Self {
-        Self::create(seed, registry, Some(save_dir), transport)
+        Self::create(seed, registry, None, None, Some(save_dir), transport)
     }
 
     pub fn new_with_preset(
         seed: u64,
         registry: Arc<GameDataRegistry>,
-        _data_dir: Option<PathBuf>,
-        _preset_key: Option<String>,
+        data_dir: Option<PathBuf>,
+        preset_key: Option<String>,
         save_dir: Option<PathBuf>,
         transport: Box<dyn ServerTransport>,
     ) -> Self {
-        Self::create(seed, registry, save_dir, transport)
+        Self::create(seed, registry, data_dir, preset_key, save_dir, transport)
     }
 
     fn create(
         seed: u64,
         registry: Arc<GameDataRegistry>,
+        data_dir: Option<PathBuf>,
+        preset_key: Option<String>,
         save_dir: Option<PathBuf>,
         transport: Box<dyn ServerTransport>,
     ) -> Self {
         let workers = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 4))
             .unwrap_or(2);
-        let gen_pool = GenPool::new(Arc::clone(&registry), workers);
         let loaded_meta = save_dir
             .as_ref()
             .and_then(|dir| DataFixer::load_world_meta(dir).ok().flatten());
+        let effective_preset_key = match &loaded_meta {
+            Some(meta) => preset_key.or_else(|| meta.map_preset.clone()),
+            None => preset_key,
+        };
+        let active_preset = effective_preset_key
+            .as_deref()
+            .and_then(|k| registry.map_by_id(k))
+            .map(|p| Arc::new(p.clone()));
+        let effective_seed = match (&loaded_meta, &active_preset) {
+            (Some(meta), _) => meta.seed,
+            (None, Some(preset)) => preset.seed,
+            (None, None) => seed,
+        };
+
+        let gen_pool = GenPool::new_with_preset(Arc::clone(&registry), active_preset.clone(), workers);
         let storage_io = save_dir.map(|dir| StorageIo::new(dir, Arc::clone(&registry)));
 
         let mut active_dimension = DimensionId::overworld();
-        let mut player_pos = [0.0f32, 20.0, 0.0];
+        let mut player_pos = if let Some(ref preset) = active_preset {
+            let height_noise = GradientNoise::new(effective_seed);
+            let biome_noise = GradientNoise::new(effective_seed.wrapping_add(1));
+            let col = sample_column(
+                preset.spawn[0],
+                preset.spawn[2],
+                &registry,
+                Some(preset.as_ref()),
+                &height_noise,
+                &biome_noise,
+            );
+            [
+                preset.spawn[0] as f32 + 0.5,
+                col.height as f32 + 1.0,
+                preset.spawn[2] as f32 + 0.5,
+            ]
+        } else {
+            [0.0f32, 20.0, 0.0]
+        };
         let mut selected_hotbar = 0usize;
         let mut inventory = Vec::new();
         let mut camp_stockpile = Vec::new();
@@ -153,8 +191,11 @@ impl IntegratedServer {
         );
 
         let mut srv = Self {
-            seed,
+            seed: effective_seed,
             registry,
+            data_dir,
+            active_preset,
+            runtime_structures: HashMap::new(),
             transport,
             active_dimension,
             dimensions,
@@ -223,10 +264,11 @@ impl IntegratedServer {
                 .entry(pos)
                 .or_insert_with(|| {
                     newly_created = true;
-                    Arc::new(TerrainGenerator::generate_chunk(
+                    Arc::new(TerrainGenerator::generate_chunk_with_preset(
                         self.seed,
                         pos,
                         &self.registry,
+                        self.active_preset.as_deref(),
                     ))
                 })
                 .clone();
@@ -454,7 +496,11 @@ impl IntegratedServer {
 
         WorldSnapshot {
             dimension: self.active_dimension.as_str().to_string(),
-            active_map: String::new(),
+            active_map: self
+                .active_preset
+                .as_ref()
+                .map(|p| p.key.clone())
+                .unwrap_or_default(),
             player_pos: self.player_pos,
             selected_hotbar: self.selected_hotbar,
             hotbar,
@@ -642,7 +688,34 @@ impl IntegratedServer {
                     });
                 }
             },
-            SimCommand::PlaceStructure { .. } | SimCommand::SaveStructure { .. } => {}
+            SimCommand::PlaceStructure {
+                structure_key,
+                x,
+                y,
+                z,
+            } => {
+                let res = self.place_structure_at(&structure_key, x, y, z);
+                self.transport.send(ServerPacket::CommandOutput {
+                    ok: res.ok,
+                    message: res.message,
+                });
+            }
+            SimCommand::SaveStructure {
+                key,
+                name,
+                x1,
+                y1,
+                z1,
+                x2,
+                y2,
+                z2,
+            } => {
+                let res = self.save_structure_region(&key, name.as_deref(), x1, y1, z1, x2, y2, z2);
+                self.transport.send(ServerPacket::CommandOutput {
+                    ok: res.ok,
+                    message: res.message,
+                });
+            }
         }
     }
 
@@ -685,7 +758,152 @@ impl IntegratedServer {
                 self.switch_dimension(dimension);
                 CommandResult::ok(msg)
             }
+            ParsedCommand::PlaceStructure { key, pos } => {
+                let [x, y, z] = pos.unwrap_or_else(|| {
+                    [
+                        self.player_pos[0].floor() as i32,
+                        self.player_pos[1].floor() as i32,
+                        self.player_pos[2].floor() as i32,
+                    ]
+                });
+                self.place_structure_at(&key, x, y, z)
+            }
+            ParsedCommand::SaveStructure {
+                key,
+                x1,
+                y1,
+                z1,
+                x2,
+                y2,
+                z2,
+            } => self.save_structure_region(&key, None, x1, y1, z1, x2, y2, z2),
+            ParsedCommand::Preset => {
+                if let Some(ref p) = self.active_preset {
+                    CommandResult::ok(format!(
+                        "Active preset: {} ({}) seed={}",
+                        p.key, p.name, self.seed
+                    ))
+                } else {
+                    CommandResult::ok(format!("Active preset: default seed={}", self.seed))
+                }
+            }
         }
+    }
+
+    fn ensure_chunk_loaded(&mut self, dim: &DimensionId, cpos: ChunkPos) {
+        let dim_world = self.dimensions.entry(dim.clone()).or_default();
+        if dim_world.chunks.contains_key(&cpos) {
+            return;
+        }
+        let chunk = Arc::new(TerrainGenerator::generate_chunk_with_preset(
+            self.seed,
+            cpos,
+            &self.registry,
+            self.active_preset.as_deref(),
+        ));
+        dim_world.chunks.insert(cpos, Arc::clone(&chunk));
+        self.transport.send(ServerPacket::ChunkLoaded {
+            pos: DimChunkPos::new(dim.clone(), cpos),
+            chunk,
+        });
+    }
+
+    fn place_structure_at(&mut self, key: &str, x: i32, y: i32, z: i32) -> CommandResult {
+        let structure = self
+            .runtime_structures
+            .get(key)
+            .cloned()
+            .or_else(|| self.registry.structure_by_id(key).cloned());
+        let Some(structure) = structure else {
+            return CommandResult::err(format!("Unknown structure: {key}"));
+        };
+
+        let dim = self.active_dimension.clone();
+        let mut placed = 0usize;
+        for (ly, layer) in structure.layers.iter().enumerate() {
+            for (lz, row) in layer.iter().enumerate() {
+                for (lx, ch) in row.chars().enumerate() {
+                    if ch == ' ' || ch == '.' {
+                        continue;
+                    }
+                    let ch_str = ch.to_string();
+                    let Some(block_key) = structure.palette.get(&ch_str) else {
+                        continue;
+                    };
+                    let Some(block_id) = self.registry.block_id(block_key) else {
+                        continue;
+                    };
+                    let wx = x + lx as i32 - structure.anchor[0];
+                    let wy = y + ly as i32 - structure.anchor[1];
+                    let wz = z + lz as i32 - structure.anchor[2];
+                    let (cpos, _) = world_to_chunk_and_local(WorldVoxelPos::new(wx, wy, wz));
+                    self.ensure_chunk_loaded(&dim, cpos);
+                    let dw = self.dimensions.entry(dim.clone()).or_default();
+                    let delta = set_voxel(dw, &dim, wx, wy, wz, block_id);
+                    self.transport.send(delta);
+                    placed += 1;
+                }
+            }
+        }
+        self.snapshot_dirty = true;
+        CommandResult::ok(format!(
+            "Placed structure '{key}' ({placed} blocks) at ({x}, {y}, {z})"
+        ))
+    }
+
+    fn save_structure_region(
+        &mut self,
+        key: &str,
+        name: Option<&str>,
+        x1: i32,
+        y1: i32,
+        z1: i32,
+        x2: i32,
+        y2: i32,
+        z2: i32,
+    ) -> CommandResult {
+        let min = [x1.min(x2), y1.min(y2), z1.min(z2)];
+        let max = [x1.max(x2), y1.max(y2), z1.max(z2)];
+        let dim = self.active_dimension.clone();
+        let dw = self.dimensions.get(&dim);
+        let extracted = extract_structure_from_voxels(
+            key,
+            name.unwrap_or(key),
+            min,
+            max,
+            &self.registry,
+            |wx, wy, wz| {
+                let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(wx, wy, wz));
+                dw.and_then(|d| d.chunks.get(&cpos))
+                    .map(|c| c.get(local.x as usize, local.y as usize, local.z as usize))
+                    .unwrap_or(0)
+            },
+        );
+        let structure = match extracted {
+            Ok(s) => s,
+            Err(e) => return CommandResult::err(e),
+        };
+
+        self.runtime_structures
+            .insert(key.to_string(), structure.clone());
+
+        if let Some(ref data_dir) = self.data_dir {
+            let dir = data_dir.join("structures");
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                return CommandResult::err(format!("Failed to create structures dir: {e}"));
+            }
+            let json = structure_to_json(&structure);
+            let target = dir.join(format!("{key}.json"));
+            let tmp = dir.join(format!(".{key}.json.tmp"));
+            if let Err(e) = std::fs::write(&tmp, json) {
+                return CommandResult::err(format!("Failed to write temp structure file: {e}"));
+            }
+            if let Err(e) = std::fs::rename(&tmp, &target) {
+                return CommandResult::err(format!("Failed to rename structure file: {e}"));
+            }
+        }
+
+        CommandResult::ok(format!("Saved structure '{key}'"))
     }
 
     fn set_player_pos_internal(&mut self, pos: [f32; 3]) {
@@ -760,7 +978,7 @@ impl IntegratedServer {
             seed: self.seed,
             tick_count: self.tick_count,
             default_dimension: self.active_dimension.resource_id().clone(),
-            map_preset: None,
+            map_preset: self.active_preset.as_ref().map(|p| p.key.clone()),
             player: PlayerSaveState {
                 dimension: self.active_dimension.resource_id().clone(),
                 position: self.player_pos,
@@ -953,4 +1171,57 @@ impl<'a> WorldAccess for ServerWorldAccess<'a> {
     fn deposit_to_camp(&mut self, item_key: String, count: u16) {
         add_item_stack(self.camp_stockpile, &item_key, count);
     }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn structure_to_json(s: &StructureDef) -> String {
+    let mut out = String::from("{\n");
+    out.push_str(&format!("  \"key\": {},\n", json_escape(&s.key)));
+    out.push_str(&format!("  \"name\": {},\n", json_escape(&s.name)));
+    out.push_str(&format!(
+        "  \"size\": [{}, {}, {}],\n",
+        s.size[0], s.size[1], s.size[2]
+    ));
+    out.push_str(&format!(
+        "  \"anchor\": [{}, {}, {}],\n",
+        s.anchor[0], s.anchor[1], s.anchor[2]
+    ));
+    let biomes: Vec<String> = s.biomes.iter().map(|b| json_escape(b)).collect();
+    out.push_str(&format!("  \"biomes\": [{}],\n", biomes.join(", ")));
+    out.push_str("  \"palette\": {\n");
+    let palette_entries: Vec<String> = s
+        .palette
+        .iter()
+        .map(|(k, v)| format!("    {}: {}", json_escape(k), json_escape(v)))
+        .collect();
+    out.push_str(&palette_entries.join(",\n"));
+    out.push_str("\n  },\n  \"layers\": [\n");
+    let layer_strs: Vec<String> = s
+        .layers
+        .iter()
+        .map(|layer| {
+            let rows: Vec<String> = layer.iter().map(|r| json_escape(r)).collect();
+            format!("    [{}]", rows.join(", "))
+        })
+        .collect();
+    out.push_str(&layer_strs.join(",\n"));
+    out.push_str("\n  ]\n}\n");
+    out
 }

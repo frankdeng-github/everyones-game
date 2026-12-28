@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
-use voxel_data::GameDataRegistry;
+use voxel_data::{GameDataRegistry, WorldPresetDef};
 use voxel_world::{ChunkData, DimChunkPos, TerrainGenerator};
 
 pub struct GenTask {
@@ -61,6 +61,14 @@ pub struct GenPool {
 
 impl GenPool {
     pub fn new(registry: Arc<GameDataRegistry>, num_workers: usize) -> Self {
+        Self::new_with_preset(registry, None, num_workers)
+    }
+
+    pub fn new_with_preset(
+        registry: Arc<GameDataRegistry>,
+        preset: Option<Arc<WorldPresetDef>>,
+        num_workers: usize,
+    ) -> Self {
         let workers = num_workers.max(1);
         let queue = Arc::new((
             Mutex::new(SharedQueue {
@@ -76,10 +84,11 @@ impl GenPool {
         for i in 0..workers {
             let q = Arc::clone(&queue);
             let reg = Arc::clone(&registry);
+            let preset_clone = preset.clone();
             let tx = result_tx.clone();
             let handle = thread::Builder::new()
                 .name(format!("voxel-gen-{i}"))
-                .spawn(move || gen_loop(q, reg, tx))
+                .spawn(move || gen_loop(q, reg, preset_clone, tx))
                 .expect("failed to spawn voxel gen thread");
             handles.push(handle);
         }
@@ -125,6 +134,7 @@ impl Drop for GenPool {
 fn gen_loop(
     queue: Arc<(Mutex<SharedQueue>, Condvar)>,
     registry: Arc<GameDataRegistry>,
+    preset: Option<Arc<WorldPresetDef>>,
     tx: Sender<GenResult>,
 ) {
     let (lock, cvar) = &*queue;
@@ -150,7 +160,12 @@ fn gen_loop(
             continue;
         };
 
-        let chunk = TerrainGenerator::generate_chunk(task.seed, task.pos.pos, &registry);
+        let chunk = TerrainGenerator::generate_chunk_with_preset(
+            task.seed,
+            task.pos.pos,
+            &registry,
+            preset.as_deref(),
+        );
         let _ = tx.send(GenResult {
             pos: task.pos,
             chunk,

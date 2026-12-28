@@ -46,6 +46,20 @@ pub enum ParsedCommand {
     Dim {
         dimension: DimensionId,
     },
+    PlaceStructure {
+        key: String,
+        pos: Option<[i32; 3]>,
+    },
+    SaveStructure {
+        key: String,
+        x1: i32,
+        y1: i32,
+        z1: i32,
+        x2: i32,
+        y2: i32,
+        z2: i32,
+    },
+    Preset,
     Help,
 }
 
@@ -139,11 +153,60 @@ impl CommandDispatcher {
                 let dim = DimensionId::parse(parts[1]).map_err(|e| e.to_string())?;
                 Ok(ParsedCommand::Dim { dimension: dim })
             }
+            "place_structure" => {
+                if parts.len() != 2 && parts.len() != 5 {
+                    return Err("Usage: /place_structure <key> [x y z]".to_string());
+                }
+                let key = parts[1].to_string();
+                let pos = if parts.len() == 5 {
+                    let x = parts[2]
+                        .parse::<i32>()
+                        .map_err(|_| format!("Invalid x: {}", parts[2]))?;
+                    let y = parts[3]
+                        .parse::<i32>()
+                        .map_err(|_| format!("Invalid y: {}", parts[3]))?;
+                    let z = parts[4]
+                        .parse::<i32>()
+                        .map_err(|_| format!("Invalid z: {}", parts[4]))?;
+                    Some([x, y, z])
+                } else {
+                    None
+                };
+                Ok(ParsedCommand::PlaceStructure { key, pos })
+            }
+            "save_structure" => {
+                if parts.len() != 8 {
+                    return Err(
+                        "Usage: /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>".to_string(),
+                    );
+                }
+                let key = parts[1].to_string();
+                let parse_i32 = |s: &str, name: &str| {
+                    s.parse::<i32>()
+                        .map_err(|_| format!("Invalid {name}: {s}"))
+                };
+                let x1 = parse_i32(parts[2], "x1")?;
+                let y1 = parse_i32(parts[3], "y1")?;
+                let z1 = parse_i32(parts[4], "z1")?;
+                let x2 = parse_i32(parts[5], "x2")?;
+                let y2 = parse_i32(parts[6], "y2")?;
+                let z2 = parse_i32(parts[7], "z2")?;
+                Ok(ParsedCommand::SaveStructure {
+                    key,
+                    x1,
+                    y1,
+                    z1,
+                    x2,
+                    y2,
+                    z2,
+                })
+            }
+            "preset" => Ok(ParsedCommand::Preset),
             other => Err(format!("Unknown command '/{other}'. Try /help")),
         }
     }
 
     pub fn help_text() -> &'static str {
-        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /help"
+        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /help"
     }
 }

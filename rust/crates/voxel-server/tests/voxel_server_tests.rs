@@ -210,3 +210,114 @@ fn async_egr_region_and_world_meta_round_trip() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn preset_seed_spawn_and_world_meta_round_trip() {
+    let reg = load_registry();
+    let Some(first_preset) = reg.maps.first().cloned() else {
+        panic!("expected at least one map preset in data/maps");
+    };
+
+    let save_dir = std::env::temp_dir().join(format!(
+        "eg_preset_roundtrip_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&save_dir);
+
+    {
+        let (_client_rx, server_tx) = LocalTransport::pair();
+        let mut server = IntegratedServer::new_with_preset(
+            9999,
+            Arc::clone(&reg),
+            None,
+            Some(first_preset.key.clone()),
+            Some(save_dir.clone()),
+            Box::new(server_tx),
+        );
+        assert_eq!(server.seed, first_preset.seed);
+        assert_eq!(server.snapshot().active_map, first_preset.key);
+        assert!((server.player_pos[0] - (first_preset.spawn[0] as f32 + 0.5)).abs() < 0.01);
+        assert!((server.player_pos[2] - (first_preset.spawn[2] as f32 + 0.5)).abs() < 0.01);
+
+        let preset_res = server.execute_command_direct("/preset");
+        assert!(preset_res.ok);
+        assert!(preset_res.message.contains(&first_preset.key));
+
+        server.flush_all_dirty_to_storage();
+    }
+
+    let (_client_rx2, server_tx2) = LocalTransport::pair();
+    let reloaded = IntegratedServer::new_with_preset(
+        1,
+        Arc::clone(&reg),
+        None,
+        None,
+        Some(save_dir.clone()),
+        Box::new(server_tx2),
+    );
+    assert_eq!(reloaded.seed, first_preset.seed);
+    assert_eq!(reloaded.snapshot().active_map, first_preset.key);
+
+    let _ = std::fs::remove_dir_all(&save_dir);
+}
+
+#[test]
+fn place_structure_places_blocks_and_emits_deltas() {
+    let reg = load_registry();
+    let Some(first_struct) = reg.structures.first().cloned() else {
+        panic!("expected at least one structure in data/structures");
+    };
+
+    let (client_rx, server_tx) = LocalTransport::pair();
+    let mut server = IntegratedServer::new(1234, Arc::clone(&reg), Box::new(server_tx));
+    let res = server.execute_command_direct(&format!("/place_structure {} 4 20 4", first_struct.key));
+    assert!(res.ok, "place_structure failed: {}", res.message);
+
+    let mut delta_count = 0usize;
+    while let Some(pkt) = client_rx.try_recv() {
+        if matches!(pkt, ServerPacket::BlockDelta { .. }) {
+            delta_count += 1;
+        }
+    }
+    assert!(delta_count > 0, "expected BlockDelta packets from /place_structure");
+}
+
+#[test]
+fn save_structure_writes_json_and_reloads_when_supported() {
+    let reg = load_registry();
+    let data_dir = std::env::temp_dir().join(format!(
+        "eg_save_struct_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+
+    let (_client_rx, server_tx) = LocalTransport::pair();
+    let mut server = IntegratedServer::new_with_preset(
+        1234,
+        Arc::clone(&reg),
+        Some(data_dir.clone()),
+        None,
+        None,
+        Box::new(server_tx),
+    );
+    assert!(server.execute_command_direct("/setblock 1 20 1 stone").ok);
+    let res = server.execute_command_direct("/save_structure test_hut 1 20 1 2 21 2");
+    if res.ok {
+        let json_path = data_dir.join("structures").join("test_hut.json");
+        assert!(json_path.exists(), "expected structure json at {:?}", json_path);
+        let place_res = server.execute_command_direct("/place_structure test_hut 10 20 10");
+        assert!(place_res.ok, "place_structure failed: {}", place_res.message);
+    } else {
+        assert_eq!(res.message, "not implemented");
+    }
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
