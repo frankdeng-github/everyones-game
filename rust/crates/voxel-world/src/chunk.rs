@@ -1,8 +1,42 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::coords::{ChunkPos, CHUNK_SIZE, CHUNK_VOLUME};
 
 pub type BlockId = u16;
+
+/// Packed 4-bit sky light (high nibble) + 4-bit block light (low nibble) per voxel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkLight {
+    pub data: Box<[u8; CHUNK_VOLUME]>,
+}
+
+impl ChunkLight {
+    pub fn new_dark() -> Self {
+        Self {
+            data: Box::new([0u8; CHUNK_VOLUME]),
+        }
+    }
+
+    #[inline]
+    pub fn get_sky(&self, idx: usize) -> u8 {
+        (self.data[idx] >> 4) & 0x0F
+    }
+
+    #[inline]
+    pub fn set_sky(&mut self, idx: usize, level: u8) {
+        self.data[idx] = (self.data[idx] & 0x0F) | ((level & 0x0F) << 4);
+    }
+
+    #[inline]
+    pub fn get_block(&self, idx: usize) -> u8 {
+        self.data[idx] & 0x0F
+    }
+
+    #[inline]
+    pub fn set_block(&mut self, idx: usize, level: u8) {
+        self.data[idx] = (self.data[idx] & 0xF0) | (level & 0x0F);
+    }
+}
 
 #[derive(Debug, Clone)]
 enum ChunkStorage {
@@ -20,6 +54,8 @@ enum ChunkStorage {
 pub struct ChunkData {
     pub pos: ChunkPos,
     storage: ChunkStorage,
+    light: Option<Box<ChunkLight>>,
+    state_meta: Option<HashMap<u16, u16>>,
 }
 
 impl ChunkData {
@@ -27,6 +63,8 @@ impl ChunkData {
         Self {
             pos,
             storage: ChunkStorage::Uniform(0),
+            light: None,
+            state_meta: None,
         }
     }
 
@@ -34,7 +72,24 @@ impl ChunkData {
         Self {
             pos,
             storage: ChunkStorage::Uniform(fill),
+            light: None,
+            state_meta: None,
         }
+    }
+
+    pub fn from_dense(pos: ChunkPos, voxels: &[u16]) -> Self {
+        let mut chunk = Self::new(pos);
+        if voxels.len() == CHUNK_VOLUME {
+            for (i, &v) in voxels.iter().enumerate() {
+                if v != 0 {
+                    let x = i % CHUNK_SIZE;
+                    let z = (i / CHUNK_SIZE) % CHUNK_SIZE;
+                    let y = i / (CHUNK_SIZE * CHUNK_SIZE);
+                    chunk.set(x, y, z, v);
+                }
+            }
+        }
+        chunk
     }
 
     #[inline]
@@ -147,5 +202,26 @@ impl ChunkData {
             }
             ChunkStorage::Dense16 { voxels } => voxels.to_vec(),
         }
+    }
+
+    #[inline]
+    pub fn light(&self) -> Option<&ChunkLight> {
+        self.light.as_deref()
+    }
+
+    pub fn light_mut(&mut self) -> &mut ChunkLight {
+        self.light
+            .get_or_insert_with(|| Box::new(ChunkLight::new_dark()))
+    }
+
+    #[inline]
+    pub fn state_meta(&self, idx: u16) -> Option<u16> {
+        self.state_meta.as_ref().and_then(|m| m.get(&idx).copied())
+    }
+
+    pub fn set_state_meta(&mut self, idx: u16, val: u16) {
+        self.state_meta
+            .get_or_insert_with(HashMap::new)
+            .insert(idx, val);
     }
 }

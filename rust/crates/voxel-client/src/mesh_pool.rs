@@ -4,24 +4,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
-use voxel_core::{
-    build_chunk_mesh, ChunkData, ChunkMeshData, ChunkNeighborhood, ChunkPos, TerrainGenerator,
-};
 use voxel_data::GameDataRegistry;
+use voxel_world::{ChunkData, ChunkPos, DimChunkPos};
 
-pub enum WorkerTask {
-    GenChunk {
-        pos: ChunkPos,
-        seed: u64,
-        priority: u32,
-    },
-    MeshChunk {
-        pos: ChunkPos,
-        chunk: Arc<ChunkData>,
-        neighbors: Box<OwnedNeighbors>,
-        priority: u32,
-    },
-}
+use crate::meshing::{build_chunk_mesh, ChunkMeshData, ChunkNeighborhood};
 
 pub struct OwnedNeighbors {
     pub pos_x: Option<Arc<ChunkData>>,
@@ -32,29 +18,35 @@ pub struct OwnedNeighbors {
     pub neg_z: Option<Arc<ChunkData>>,
 }
 
-struct PrioritizedTask {
-    priority: u32,
-    seq: u64,
-    task: WorkerTask,
+pub struct MeshTask {
+    pub pos: DimChunkPos,
+    pub chunk: Arc<ChunkData>,
+    pub neighbors: Box<OwnedNeighbors>,
+    pub priority: u32,
 }
 
-impl PartialEq for PrioritizedTask {
+struct PrioritizedMeshTask {
+    priority: u32,
+    seq: u64,
+    task: MeshTask,
+}
+
+impl PartialEq for PrioritizedMeshTask {
     fn eq(&self, other: &Self) -> bool {
         self.priority == other.priority && self.seq == other.seq
     }
 }
 
-impl Eq for PrioritizedTask {}
+impl Eq for PrioritizedMeshTask {}
 
-impl PartialOrd for PrioritizedTask {
+impl PartialOrd for PrioritizedMeshTask {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for PrioritizedTask {
+impl Ord for PrioritizedMeshTask {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Lower priority number = higher urgency (closer to player)
         other
             .priority
             .cmp(&self.priority)
@@ -62,24 +54,24 @@ impl Ord for PrioritizedTask {
     }
 }
 
-pub enum WorkerResult {
-    ChunkGenerated { pos: ChunkPos, chunk: ChunkData },
-    ChunkMeshed { pos: ChunkPos, mesh: ChunkMeshData },
+pub struct MeshResult {
+    pub pos: DimChunkPos,
+    pub mesh: ChunkMeshData,
 }
 
 struct SharedQueue {
-    heap: BinaryHeap<PrioritizedTask>,
+    heap: BinaryHeap<PrioritizedMeshTask>,
     next_seq: u64,
     shutdown: bool,
 }
 
-pub struct WorkerPool {
+pub struct MeshPool {
     queue: Arc<(Mutex<SharedQueue>, Condvar)>,
-    result_rx: Receiver<WorkerResult>,
+    result_rx: Receiver<MeshResult>,
     handles: Vec<JoinHandle<()>>,
 }
 
-impl WorkerPool {
+impl MeshPool {
     pub fn new(registry: Arc<GameDataRegistry>, num_workers: usize) -> Self {
         let workers = num_workers.max(1);
         let queue = Arc::new((
@@ -98,9 +90,9 @@ impl WorkerPool {
             let reg = Arc::clone(&registry);
             let tx = result_tx.clone();
             let handle = thread::Builder::new()
-                .name(format!("voxel-worker-{i}"))
-                .spawn(move || worker_loop(q, reg, tx))
-                .expect("failed to spawn voxel worker thread");
+                .name(format!("voxel-mesh-{i}"))
+                .spawn(move || mesh_loop(q, reg, tx))
+                .expect("failed to spawn voxel mesh thread");
             handles.push(handle);
         }
 
@@ -111,29 +103,25 @@ impl WorkerPool {
         }
     }
 
-    pub fn submit(&self, task: WorkerTask) {
-        let priority = match &task {
-            WorkerTask::GenChunk { priority, .. } => *priority,
-            WorkerTask::MeshChunk { priority, .. } => *priority,
-        };
+    pub fn submit(&self, task: MeshTask) {
         let (lock, cvar) = &*self.queue;
-        let mut guard = lock.lock().expect("worker queue mutex poisoned");
+        let mut guard = lock.lock().expect("mesh queue mutex poisoned");
         let seq = guard.next_seq;
         guard.next_seq = guard.next_seq.wrapping_add(1);
-        guard.heap.push(PrioritizedTask {
-            priority,
+        guard.heap.push(PrioritizedMeshTask {
+            priority: task.priority,
             seq,
             task,
         });
         cvar.notify_one();
     }
 
-    pub fn try_recv(&self) -> Option<WorkerResult> {
+    pub fn try_recv(&self) -> Option<MeshResult> {
         self.result_rx.try_recv().ok()
     }
 }
 
-impl Drop for WorkerPool {
+impl Drop for MeshPool {
     fn drop(&mut self) {
         let (lock, cvar) = &*self.queue;
         if let Ok(mut guard) = lock.lock() {
@@ -146,10 +134,10 @@ impl Drop for WorkerPool {
     }
 }
 
-fn worker_loop(
+fn mesh_loop(
     queue: Arc<(Mutex<SharedQueue>, Condvar)>,
     registry: Arc<GameDataRegistry>,
-    tx: Sender<WorkerResult>,
+    tx: Sender<MeshResult>,
 ) {
     let (lock, cvar) = &*queue;
     loop {
@@ -174,44 +162,35 @@ fn worker_loop(
             continue;
         };
 
-        match task {
-            WorkerTask::GenChunk { pos, seed, .. } => {
-                let chunk = TerrainGenerator::generate_chunk(seed, pos, &registry);
-                let _ = tx.send(WorkerResult::ChunkGenerated { pos, chunk });
-            }
-            WorkerTask::MeshChunk {
-                pos,
-                chunk,
-                neighbors,
-                ..
-            } => {
-                let mut neighborhood = ChunkNeighborhood::new(&chunk);
-                if let Some(c) = neighbors.pos_x.as_deref() {
-                    neighborhood.set_neighbor(1, 0, 0, c);
-                }
-                if let Some(c) = neighbors.neg_x.as_deref() {
-                    neighborhood.set_neighbor(-1, 0, 0, c);
-                }
-                if let Some(c) = neighbors.pos_y.as_deref() {
-                    neighborhood.set_neighbor(0, 1, 0, c);
-                }
-                if let Some(c) = neighbors.neg_y.as_deref() {
-                    neighborhood.set_neighbor(0, -1, 0, c);
-                }
-                if let Some(c) = neighbors.pos_z.as_deref() {
-                    neighborhood.set_neighbor(0, 0, 1, c);
-                }
-                if let Some(c) = neighbors.neg_z.as_deref() {
-                    neighborhood.set_neighbor(0, 0, -1, c);
-                }
-                let mesh = build_chunk_mesh(&chunk, &neighborhood, &registry);
-                let _ = tx.send(WorkerResult::ChunkMeshed { pos, mesh });
-            }
+        let mut neighborhood = ChunkNeighborhood::new(&task.chunk);
+        if let Some(c) = task.neighbors.pos_x.as_deref() {
+            neighborhood.set_neighbor(1, 0, 0, c);
         }
+        if let Some(c) = task.neighbors.neg_x.as_deref() {
+            neighborhood.set_neighbor(-1, 0, 0, c);
+        }
+        if let Some(c) = task.neighbors.pos_y.as_deref() {
+            neighborhood.set_neighbor(0, 1, 0, c);
+        }
+        if let Some(c) = task.neighbors.neg_y.as_deref() {
+            neighborhood.set_neighbor(0, -1, 0, c);
+        }
+        if let Some(c) = task.neighbors.pos_z.as_deref() {
+            neighborhood.set_neighbor(0, 0, 1, c);
+        }
+        if let Some(c) = task.neighbors.neg_z.as_deref() {
+            neighborhood.set_neighbor(0, 0, -1, c);
+        }
+
+        let mesh = build_chunk_mesh(&task.chunk, &neighborhood, &registry);
+        let _ = tx.send(MeshResult {
+            pos: task.pos,
+            mesh,
+        });
     }
 }
 
-pub fn chunk_priority(player_chunk: ChunkPos, target: ChunkPos) -> u32 {
+pub fn mesh_priority(player_chunk: ChunkPos, target: ChunkPos) -> u32 {
     let dx = (player_chunk.x - target.x).unsigned_abs();
     let dy = (player_chunk.y - target.y).unsigned_abs();
     let dz = (player_chunk.z - target.z).unsigned_abs();

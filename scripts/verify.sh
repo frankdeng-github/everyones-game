@@ -16,7 +16,7 @@ if [[ "${1:-}" == "--full" ]]; then
   cargo fmt --manifest-path rust/Cargo.toml --all -- --check
   cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
   cargo test --manifest-path rust/Cargo.toml --workspace
-  cargo test --manifest-path rust/Cargo.toml --release -p voxel-core -- --ignored --nocapture bench_
+  cargo test --manifest-path rust/Cargo.toml --release -p voxel-client -- --ignored --nocapture bench_
   cargo build --manifest-path rust/Cargo.toml -p voxel-gdext
   flatpak run --filesystem="$ROOT_DIR" org.godotengine.Godot --headless --path godot --import --quit
   flatpak run --filesystem="$ROOT_DIR" org.godotengine.Godot --headless --path godot --script res://scripts/verify_headless.gd

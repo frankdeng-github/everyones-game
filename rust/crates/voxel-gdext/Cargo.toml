@@ -10,6 +10,8 @@ crate-type = ["cdylib"]
 [dependencies]
 godot.workspace = true
 voxel-data = { path = "../voxel-data" }
-voxel-core = { path = "../voxel-core" }
-voxel-sim = { path = "../voxel-sim" }
+voxel-world = { path = "../voxel-world" }
+voxel-protocol = { path = "../voxel-protocol" }
+voxel-server = { path = "../voxel-server" }
+voxel-client = { path = "../voxel-client" }
 serde_json.workspace = true

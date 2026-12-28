@@ -2,8 +2,10 @@
 resolver = "2"
 members = [
     "crates/voxel-data",
-    "crates/voxel-core",
-    "crates/voxel-sim",
+    "crates/voxel-world",
+    "crates/voxel-protocol",
+    "crates/voxel-server",
+    "crates/voxel-client",
     "crates/voxel-gdext",
 ]
 

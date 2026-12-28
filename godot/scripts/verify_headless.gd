@@ -7,7 +7,10 @@ func _cleanup_dir(dir_path: String) -> void:
 	dir.list_dir_begin()
 	var fname := dir.get_next()
 	while fname != "":
-		if not dir.current_is_dir():
+		var full := dir_path.path_join(fname)
+		if dir.current_is_dir():
+			_cleanup_dir(full)
+		else:
 			dir.remove(fname)
 		fname = dir.get_next()
 	dir.list_dir_end()
@@ -105,23 +108,25 @@ func _init() -> void:
 	for i in range(15):
 		await process_frame
 
-	var saved_egmc := 0
-	var sdir := DirAccess.open(save_dir)
+	var regions_dir := save_dir.path_join("dimensions/everyones_game/overworld/regions")
+	var saved_egr := 0
+	var sdir := DirAccess.open(regions_dir)
 	if sdir != null:
 		sdir.list_dir_begin()
 		var f := sdir.get_next()
 		while f != "":
-			if not sdir.current_is_dir() and f.ends_with(".egmc"):
-				saved_egmc += 1
+			if not sdir.current_is_dir() and f.ends_with(".egr"):
+				saved_egr += 1
 			f = sdir.get_next()
 		sdir.list_dir_end()
 
+	var has_meta := FileAccess.file_exists(save_dir.path_join("world_meta.json"))
 	_cleanup_dir(save_dir)
 
-	if saved_egmc < 1:
-		printerr("[HEADLESS_VERIFY] FAIL: Expected >= 1 .egmc file after save_all_dirty(), got %d" % saved_egmc)
+	if saved_egr < 1 or not has_meta:
+		printerr("[HEADLESS_VERIFY] FAIL: Expected >= 1 .egr and world_meta.json, got egr=%d meta=%s" % [saved_egr, str(has_meta)])
 		quit(1)
 		return
 
-	print("[HEADLESS_VERIFY] PASS (chunks=%d, verts=%d, companions=%d, saved_egmc=%d)" % [chunks, verts, companions.size(), saved_egmc])
+	print("[HEADLESS_VERIFY] PASS (chunks=%d, verts=%d, companions=%d, saved_egr=%d)" % [chunks, verts, companions.size(), saved_egr])
 	quit(0)

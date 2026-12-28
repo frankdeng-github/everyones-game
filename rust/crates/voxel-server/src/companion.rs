@@ -1,4 +1,5 @@
-use crate::protocol::CompanionSnapshot;
+use voxel_protocol::CompanionSnapshot;
+use voxel_world::phys::{sweep_aabb, Aabb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompanionFsmState {
@@ -34,6 +35,7 @@ pub trait CompanionBrain: Send + Sync {
     fn tick(&mut self, world: &mut dyn WorldAccess, dt: f32) -> CompanionSnapshot;
     fn snapshot(&self) -> CompanionSnapshot;
     fn set_mode(&mut self, mode: &str);
+    fn home_beacon(&self) -> [i32; 3];
 }
 
 pub struct DeterministicGatherBrain {
@@ -108,26 +110,30 @@ impl DeterministicGatherBrain {
         }
 
         let step = (self.move_speed * dt).min(dist);
-        let nx = self.x + (dx / dist) * step;
-        let nz = self.z + (dz / dist) * step;
+        let vx = (dx / dist) * step;
+        let vz = (dz / dist) * step;
 
-        let ix = nx.floor() as i32;
-        let iy = self.y.floor() as i32;
-        let iz = nz.floor() as i32;
+        let aabb = Aabb::from_foot_center(self.x, self.y, self.z, 0.5, 1.2);
+        let res = sweep_aabb(aabb, [vx, 0.0, vz], |x, y, z| world.is_solid(x, y, z));
 
-        if world.is_solid(ix, iy, iz) {
-            // 1-block step-up voxel pathing
-            if !world.is_solid(ix, iy + 1, iz) {
-                self.x = nx;
-                self.z = nz;
+        if res.collided_x || res.collided_z {
+            let iy = self.y.floor() as i32;
+            let step_aabb = Aabb::from_foot_center(self.x, (iy + 1) as f32, self.z, 0.5, 1.2);
+            let step_res = sweep_aabb(step_aabb, [vx, 0.0, vz], |x, y, z| world.is_solid(x, y, z));
+            if !step_res.collided_x && !step_res.collided_z {
+                self.x += step_res.delta_applied[0];
+                self.z += step_res.delta_applied[2];
                 self.y = (iy + 1) as f32;
             }
         } else {
-            self.x = nx;
-            self.z = nz;
-            // Simple gravity step-down
-            if !world.is_solid(ix, iy - 1, iz) && iy > -32 {
-                self.y = (iy - 1) as f32;
+            self.x += res.delta_applied[0];
+            self.z += res.delta_applied[2];
+            let fall_aabb = Aabb::from_foot_center(self.x, self.y, self.z, 0.5, 1.2);
+            let fall = sweep_aabb(fall_aabb, [0.0, -1.0, 0.0], |x, y, z| {
+                world.is_solid(x, y, z)
+            });
+            if !fall.on_ground && self.y > -32.0 {
+                self.y += fall.delta_applied[1];
             }
         }
         false
@@ -157,7 +163,6 @@ impl CompanionBrain for DeterministicGatherBrain {
                         self.harvest_timer = 0.0;
                         self.state = CompanionFsmState::Harvest;
                     } else if reached {
-                        // Target too high/low; rescan
                         self.target_block = None;
                         self.state = CompanionFsmState::ScanResource;
                     }
@@ -216,5 +221,9 @@ impl CompanionBrain for DeterministicGatherBrain {
         if !self.paused && self.state == CompanionFsmState::Idle {
             self.state = CompanionFsmState::ScanResource;
         }
+    }
+
+    fn home_beacon(&self) -> [i32; 3] {
+        self.beacon_pos
     }
 }

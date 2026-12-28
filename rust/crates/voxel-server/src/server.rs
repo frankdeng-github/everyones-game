@@ -1,0 +1,942 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use voxel_data::{
+    BeaconSaveState, CompanionSaveState, DataFixer, GameDataRegistry, ItemStack, PlayerSaveState,
+    ResourceId, WorldMetaSave, CURRENT_SAVE_SCHEMA_VERSION,
+};
+use voxel_protocol::{
+    BeaconPosSnapshot, ClientPacket, CompanionState, HotbarSlotSnapshot, InventorySlot,
+    PerfStatsSnapshot, ServerPacket, ServerTransport, SimCommand, WorldSnapshot, PROTOCOL_VERSION,
+};
+use voxel_world::{
+    world_to_chunk_and_local, ChunkData, ChunkPos, DimChunkPos, DimensionId, TerrainGenerator,
+    WorldVoxelPos, CHUNK_SIZE_I32,
+};
+
+use crate::commands::{CommandDispatcher, CommandResult, ParsedCommand};
+use crate::companion::{CompanionBrain, DeterministicGatherBrain, WorldAccess};
+use crate::gen_pool::{GenPool, GenTask};
+use crate::storage_io::{StorageIo, StorageResult};
+use crate::tickets::{chunk_priority, ChunkTicketManager, TicketKind};
+
+const HOTBAR_SIZE: usize = 9;
+const MAX_COMPANIONS: usize = 2;
+const DEFAULT_PLAYER_RADIUS_XZ: i32 = 3;
+const DEFAULT_PLAYER_RADIUS_Y: i32 = 1;
+const DEFAULT_UNLOAD_GRACE_TICKS: u32 = 40;
+
+#[derive(Default)]
+struct DimensionWorld {
+    chunks: HashMap<ChunkPos, Arc<ChunkData>>,
+    dirty_storage: HashSet<ChunkPos>,
+    beacons: Vec<[i32; 3]>,
+}
+
+pub struct IntegratedServer {
+    pub seed: u64,
+    pub registry: Arc<GameDataRegistry>,
+    transport: Box<dyn ServerTransport>,
+    active_dimension: DimensionId,
+    dimensions: HashMap<DimensionId, DimensionWorld>,
+    tickets: ChunkTicketManager,
+    player_ticket_id: u64,
+    pending_gen: HashSet<DimChunkPos>,
+    gen_pool: GenPool,
+    storage_io: Option<StorageIo>,
+    pub player_pos: [f32; 3],
+    pub selected_hotbar: usize,
+    inventory: Vec<ItemStack>,
+    camp_stockpile: Vec<ItemStack>,
+    companions: Vec<Box<dyn CompanionBrain>>,
+    tick_count: u64,
+    last_tick_ms: f32,
+    snapshot_dirty: bool,
+}
+
+impl IntegratedServer {
+    pub fn new(
+        seed: u64,
+        registry: Arc<GameDataRegistry>,
+        transport: Box<dyn ServerTransport>,
+    ) -> Self {
+        Self::create(seed, registry, None, transport)
+    }
+
+    pub fn new_with_storage(
+        seed: u64,
+        registry: Arc<GameDataRegistry>,
+        save_dir: PathBuf,
+        transport: Box<dyn ServerTransport>,
+    ) -> Self {
+        Self::create(seed, registry, Some(save_dir), transport)
+    }
+
+    fn create(
+        seed: u64,
+        registry: Arc<GameDataRegistry>,
+        save_dir: Option<PathBuf>,
+        transport: Box<dyn ServerTransport>,
+    ) -> Self {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 4))
+            .unwrap_or(2);
+        let gen_pool = GenPool::new(Arc::clone(&registry), workers);
+        let loaded_meta = save_dir
+            .as_ref()
+            .and_then(|dir| DataFixer::load_world_meta(dir).ok().flatten());
+        let storage_io = save_dir.map(|dir| StorageIo::new(dir, Arc::clone(&registry)));
+
+        let mut active_dimension = DimensionId::overworld();
+        let mut player_pos = [0.0f32, 20.0, 0.0];
+        let mut selected_hotbar = 0usize;
+        let mut inventory = Vec::new();
+        let mut camp_stockpile = Vec::new();
+        let mut tick_count = 0u64;
+        let mut companions: Vec<Box<dyn CompanionBrain>> = Vec::new();
+        let mut dimensions: HashMap<DimensionId, DimensionWorld> = HashMap::new();
+
+        if let Some(meta) = loaded_meta {
+            active_dimension = DimensionId(meta.player.dimension.clone());
+            player_pos = meta.player.position;
+            selected_hotbar = meta.player.selected_hotbar.min(HOTBAR_SIZE - 1);
+            inventory = meta.player.inventory;
+            camp_stockpile = meta.camp_stockpile;
+            tick_count = meta.tick_count;
+            for b in meta.beacons {
+                let bdim = DimensionId(b.dimension);
+                dimensions.entry(bdim).or_default().beacons.push(b.pos);
+            }
+            for c in meta.companions {
+                let mut brain = DeterministicGatherBrain::new(
+                    c.id,
+                    c.position[0],
+                    c.position[1],
+                    c.position[2],
+                    c.home_beacon,
+                );
+                brain.set_mode(&c.mode);
+                if let Some(st) = c.carried {
+                    brain.carried_item = Some(st.item.short_key().to_string());
+                    brain.carried_count = st.count;
+                }
+                companions.push(Box::new(brain));
+            }
+        } else {
+            add_item_stack(&mut inventory, "camp_beacon", 1);
+            add_item_stack(&mut inventory, "planks", 16);
+            add_item_stack(&mut inventory, "cobblestone", 16);
+        }
+
+        dimensions.entry(active_dimension.clone()).or_default();
+
+        let pchunk = voxel_to_chunk_pos(player_pos);
+        let mut tickets = ChunkTicketManager::new(DEFAULT_UNLOAD_GRACE_TICKS);
+        let player_ticket_id = tickets.add_ticket(
+            TicketKind::Player,
+            DimChunkPos::new(active_dimension.clone(), pchunk),
+            DEFAULT_PLAYER_RADIUS_XZ,
+            DEFAULT_PLAYER_RADIUS_Y,
+        );
+
+        let mut srv = Self {
+            seed,
+            registry,
+            transport,
+            active_dimension,
+            dimensions,
+            tickets,
+            player_ticket_id,
+            pending_gen: HashSet::new(),
+            gen_pool,
+            storage_io,
+            player_pos,
+            selected_hotbar,
+            inventory,
+            camp_stockpile,
+            companions,
+            tick_count,
+            last_tick_ms: 0.0,
+            snapshot_dirty: true,
+        };
+
+        srv.reconcile_tickets();
+        srv
+    }
+
+    pub fn active_dimension(&self) -> &DimensionId {
+        &self.active_dimension
+    }
+
+    pub fn set_unload_grace_ticks(&mut self, ticks: u32) {
+        self.tickets.set_unload_grace_ticks(ticks);
+    }
+
+    pub fn loaded_chunk_count(&self) -> usize {
+        self.dimensions.values().map(|d| d.chunks.len()).sum()
+    }
+
+    pub fn get_chunk(&self, pos: &DimChunkPos) -> Option<&ChunkData> {
+        self.dimensions
+            .get(&pos.dim)
+            .and_then(|d| d.chunks.get(&pos.pos))
+            .map(|c| c.as_ref())
+    }
+
+    pub fn insert_chunk_for_test(&mut self, pos: DimChunkPos, chunk: ChunkData) {
+        let arc_chunk = Arc::new(chunk);
+        self.pending_gen.remove(&pos);
+        self.dimensions
+            .entry(pos.dim.clone())
+            .or_default()
+            .chunks
+            .insert(pos.pos, Arc::clone(&arc_chunk));
+        self.transport.send(ServerPacket::ChunkLoaded {
+            pos,
+            chunk: arc_chunk,
+        });
+    }
+
+    pub fn surface_height_at(&mut self, wx: i32, wz: i32) -> i32 {
+        let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(wx, 0, wz));
+        let dim = self.active_dimension.clone();
+        let dim_world = self.dimensions.entry(dim.clone()).or_default();
+
+        for cy in (-1..=2).rev() {
+            let pos = ChunkPos::new(cpos.x, cy, cpos.z);
+            let mut newly_created = false;
+            let chunk = dim_world
+                .chunks
+                .entry(pos)
+                .or_insert_with(|| {
+                    newly_created = true;
+                    Arc::new(TerrainGenerator::generate_chunk(
+                        self.seed,
+                        pos,
+                        &self.registry,
+                    ))
+                })
+                .clone();
+            if newly_created {
+                self.transport.send(ServerPacket::ChunkLoaded {
+                    pos: DimChunkPos::new(dim.clone(), pos),
+                    chunk: Arc::clone(&chunk),
+                });
+            }
+            for ly in (0..CHUNK_SIZE_I32).rev() {
+                let id = chunk.get(local.x as usize, ly as usize, local.z as usize);
+                if self.registry.block(id).is_some_and(|b| b.solid) {
+                    return cy * CHUNK_SIZE_I32 + ly + 1;
+                }
+            }
+        }
+        20
+    }
+
+    pub fn flush_all_dirty_to_storage(&mut self) {
+        let Some(storage) = &self.storage_io else {
+            return;
+        };
+        for (dim, dw) in &mut self.dimensions {
+            let mut batch = Vec::new();
+            for (&cpos, chunk) in &dw.chunks {
+                batch.push((cpos, chunk.to_dense()));
+            }
+            dw.dirty_storage.clear();
+            storage.request_save_batch(dim.clone(), batch);
+        }
+        storage.request_save_meta(self.build_world_meta());
+    }
+
+    pub fn execute_command_direct(&mut self, line: &str) -> CommandResult {
+        match CommandDispatcher::parse(line, &self.registry) {
+            Ok(parsed) => self.apply_parsed_command(parsed),
+            Err(msg) => CommandResult::err(msg),
+        }
+    }
+
+    pub fn tick(&mut self, dt: f32) {
+        let start = Instant::now();
+        let clamped_dt = dt.clamp(0.0, 0.1);
+        self.tick_count = self.tick_count.wrapping_add(1);
+
+        // 1. Drain inbound client packets
+        let mut inbound = Vec::new();
+        while let Some(pkt) = self.transport.try_recv() {
+            inbound.push(pkt);
+        }
+        for pkt in inbound {
+            match pkt {
+                ClientPacket::Handshake { .. } => {
+                    self.transport.send(ServerPacket::HandshakeAck {
+                        protocol_version: PROTOCOL_VERSION,
+                        default_dimension: self.active_dimension.clone(),
+                    });
+                    self.snapshot_dirty = true;
+                }
+                ClientPacket::RequestSave => {
+                    self.flush_all_dirty_to_storage();
+                }
+                ClientPacket::Command(cmd) => {
+                    self.handle_sim_command(cmd);
+                }
+            }
+        }
+
+        // 2. Drain async Region storage results
+        if let Some(storage) = &self.storage_io {
+            let mut loaded = Vec::new();
+            while let Some(res) = storage.try_recv() {
+                loaded.push(res);
+            }
+            for res in loaded {
+                match res {
+                    StorageResult::Loaded {
+                        pos,
+                        voxels: Some(voxels),
+                    } => {
+                        self.pending_gen.remove(&pos);
+                        let arc_chunk = Arc::new(ChunkData::from_dense(pos.pos, &voxels));
+                        self.dimensions
+                            .entry(pos.dim.clone())
+                            .or_default()
+                            .chunks
+                            .insert(pos.pos, Arc::clone(&arc_chunk));
+                        self.transport.send(ServerPacket::ChunkLoaded {
+                            pos,
+                            chunk: arc_chunk,
+                        });
+                        self.snapshot_dirty = true;
+                    }
+                    StorageResult::Loaded { pos, voxels: None } => {
+                        let prio = chunk_priority(voxel_to_chunk_pos(self.player_pos), pos.pos);
+                        self.gen_pool.submit(GenTask {
+                            pos,
+                            seed: self.seed,
+                            priority: prio,
+                        });
+                    }
+                    StorageResult::Saved { .. } | StorageResult::MetaSaved => {}
+                    StorageResult::Error { message, .. } => {
+                        self.transport.send(ServerPacket::Error { message });
+                    }
+                }
+            }
+        }
+
+        // 3. Drain terrain generation worker results
+        while let Some(res) = self.gen_pool.try_recv() {
+            self.pending_gen.remove(&res.pos);
+            let dw = self.dimensions.entry(res.pos.dim.clone()).or_default();
+            if let std::collections::hash_map::Entry::Vacant(e) = dw.chunks.entry(res.pos.pos) {
+                let arc_chunk = Arc::new(res.chunk);
+                e.insert(Arc::clone(&arc_chunk));
+                self.transport.send(ServerPacket::ChunkLoaded {
+                    pos: res.pos,
+                    chunk: arc_chunk,
+                });
+                self.snapshot_dirty = true;
+            }
+        }
+
+        // 4. Reconcile ChunkTicketManager (load missing, unload expired)
+        self.reconcile_tickets();
+
+        // 5. Tick companions in active dimension
+        if !self.companions.is_empty() {
+            let dim = self.active_dimension.clone();
+            let dw = self.dimensions.entry(dim.clone()).or_default();
+            let mut deltas = Vec::new();
+            let mut access = ServerWorldAccess {
+                registry: &self.registry,
+                dim: &dim,
+                dw,
+                camp_stockpile: &mut self.camp_stockpile,
+                deltas: &mut deltas,
+            };
+            for comp in &mut self.companions {
+                comp.tick(&mut access, clamped_dt);
+            }
+            for pkt in deltas {
+                self.transport.send(pkt);
+            }
+            self.snapshot_dirty = true;
+        }
+
+        self.last_tick_ms = start.elapsed().as_secs_f32() * 1000.0;
+
+        if self.snapshot_dirty {
+            let snap = self.snapshot();
+            self.transport.send(ServerPacket::WorldSnapshot(snap));
+            self.snapshot_dirty = false;
+        }
+    }
+
+    pub fn snapshot(&self) -> WorldSnapshot {
+        let first_comp = self
+            .companions
+            .first()
+            .map(|c| {
+                let s = c.snapshot();
+                CompanionState {
+                    x: s.x,
+                    y: s.y,
+                    z: s.z,
+                    mode: s.state,
+                }
+            })
+            .unwrap_or(CompanionState {
+                x: self.player_pos[0] + 2.0,
+                y: self.player_pos[1],
+                z: self.player_pos[2] + 2.0,
+                mode: "none".to_string(),
+            });
+
+        let hotbar = (0..HOTBAR_SIZE)
+            .map(|slot| {
+                if let Some(st) = self.inventory.get(slot) {
+                    HotbarSlotSnapshot {
+                        slot,
+                        item_key: Some(st.item.short_key().to_string()),
+                        count: st.count,
+                    }
+                } else {
+                    HotbarSlotSnapshot {
+                        slot,
+                        item_key: None,
+                        count: 0,
+                    }
+                }
+            })
+            .collect();
+
+        let inventory = self
+            .inventory
+            .iter()
+            .map(|st| InventorySlot {
+                item_key: st.item.short_key().to_string(),
+                count: st.count,
+            })
+            .collect();
+
+        let camp_stockpile = self
+            .camp_stockpile
+            .iter()
+            .map(|st| InventorySlot {
+                item_key: st.item.short_key().to_string(),
+                count: st.count,
+            })
+            .collect();
+
+        let beacons = self
+            .dimensions
+            .get(&self.active_dimension)
+            .map(|dw| {
+                dw.beacons
+                    .iter()
+                    .map(|&[x, y, z]| BeaconPosSnapshot { x, y, z })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        WorldSnapshot {
+            dimension: self.active_dimension.as_str().to_string(),
+            player_pos: self.player_pos,
+            selected_hotbar: self.selected_hotbar,
+            hotbar,
+            inventory,
+            companion: first_comp,
+            companions: self.companions.iter().map(|c| c.snapshot()).collect(),
+            beacons,
+            camp_stockpile,
+            perf: PerfStatsSnapshot {
+                tick_ms: self.last_tick_ms,
+                loaded_chunks: self.loaded_chunk_count(),
+                pending_meshes: 0,
+                ready_meshes: 0,
+                active_companions: self.companions.len(),
+                active_tickets: self.tickets.active_ticket_count(),
+            },
+        }
+    }
+
+    fn reconcile_tickets(&mut self) {
+        let mut loaded = HashSet::new();
+        for (dim, dw) in &self.dimensions {
+            for &cpos in dw.chunks.keys() {
+                loaded.insert(DimChunkPos::new(dim.clone(), cpos));
+            }
+        }
+
+        let pchunk = voxel_to_chunk_pos(self.player_pos);
+        let diff =
+            self.tickets
+                .reconcile(&loaded, &self.pending_gen, &self.active_dimension, pchunk);
+
+        for pos in diff.to_load {
+            self.pending_gen.insert(pos.clone());
+            if let Some(storage) = &self.storage_io {
+                storage.request_load(pos);
+            } else {
+                let prio = chunk_priority(pchunk, pos.pos);
+                self.gen_pool.submit(GenTask {
+                    pos,
+                    seed: self.seed,
+                    priority: prio,
+                });
+            }
+        }
+
+        for pos in diff.to_unload {
+            if let Some(dw) = self.dimensions.get_mut(&pos.dim) {
+                if let Some(chunk) = dw.chunks.remove(&pos.pos) {
+                    if dw.dirty_storage.remove(&pos.pos) {
+                        if let Some(storage) = &self.storage_io {
+                            storage.request_save(pos.clone(), chunk.to_dense());
+                        }
+                    }
+                    self.transport.send(ServerPacket::ChunkUnloaded { pos });
+                    self.snapshot_dirty = true;
+                }
+            }
+        }
+    }
+
+    fn handle_sim_command(&mut self, cmd: SimCommand) {
+        match cmd {
+            SimCommand::MovePlayer { dx, dy, dz } => {
+                self.set_player_pos_internal([
+                    self.player_pos[0] + dx,
+                    self.player_pos[1] + dy,
+                    self.player_pos[2] + dz,
+                ]);
+            }
+            SimCommand::SetPlayerPos { x, y, z } => {
+                self.set_player_pos_internal([x, y, z]);
+            }
+            SimCommand::SelectHotbar { slot } => {
+                if slot < HOTBAR_SIZE {
+                    self.selected_hotbar = slot;
+                    self.snapshot_dirty = true;
+                }
+            }
+            SimCommand::BreakBlock { x, y, z } => {
+                let dim = self.active_dimension.clone();
+                let dw = self.dimensions.entry(dim.clone()).or_default();
+                if let Some((drop_item, delta)) = break_voxel(&self.registry, &dim, dw, x, y, z) {
+                    self.transport.send(delta);
+                    add_item_stack(&mut self.inventory, &drop_item, 1);
+                    self.snapshot_dirty = true;
+                }
+            }
+            SimCommand::PlaceBlock { x, y, z, item_key } => {
+                let Some(item_def) = self.registry.item_by_id(&item_key).cloned() else {
+                    self.transport.send(ServerPacket::Error {
+                        message: format!("Unknown item: {item_key}"),
+                    });
+                    return;
+                };
+                let Some(block_key) = item_def.place_block else {
+                    self.transport.send(ServerPacket::Error {
+                        message: format!("Item {item_key} is not placeable"),
+                    });
+                    return;
+                };
+                let Some(block_id) = self.registry.block_id(&block_key) else {
+                    self.transport.send(ServerPacket::Error {
+                        message: format!("Unknown block: {block_key}"),
+                    });
+                    return;
+                };
+                if !consume_item_stack(&mut self.inventory, &item_def.key, 1) {
+                    self.transport.send(ServerPacket::Error {
+                        message: format!("Insufficient {item_key}"),
+                    });
+                    return;
+                }
+
+                let dim = self.active_dimension.clone();
+                let dw = self.dimensions.entry(dim.clone()).or_default();
+                let delta = set_voxel(dw, &dim, x, y, z, block_id);
+                self.transport.send(delta);
+
+                if ResourceId::parse(&block_key)
+                    .map(|r| r.short_key() == "camp_beacon")
+                    .unwrap_or(false)
+                {
+                    if !dw.beacons.contains(&[x, y, z]) {
+                        dw.beacons.push([x, y, z]);
+                    }
+                    let (bchunk, _) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+                    self.tickets.add_ticket(
+                        TicketKind::CampBeacon,
+                        DimChunkPos::new(dim, bchunk),
+                        1,
+                        1,
+                    );
+                    self.spawn_companions_at([x, y, z]);
+                }
+
+                self.snapshot_dirty = true;
+            }
+            SimCommand::Craft { recipe_key } => {
+                let Some(recipe) = self.registry.recipe_by_id(&recipe_key).cloned() else {
+                    self.transport.send(ServerPacket::Error {
+                        message: format!("Unknown recipe: {recipe_key}"),
+                    });
+                    return;
+                };
+                for ing in &recipe.inputs {
+                    let have = count_matching(&self.inventory, &self.registry, ing);
+                    if have < ing.count {
+                        self.transport.send(ServerPacket::Error {
+                            message: format!("Missing ingredient: {}", ing.item),
+                        });
+                        return;
+                    }
+                }
+                for ing in &recipe.inputs {
+                    consume_matching(&mut self.inventory, &self.registry, ing, ing.count);
+                }
+                add_item_stack(
+                    &mut self.inventory,
+                    &recipe.output.item,
+                    recipe.output.count,
+                );
+                self.snapshot_dirty = true;
+            }
+            SimCommand::SetCompanionMode { mode } => {
+                for comp in &mut self.companions {
+                    comp.set_mode(&mode);
+                }
+                self.snapshot_dirty = true;
+            }
+            SimCommand::RunCommand { line } => {
+                let res = self.execute_command_direct(&line);
+                self.transport.send(ServerPacket::CommandOutput {
+                    ok: res.ok,
+                    message: res.message,
+                });
+            }
+            SimCommand::SwitchDimension { dimension } => match DimensionId::parse(&dimension) {
+                Ok(dim) => {
+                    self.switch_dimension(dim);
+                }
+                Err(e) => {
+                    self.transport.send(ServerPacket::Error {
+                        message: e.to_string(),
+                    });
+                }
+            },
+        }
+    }
+
+    fn apply_parsed_command(&mut self, cmd: ParsedCommand) -> CommandResult {
+        match cmd {
+            ParsedCommand::Help => CommandResult::ok(CommandDispatcher::help_text()),
+            ParsedCommand::Tp { x, y, z } => {
+                self.set_player_pos_internal([x, y, z]);
+                CommandResult::ok(format!("Teleported to ({x:.1}, {y:.1}, {z:.1})"))
+            }
+            ParsedCommand::Give { item, count } => {
+                add_item_stack(&mut self.inventory, &item, count);
+                self.snapshot_dirty = true;
+                CommandResult::ok(format!("Gave {count} x {item}"))
+            }
+            ParsedCommand::SetBlock { x, y, z, block } => {
+                let Some(block_id) = self.registry.block_id(&block) else {
+                    return CommandResult::err(format!("Unknown block: {block}"));
+                };
+                let dim = self.active_dimension.clone();
+                let dw = self.dimensions.entry(dim.clone()).or_default();
+                let delta = set_voxel(dw, &dim, x, y, z, block_id);
+                self.transport.send(delta);
+                self.snapshot_dirty = true;
+                CommandResult::ok(format!("Set ({x}, {y}, {z}) to {block}"))
+            }
+            ParsedCommand::Save => {
+                self.flush_all_dirty_to_storage();
+                CommandResult::ok("Saved world chunks and metadata")
+            }
+            ParsedCommand::Companion { mode } => {
+                for comp in &mut self.companions {
+                    comp.set_mode(&mode);
+                }
+                self.snapshot_dirty = true;
+                CommandResult::ok(format!("Companion mode set to {mode}"))
+            }
+            ParsedCommand::Dim { dimension } => {
+                let msg = format!("Switched dimension to {}", dimension.as_str());
+                self.switch_dimension(dimension);
+                CommandResult::ok(msg)
+            }
+        }
+    }
+
+    fn set_player_pos_internal(&mut self, pos: [f32; 3]) {
+        self.player_pos = pos;
+        let pchunk = voxel_to_chunk_pos(pos);
+        self.tickets.update_ticket_center(
+            self.player_ticket_id,
+            DimChunkPos::new(self.active_dimension.clone(), pchunk),
+        );
+        self.snapshot_dirty = true;
+    }
+
+    fn switch_dimension(&mut self, dim: DimensionId) {
+        self.active_dimension = dim.clone();
+        self.dimensions.entry(dim.clone()).or_default();
+        let pchunk = voxel_to_chunk_pos(self.player_pos);
+        self.tickets
+            .update_ticket_center(self.player_ticket_id, DimChunkPos::new(dim, pchunk));
+        self.snapshot_dirty = true;
+    }
+
+    fn spawn_companions_at(&mut self, beacon_pos: [i32; 3]) {
+        while self.companions.len() < MAX_COMPANIONS {
+            let id = (self.companions.len() + 1) as u32;
+            let offset_x = if id == 1 { 1.5 } else { -1.5 };
+            let brain = DeterministicGatherBrain::new(
+                id,
+                beacon_pos[0] as f32 + offset_x,
+                beacon_pos[1] as f32 + 1.0,
+                beacon_pos[2] as f32 + 0.5,
+                beacon_pos,
+            );
+            self.companions.push(Box::new(brain));
+        }
+    }
+
+    fn build_world_meta(&self) -> WorldMetaSave {
+        let companions = self
+            .companions
+            .iter()
+            .map(|c| {
+                let s = c.snapshot();
+                CompanionSaveState {
+                    id: s.id,
+                    entity_id: ResourceId::parse("everyones_game:pixel_companion")
+                        .expect("valid companion id"),
+                    dimension: self.active_dimension.resource_id().clone(),
+                    position: [s.x, s.y, s.z],
+                    home_beacon: c.home_beacon(),
+                    mode: s.state,
+                    carried: s.carried_item.and_then(|k| {
+                        ResourceId::parse(&k)
+                            .ok()
+                            .map(|rid| ItemStack::new(rid, s.carried_count))
+                    }),
+                }
+            })
+            .collect();
+
+        let mut beacons = Vec::new();
+        for (dim, dw) in &self.dimensions {
+            for &pos in &dw.beacons {
+                beacons.push(BeaconSaveState {
+                    dimension: dim.resource_id().clone(),
+                    pos,
+                });
+            }
+        }
+
+        WorldMetaSave {
+            schema_version: CURRENT_SAVE_SCHEMA_VERSION,
+            seed: self.seed,
+            tick_count: self.tick_count,
+            default_dimension: self.active_dimension.resource_id().clone(),
+            player: PlayerSaveState {
+                dimension: self.active_dimension.resource_id().clone(),
+                position: self.player_pos,
+                selected_hotbar: self.selected_hotbar,
+                inventory: self.inventory.clone(),
+            },
+            companions,
+            beacons,
+            camp_stockpile: self.camp_stockpile.clone(),
+        }
+    }
+}
+
+fn voxel_to_chunk_pos(pos: [f32; 3]) -> ChunkPos {
+    let (cpos, _) = world_to_chunk_and_local(WorldVoxelPos::new(
+        pos[0].floor() as i32,
+        pos[1].floor() as i32,
+        pos[2].floor() as i32,
+    ));
+    cpos
+}
+
+fn add_item_stack(inv: &mut Vec<ItemStack>, key: &str, count: u16) {
+    if count == 0 {
+        return;
+    }
+    let Ok(rid) = ResourceId::parse(key) else {
+        return;
+    };
+    let candidate = ItemStack::new(rid.clone(), count);
+    if let Some(slot) = inv.iter_mut().find(|s| s.can_stack_with(&candidate)) {
+        slot.count = slot.count.saturating_add(count);
+    } else {
+        inv.push(candidate);
+    }
+}
+
+fn consume_item_stack(inv: &mut Vec<ItemStack>, key: &str, count: u16) -> bool {
+    let Ok(rid) = ResourceId::parse(key) else {
+        return false;
+    };
+    let have: u16 = inv
+        .iter()
+        .filter(|s| s.item == rid && s.components.is_empty())
+        .map(|s| s.count)
+        .sum();
+    if have < count {
+        return false;
+    }
+    let mut rem = count;
+    let mut i = 0;
+    while i < inv.len() && rem > 0 {
+        if inv[i].item == rid && inv[i].components.is_empty() {
+            if inv[i].count <= rem {
+                rem -= inv[i].count;
+                inv.remove(i);
+                continue;
+            } else {
+                inv[i].count -= rem;
+                rem = 0;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+fn count_matching(
+    inv: &[ItemStack],
+    reg: &GameDataRegistry,
+    ing: &voxel_data::RecipeIngredient,
+) -> u16 {
+    inv.iter()
+        .filter(|s| reg.ingredient_matches(ing, s.item.as_str()))
+        .map(|s| s.count)
+        .sum()
+}
+
+fn consume_matching(
+    inv: &mut Vec<ItemStack>,
+    reg: &GameDataRegistry,
+    ing: &voxel_data::RecipeIngredient,
+    count: u16,
+) {
+    let mut rem = count;
+    let mut i = 0;
+    while i < inv.len() && rem > 0 {
+        if reg.ingredient_matches(ing, inv[i].item.as_str()) {
+            if inv[i].count <= rem {
+                rem -= inv[i].count;
+                inv.remove(i);
+                continue;
+            } else {
+                inv[i].count -= rem;
+                rem = 0;
+            }
+        }
+        i += 1;
+    }
+}
+
+fn set_voxel(
+    dw: &mut DimensionWorld,
+    dim: &DimensionId,
+    x: i32,
+    y: i32,
+    z: i32,
+    block_id: u16,
+) -> ServerPacket {
+    let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+    let arc_chunk = dw
+        .chunks
+        .entry(cpos)
+        .or_insert_with(|| Arc::new(ChunkData::new(cpos)));
+    let chunk_mut = Arc::make_mut(arc_chunk);
+    chunk_mut.set(
+        local.x as usize,
+        local.y as usize,
+        local.z as usize,
+        block_id,
+    );
+    dw.dirty_storage.insert(cpos);
+    ServerPacket::BlockDelta {
+        pos: DimChunkPos::new(dim.clone(), cpos),
+        local,
+        block_id,
+    }
+}
+
+fn break_voxel(
+    registry: &GameDataRegistry,
+    dim: &DimensionId,
+    dw: &mut DimensionWorld,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> Option<(String, ServerPacket)> {
+    let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+    let arc_chunk = dw.chunks.get_mut(&cpos)?;
+    let old_id = arc_chunk.get(local.x as usize, local.y as usize, local.z as usize);
+    let air_id = registry.block_id("air").unwrap_or(0);
+    if old_id == air_id {
+        return None;
+    }
+    let drop_item = registry.block(old_id).and_then(|b| b.drop_item.clone())?;
+    let chunk_mut = Arc::make_mut(arc_chunk);
+    chunk_mut.set(local.x as usize, local.y as usize, local.z as usize, air_id);
+    dw.dirty_storage.insert(cpos);
+    Some((
+        drop_item,
+        ServerPacket::BlockDelta {
+            pos: DimChunkPos::new(dim.clone(), cpos),
+            local,
+            block_id: air_id,
+        },
+    ))
+}
+
+struct ServerWorldAccess<'a> {
+    registry: &'a GameDataRegistry,
+    dim: &'a DimensionId,
+    dw: &'a mut DimensionWorld,
+    camp_stockpile: &'a mut Vec<ItemStack>,
+    deltas: &'a mut Vec<ServerPacket>,
+}
+
+impl<'a> WorldAccess for ServerWorldAccess<'a> {
+    fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
+        let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+        let Some(chunk) = self.dw.chunks.get(&cpos) else {
+            return false;
+        };
+        let id = chunk.get(local.x as usize, local.y as usize, local.z as usize);
+        self.registry.block(id).is_some_and(|b| b.solid)
+    }
+
+    fn block_key(&self, x: i32, y: i32, z: i32) -> Option<&str> {
+        let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+        let chunk = self.dw.chunks.get(&cpos)?;
+        let id = chunk.get(local.x as usize, local.y as usize, local.z as usize);
+        self.registry.block(id).map(|b| b.key.as_str())
+    }
+
+    fn break_block_for_companion(&mut self, x: i32, y: i32, z: i32) -> Option<String> {
+        let (drop_item, delta) = break_voxel(self.registry, self.dim, self.dw, x, y, z)?;
+        self.deltas.push(delta);
+        Some(drop_item)
+    }
+
+    fn deposit_to_camp(&mut self, item_key: String, count: u16) {
+        add_item_stack(self.camp_stockpile, &item_key, count);
+    }
+}

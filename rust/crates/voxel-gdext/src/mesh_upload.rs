@@ -4,7 +4,8 @@ use godot::classes::{
     ShaderMaterial, Shape3D, StaticBody3D,
 };
 use godot::prelude::*;
-use voxel_core::{ChunkMeshData, ChunkPos, CHUNK_SIZE_I32};
+use voxel_client::ChunkMeshData;
+use voxel_world::{ChunkPos, CHUNK_SIZE_I32};
 
 /// Build a Godot `ArrayMesh` from `ChunkMeshData`.
 /// Returns `None` if the mesh has no indices.
