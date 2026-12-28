@@ -51,11 +51,11 @@ def test_build_desktop_entry_has_required_fields_and_actions(tmp_path: Path) -> 
     icon = tmp_path / "icon.png"
     content = install_desktop_entry.build_desktop_entry(tmp_path, icon)
     assert "[Desktop Entry]" in content
-    assert f"Exec=/usr/bin/python3 {tmp_path}/scripts/launcher.py start" in content
+    assert f"Exec=/usr/bin/python3 {tmp_path}/scripts/launcher.py workbench" in content
     assert f"Icon={icon}" in content
     assert "Terminal=false" in content
-    assert "Actions=editor;backend-only;status;stop;" in content
-    for action in ("editor", "backend-only", "status", "stop"):
+    assert "Actions=workbench;editor;play;stop;" in content
+    for action in ("workbench", "editor", "play", "stop"):
         assert f"[Desktop Action {action}]" in content
 
 

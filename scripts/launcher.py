@@ -52,7 +52,11 @@ def build_runtime_env(
     """Ensure ~/.local/bin and ~/.cargo/bin are prepended to PATH without duplicates."""
     env = dict(os.environ if base_env is None else base_env)
     user_home = Path.home() if home is None else home
-    extra_dirs = [str(user_home / ".local" / "bin"), str(user_home / ".cargo" / "bin")]
+    extra_dirs = [
+        str(user_home / ".local" / "bin"),
+        str(user_home / ".cargo" / "bin"),
+        str(user_home / ".npm-global" / "bin"),
+    ]
     current_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
     merged: list[str] = []
     for p in extra_dirs + current_parts:
@@ -88,14 +92,21 @@ def needs_rebuild(
     return False
 
 
-def is_backend_healthy(addr: str, timeout: float = 0.5) -> bool:
-    """Check Go multiplayer control plane /healthz endpoint."""
+def get_backend_health(addr: str, timeout: float = 0.5) -> dict | None:
+    """Fetch parsed JSON from Go multiplayer control plane /healthz endpoint."""
     url = f"http://{addr}/healthz"
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
-            return resp.status == 200
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return False
+            if resp.status != 200:
+                return None
+            return json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return None
+
+
+def is_backend_healthy(addr: str, timeout: float = 0.5) -> bool:
+    """Check Go multiplayer control plane /healthz endpoint."""
+    return get_backend_health(addr, timeout=timeout) is not None
 
 
 def notify(title: str, body: str, urgency: str = "normal") -> None:
@@ -158,13 +169,22 @@ def stop_pid_file(pid_file: Path, wait_seconds: float = 5.0) -> bool:
 
 
 def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tuple[bool, int | None]:
-    """Ensure Go control plane is running on addr; returns (started_by_us, pid)."""
-    if is_backend_healthy(addr):
-        _log(f"Reusing healthy backend at {addr}")
+    """Ensure Go control plane is running on addr with workbench enabled; returns (started_by_us, pid)."""
+    mp_dir = ROOT / "services" / "multiplayer"
+    stale = rebuild and needs_rebuild(BACKEND_BIN, [mp_dir], (".go",), ("go.mod", "go.sum"))
+    health = get_backend_health(addr)
+    if health is not None and not stale and health.get("workbench_enabled") is True:
+        _log(f"Reusing healthy workbench backend at {addr}")
         return False, None
 
-    mp_dir = ROOT / "services" / "multiplayer"
-    if rebuild and needs_rebuild(BACKEND_BIN, [mp_dir], (".go",), ("go.mod", "go.sum")):
+    if health is not None:
+        _log(f"Restarting stale/non-workbench backend at {addr}")
+        stop_pid_file(BACKEND_PID)
+        if is_backend_healthy(addr, timeout=0.2):
+            subprocess.run(["pkill", "-TERM", "-x", "controlplane"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(0.4)
+
+    if stale or not BACKEND_BIN.is_file():
         _log(f"Building Go controlplane -> {BACKEND_BIN}")
         BACKEND_BIN.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
@@ -177,6 +197,7 @@ def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tupl
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     run_env = dict(env)
     run_env["EG_MP_ADDR"] = addr
+    run_env["EG_WORKBENCH_ROOT"] = str(ROOT)
     log_f = BACKEND_LOG.open("a", encoding="utf-8")
     proc = subprocess.Popen(
         [str(BACKEND_BIN)],
@@ -252,18 +273,21 @@ def _launch_godot(editor: bool, addr: str, keep_backend: bool, no_build: bool) -
         started_backend, _ = ensure_backend(addr, env, rebuild=not no_build)
         ensure_gdext_and_import(env, rebuild=not no_build)
 
-        mode_label = "Godot 编辑器" if editor else "工作台"
-        notify("Everyone's Game 工作台已就绪", f"后端 http://{addr} 运行中，正在打开{mode_label}...")
+        mode_label = "Godot 编辑工作台" if editor else "游戏前端"
+        title_label = "Everyone's Game 编辑工作台已就绪" if editor else "Everyone's Game 工作台已就绪"
+        notify(title_label, f"后端 http://{addr} 运行中，正在打开{mode_label}...")
 
         cmd = [
             "flatpak",
             "run",
             f"--filesystem={ROOT}",
             "org.godotengine.Godot",
+            "--path",
+            str(ROOT / "godot"),
         ]
         if editor:
             cmd.append("--editor")
-        cmd.extend(["--path", str(ROOT / "godot")])
+        _log(f"Spawning Godot: {' '.join(cmd)}")
 
         log_f = FRONTEND_LOG.open("a", encoding="utf-8")
         proc = subprocess.Popen(
@@ -302,8 +326,32 @@ def cmd_start(args: argparse.Namespace) -> int:
     return _launch_godot(editor=False, addr=args.addr, keep_backend=args.keep_backend, no_build=args.no_build)
 
 
+def open_browser(url: str, env: dict[str, str]) -> bool:
+    """Open URL in the user's desktop browser."""
+    for cmd in (["gio", "open", url], ["xdg-open", url], ["google-chrome", "--new-window", url]):
+        if shutil.which(cmd[0]) is None:
+            continue
+        try:
+            subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def cmd_workbench(args: argparse.Namespace) -> int:
+    env = build_runtime_env()
+    ensure_backend(args.addr, env, rebuild=not args.no_build)
+    ensure_gdext_and_import(env, rebuild=not args.no_build)
+    url = f"http://{args.addr}/"
+    notify("Everyone's Game AI 编辑工作台已启动", f"正在浏览器打开 {url}")
+    open_browser(url, env)
+    print(f"Workbench ready: {url}")
+    return 0
+
+
 def cmd_editor(args: argparse.Namespace) -> int:
-    return _launch_godot(editor=True, addr=args.addr, keep_backend=False, no_build=args.no_build)
+    return _launch_godot(editor=True, addr=args.addr, keep_backend=args.keep_backend, no_build=args.no_build)
 
 
 def cmd_stop(args: argparse.Namespace) -> int:
@@ -350,7 +398,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_start.add_argument("--notify", action="store_true", help="Send desktop notification")
     p_start.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
 
+    p_wb = sub.add_parser("workbench", help="Start backend + open AI Web Workbench in browser")
+    p_wb.add_argument("--no-build", action="store_true", help="Skip Go/Rust incremental rebuild checks")
+    p_wb.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
+
     p_editor = sub.add_parser("editor", help="Start backend + Godot Editor")
+    p_editor.add_argument("--keep-backend", action="store_true", help="Keep backend running after Godot exits")
     p_editor.add_argument("--no-build", action="store_true", help="Skip Go/Rust incremental rebuild checks")
     p_editor.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
 
@@ -363,14 +416,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_status.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
 
     args = parser.parse_args(argv)
-    cmd = args.command or "start"
-    if cmd == "start":
-        if not hasattr(args, "backend_only"):
-            args.backend_only = False
-            args.keep_backend = False
+    cmd = args.command or "workbench"
+    if cmd == "workbench":
+        if not hasattr(args, "no_build"):
             args.no_build = False
-            args.notify = False
             args.addr = DEFAULT_ADDR
+        return cmd_workbench(args)
+    if cmd == "start":
         return cmd_start(args)
     if cmd == "editor":
         return cmd_editor(args)

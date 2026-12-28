@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -11,6 +12,7 @@ type Config struct {
 	ListenAddr    string
 	SigningSecret []byte
 	NodeAuthToken string
+	WorkbenchRoot string
 	HeartbeatTTL  time.Duration
 	SweepInterval time.Duration
 	SessionTTL    time.Duration
@@ -21,6 +23,7 @@ func LoadFromEnv() (Config, error) {
 	cfg := Config{
 		ListenAddr:    envOrDefault("EG_MP_ADDR", "127.0.0.1:18080"),
 		NodeAuthToken: os.Getenv("EG_MP_NODE_TOKEN"),
+		WorkbenchRoot: strings.TrimSpace(os.Getenv("EG_WORKBENCH_ROOT")),
 		HeartbeatTTL:  15 * time.Second,
 		SweepInterval: 5 * time.Second,
 		SessionTTL:    24 * time.Hour,

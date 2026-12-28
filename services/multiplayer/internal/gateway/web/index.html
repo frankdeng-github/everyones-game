@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Everyone's Game — AI 编辑工作台</title>
+  <link rel="icon" href="/favicon.ico" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/favicon.ico" alt="" class="brand-icon" width="28" height="28">
+      <div>
+        <h1 class="brand-title">Everyone's Game AI 编辑工作台</h1>
+        <p class="brand-sub" id="status-pill">正在连接本地工作台...</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-primary" id="btn-launch-editor">打开 Godot 编辑器</button>
+      <button type="button" class="btn btn-sage" id="btn-launch-play">启动游戏试玩</button>
+      <button type="button" class="btn btn-secondary" id="btn-run-verify">运行一键体检</button>
+    </div>
+  </header>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <main class="workspace">
+    <!-- Left Pane: AI Creation Assistant -->
+    <section class="pane chat-pane" aria-label="AI 创作助手">
+      <div class="pane-header">
+        <div class="pane-title-row">
+          <h2>AI 创作助手</h2>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-new-chat">新对话</button>
+        </div>
+        <div class="chat-controls">
+          <label class="control-label">
+            <span>引擎</span>
+            <select id="select-runtime" aria-label="选择 AI 引擎"></select>
+          </label>
+          <label class="control-label">
+            <span>权限</span>
+            <select id="select-permission" aria-label="选择权限模式">
+              <option value="workspace-write">工作区编辑</option>
+              <option value="read-only">只读规划</option>
+            </select>
+          </label>
+        </div>
+        <div class="quick-chips" id="quick-chips">
+          <button type="button" class="chip" data-prompt="新增一种发光方块与合成配方，并保持资源清单一致">新增发光方块</button>
+          <button type="button" class="chip" data-prompt="给制作台加一个实用道具配方">新增制作配方</button>
+          <button type="button" class="chip" data-prompt="优化玩家 HUD 界面体验">优化玩家界面</button>
+          <button type="button" class="chip" data-prompt="检查并修复当前工作区问题">体检与修复</button>
+        </div>
+      </div>
+
+      <div class="chat-messages" id="chat-messages" tabindex="0">
+        <div class="chat-empty" id="chat-empty">
+          <p>在这里直接向 AI 下达指令，修改方块、配方、Godot 界面或后端逻辑。</p>
+          <p class="muted">修改完成后，右侧工作区会自动刷新，可随时点击顶部按钮打开 Godot 或试玩。</p>
+        </div>
+      </div>
+
+      <form class="chat-composer" id="chat-form">
+        <textarea id="chat-input" rows="3" placeholder="输入你的想法，例如：加一个温暖发光的灯笼方块（Enter 发送，Shift+Enter 换行）..." required></textarea>
+        <div class="composer-actions">
+          <button type="submit" class="btn btn-primary" id="btn-send">发送</button>
+          <button type="button" class="btn btn-danger" id="btn-abort" hidden>停止生成</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Right Pane: Live Workspace -->
+    <section class="pane studio-pane" aria-label="实时工作区">
+      <div class="tablist" role="tablist" aria-label="工作区视图">
+        <button type="button" role="tab" id="tab-content" aria-selected="true">内容工坊</button>
+        <button type="button" role="tab" id="tab-lobby" aria-selected="false">联机大厅</button>
+        <button type="button" role="tab" id="tab-engine" aria-selected="false">引擎与体检</button>
+      </div>
+
+      <!-- Panel 1: Content Workshop -->
+      <div role="tabpanel" id="panel-content" aria-labelledby="tab-content" class="tabpanel">
+        <div class="section-head">
+          <h3>方块目录</h3>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh-catalog">刷新</button>
+        </div>
+        <div tabindex="0" role="region" aria-label="方块列表" class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>贴图</th>
+                <th>名称</th>
+                <th>硬度</th>
+                <th>发光</th>
+                <th>属性</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="blocks-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="section-head">
+          <h3>制作配方</h3>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-ask-ai-recipe">让 AI 新增配方</button>
+        </div>
+        <div tabindex="0" role="region" aria-label="配方列表" class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>配方名称</th>
+                <th>材料</th>
+                <th>产出</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="recipes-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Panel 2: Multiplayer Lobby -->
+      <div role="tabpanel" id="panel-lobby" aria-labelledby="tab-lobby" class="tabpanel" hidden>
+        <div class="lobby-grid">
+          <div class="card">
+            <h3>游客身份</h3>
+            <form id="auth-form" class="inline-form">
+              <input type="text" id="auth-name" placeholder="输入昵称（如 筑梦师）" required>
+              <button type="submit" class="btn btn-primary btn-sm">登录</button>
+            </form>
+            <p class="muted" id="auth-status">未登录</p>
+          </div>
+          <div class="card">
+            <h3>本地节点与房间</h3>
+            <div class="inline-form">
+              <button type="button" class="btn btn-sage btn-sm" id="btn-reg-node">注册本地节点</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-create-room">创建房间</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh-lobby">刷新</button>
+            </div>
+            <p class="muted" id="lobby-summary">节点：0 | 房间：0</p>
+          </div>
+        </div>
+        <div tabindex="0" role="region" aria-label="房间列表" class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>房间名</th>
+                <th>人数</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="rooms-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Panel 3: Engine & Verify -->
+      <div role="tabpanel" id="panel-engine" aria-labelledby="tab-engine" class="tabpanel" hidden>
+        <div class="engine-cards" id="engine-cards"></div>
+        <div class="section-head">
+          <h3>一键体检输出</h3>
+        </div>
+        <pre class="verify-output" id="verify-output">点击顶部「运行一键体检」查看结果。</pre>
+      </div>
+    </section>
+  </main>
+
+  <!-- Native Modal Dialog for Editing Block -->
+  <dialog id="block-dialog" closedby="any" aria-labelledby="block-dialog-title">
+    <h1 id="block-dialog-title">编辑方块属性</h1>
+    <form id="block-form" method="dialog" class="dialog-form">
+      <label>
+        <span>显示名称</span>
+        <input type="text" id="edit-block-name" required>
+      </label>
+      <label>
+        <span>硬度（>= 0）</span>
+        <input type="number" id="edit-block-hardness" step="0.1" min="0" required>
+      </label>
+      <label>
+        <span>发光强度（0 - 15）</span>
+        <input type="number" id="edit-block-light" step="1" min="0" max="15" required>
+      </label>
+      <div class="checkbox-row">
+        <label><input type="checkbox" id="edit-block-solid"> 实体碰撞</label>
+        <label><input type="checkbox" id="edit-block-transparent"> 透明材质</label>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="btn-block-cancel">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
