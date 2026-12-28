@@ -20,6 +20,9 @@ if [[ "${1:-}" == "--full" ]]; then
   cargo build --manifest-path rust/Cargo.toml -p voxel-gdext
   flatpak run --filesystem="$ROOT_DIR" org.godotengine.Godot --headless --path godot --import --quit
   flatpak run --filesystem="$ROOT_DIR" org.godotengine.Godot --headless --path godot --script res://scripts/verify_headless.gd
+  if command -v go >/dev/null 2>&1 && [[ -f services/multiplayer/go.mod ]]; then
+    (cd services/multiplayer && go vet ./... && go test -race -count=1 ./...)
+  fi
 else
   cargo test --manifest-path rust/Cargo.toml -p voxel-data
   cargo check --manifest-path rust/Cargo.toml --workspace

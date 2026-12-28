@@ -69,9 +69,12 @@ impl OurWorld {
     #[signal]
     fn sim_error(message: GString);
 
+    #[signal]
+    fn command_output(ok: bool, message: GString);
+
     #[func]
     pub fn init_world(&mut self, data_dir: GString, seed: i64) -> bool {
-        self.init_internal(&data_dir.to_string(), seed as u64, None)
+        self.init_internal(&data_dir.to_string(), &[], seed as u64, None)
     }
 
     #[func]
@@ -83,9 +86,78 @@ impl OurWorld {
     ) -> bool {
         self.init_internal(
             &data_dir.to_string(),
+            &[],
             seed as u64,
             Some(PathBuf::from(save_dir.to_string())),
         )
+    }
+
+    #[func]
+    pub fn init_world_with_packs(
+        &mut self,
+        data_dir: GString,
+        pack_dirs: PackedStringArray,
+        seed: i64,
+        save_dir: GString,
+    ) -> bool {
+        let overlays: Vec<PathBuf> = pack_dirs
+            .as_slice()
+            .iter()
+            .map(|s| PathBuf::from(s.to_string()))
+            .collect();
+        let save_str = save_dir.to_string();
+        let save_opt = if save_str.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(save_str))
+        };
+        self.init_internal(&data_dir.to_string(), &overlays, seed as u64, save_opt)
+    }
+
+    #[func]
+    pub fn execute_command(&mut self, line: GString) -> GString {
+        let Some(srv) = self.server.as_mut() else {
+            let msg = "World not initialized";
+            self.base_mut().emit_signal(
+                "command_output",
+                &[false.to_variant(), GString::from(msg).to_variant()],
+            );
+            return GString::from(
+                serde_json::json!({"ok": false, "message": msg})
+                    .to_string()
+                    .as_str(),
+            );
+        };
+        let res = srv.execute_command_direct(&line.to_string());
+        srv.tick(FIXED_DT as f32);
+        self.poll_client_and_upload(MAX_CHUNKS_PER_FRAME);
+        self.base_mut().emit_signal(
+            "command_output",
+            &[
+                res.ok.to_variant(),
+                GString::from(res.message.as_str()).to_variant(),
+            ],
+        );
+        GString::from(
+            serde_json::json!({"ok": res.ok, "message": res.message})
+                .to_string()
+                .as_str(),
+        )
+    }
+
+    #[func]
+    pub fn set_unload_grace_ticks(&mut self, ticks: i32) {
+        if let Some(srv) = self.server.as_mut() {
+            srv.set_unload_grace_ticks(ticks.max(0) as u32);
+        }
+    }
+
+    #[func]
+    pub fn get_server_loaded_chunk_count(&self) -> i32 {
+        self.server
+            .as_ref()
+            .map(|s| s.loaded_chunk_count() as i32)
+            .unwrap_or(0)
     }
 
     #[func]
@@ -222,8 +294,25 @@ impl OurWorld {
         arr
     }
 
-    fn init_internal(&mut self, data_dir: &str, seed: u64, save_dir: Option<PathBuf>) -> bool {
-        match GameDataRegistry::load_from_dir(Path::new(data_dir)) {
+    fn init_internal(
+        &mut self,
+        data_dir: &str,
+        pack_dirs: &[PathBuf],
+        seed: u64,
+        save_dir: Option<PathBuf>,
+    ) -> bool {
+        for (_, mut node) in self.chunk_nodes.drain() {
+            node.queue_free();
+        }
+        self.chunk_verts.clear();
+        self.total_vertices = 0;
+
+        let reg_res = if pack_dirs.is_empty() {
+            GameDataRegistry::load_from_dir(Path::new(data_dir))
+        } else {
+            GameDataRegistry::load_with_packs(Path::new(data_dir), pack_dirs)
+        };
+        match reg_res {
             Ok(reg) => {
                 let arc_reg = Arc::new(reg);
                 let (client_tx, server_tx) = LocalTransport::pair();
@@ -252,7 +341,7 @@ impl OurWorld {
     }
 
     fn poll_client_and_upload(&mut self, max_count: usize) {
-        let (unloaded, ready, snap_opt, errors) = {
+        let (unloaded, ready, snap_opt, cmd_outputs, errors) = {
             let Some(cli) = self.client.as_mut() else {
                 return;
             };
@@ -260,8 +349,9 @@ impl OurWorld {
             let unloaded = cli.drain_unloaded_chunks();
             let ready = cli.drain_ready_meshes(max_count);
             let snap_opt = cli.take_snapshot_if_dirty();
+            let cmd_outputs = cli.drain_command_outputs();
             let errors = cli.drain_errors();
-            (unloaded, ready, snap_opt, errors)
+            (unloaded, ready, snap_opt, cmd_outputs, errors)
         };
 
         for dpos in unloaded {
@@ -297,6 +387,12 @@ impl OurWorld {
             let gjson = GString::from(json.as_str());
             self.base_mut()
                 .emit_signal("snapshot_updated", &[gjson.to_variant()]);
+        }
+
+        for (ok, message) in cmd_outputs {
+            let msg = GString::from(message.as_str());
+            self.base_mut()
+                .emit_signal("command_output", &[ok.to_variant(), msg.to_variant()]);
         }
 
         for err in errors {

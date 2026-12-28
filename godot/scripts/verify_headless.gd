@@ -16,6 +16,13 @@ func _cleanup_dir(dir_path: String) -> void:
 	dir.list_dir_end()
 	DirAccess.remove_absolute(dir_path)
 
+func _count_item(parsed: Dictionary, item_key: String) -> int:
+	var inv: Array = parsed.get("inventory", [])
+	for s in inv:
+		if typeof(s) == TYPE_DICTIONARY and str(s.get("item_key", "")) == item_key:
+			return int(s.get("count", 0))
+	return 0
+
 func _init() -> void:
 	var tmp_base := OS.get_environment("TMPDIR")
 	if tmp_base.is_empty():
@@ -44,15 +51,12 @@ func _init() -> void:
 		quit(1)
 		return
 
-	var max_frames := 240
 	var chunks := 0
 	var verts := 0
-	for i in range(max_frames):
+	for i in range(240):
 		await process_frame
-		if world_node.has_method("get_chunk_count"):
-			chunks = world_node.get_chunk_count()
-		if world_node.has_method("get_total_vertices"):
-			verts = world_node.get_total_vertices()
+		chunks = world_node.get_chunk_count()
+		verts = world_node.get_total_vertices()
 		if chunks > 0 and verts > 0:
 			break
 
@@ -84,8 +88,7 @@ func _init() -> void:
 	for i in range(20):
 		await process_frame
 
-	var snap_json: String = world_node.get_snapshot_json()
-	var parsed = JSON.parse_string(snap_json)
+	var parsed = JSON.parse_string(world_node.get_snapshot_json())
 	if typeof(parsed) != TYPE_DICTIONARY:
 		printerr("[HEADLESS_VERIFY] FAIL: Invalid snapshot JSON")
 		_cleanup_dir(save_dir)
@@ -93,19 +96,37 @@ func _init() -> void:
 		return
 
 	var companions: Array = parsed.get("companions", [])
-	if companions.size() < 1:
-		printerr("[HEADLESS_VERIFY] FAIL: Expected >= 1 companion after camp_beacon, got %d" % companions.size())
+	var beacons: Array = parsed.get("beacons", [])
+	if companions.size() < 1 or beacons.size() < 1 or wc.get_beacon_light_count() < 1:
+		printerr("[HEADLESS_VERIFY] FAIL: companions=%d beacons=%d lights=%d" % [companions.size(), beacons.size(), wc.get_beacon_light_count()])
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
 
-	if not world_node.save_all_dirty():
-		printerr("[HEADLESS_VERIFY] FAIL: save_all_dirty() returned false")
+	var planks_before := _count_item(parsed, "planks")
+	var give_res = JSON.parse_string(world_node.execute_command("/give everyones_game:planks 8"))
+	if typeof(give_res) != TYPE_DICTIONARY or not give_res.get("ok", false):
+		printerr("[HEADLESS_VERIFY] FAIL: /give command failed")
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
 
-	for i in range(15):
+	var parsed_after = JSON.parse_string(world_node.get_snapshot_json())
+	var planks_after := _count_item(parsed_after, "planks")
+	if planks_after != planks_before + 8:
+		printerr("[HEADLESS_VERIFY] FAIL: expected planks=%d, got %d" % [planks_before + 8, planks_after])
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	var save_res = JSON.parse_string(world_node.execute_command("/save"))
+	if typeof(save_res) != TYPE_DICTIONARY or not save_res.get("ok", false):
+		printerr("[HEADLESS_VERIFY] FAIL: /save command failed")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	for i in range(20):
 		await process_frame
 
 	var regions_dir := save_dir.path_join("dimensions/everyones_game/overworld/regions")
@@ -121,12 +142,77 @@ func _init() -> void:
 		sdir.list_dir_end()
 
 	var has_meta := FileAccess.file_exists(save_dir.path_join("world_meta.json"))
-	_cleanup_dir(save_dir)
-
 	if saved_egr < 1 or not has_meta:
 		printerr("[HEADLESS_VERIFY] FAIL: Expected >= 1 .egr and world_meta.json, got egr=%d meta=%s" % [saved_egr, str(has_meta)])
+		_cleanup_dir(save_dir)
 		quit(1)
 		return
 
-	print("[HEADLESS_VERIFY] PASS (chunks=%d, verts=%d, companions=%d, saved_egr=%d)" % [chunks, verts, companions.size(), saved_egr])
+	# Verify ChunkTicketManager unload convergence on far teleport
+	world_node.set_unload_grace_ticks(2)
+	world_node.execute_command("/tp 512 24 512")
+	for i in range(25):
+		await process_frame
+
+	var srv_chunks: int = world_node.get_server_loaded_chunk_count()
+	var cli_chunks: int = world_node.get_chunk_count()
+	if srv_chunks > 180 or cli_chunks > 180:
+		printerr("[HEADLESS_VERIFY] FAIL: chunk unload did not converge srv=%d cli=%d" % [srv_chunks, cli_chunks])
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# Reload round-trip verification
+	root_node.queue_free()
+	await process_frame
+	await process_frame
+
+	var root_node2 := main_scene.instantiate()
+	var wc2 := root_node2.get_node_or_null("WorldController")
+	if wc2 != null:
+		wc2.save_dir = save_dir
+	get_root().add_child(root_node2)
+
+	var world_node2 := root_node2.get_node_or_null("OurWorld")
+	for i in range(20):
+		await process_frame
+
+	var hud := root_node2.get_node_or_null("HudLayer")
+	if hud == null:
+		printerr("[HEADLESS_VERIFY] FAIL: Missing HudLayer")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if hud.is_debug_visible():
+		printerr("[HEADLESS_VERIFY] FAIL: Debug overlay should be hidden by default")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	hud.open_workbench()
+	hud.open_menu()
+	hud.close_all_modals()
+
+	var reloaded = JSON.parse_string(world_node2.get_snapshot_json())
+	root_node2.queue_free()
+	await process_frame
+	_cleanup_dir(save_dir)
+
+	if typeof(reloaded) != TYPE_DICTIONARY:
+		printerr("[HEADLESS_VERIFY] FAIL: invalid reloaded snapshot")
+		quit(1)
+		return
+
+	var r_comp: Array = reloaded.get("companions", [])
+	var r_beacons: Array = reloaded.get("beacons", [])
+	var r_planks := _count_item(reloaded, "planks")
+	if r_comp.size() < 1 or r_beacons.size() < 1 or r_planks != planks_after:
+		printerr("[HEADLESS_VERIFY] FAIL: reload mismatch comp=%d beacons=%d planks=%d/%d" % [r_comp.size(), r_beacons.size(), r_planks, planks_after])
+		quit(1)
+		return
+
+	print("[HEADLESS_VERIFY] PASS (chunks=%d, verts=%d, companions=%d, beacons=%d, saved_egr=%d, reloaded=ok)" % [chunks, verts, companions.size(), beacons.size(), saved_egr])
 	quit(0)

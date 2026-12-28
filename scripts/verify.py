@@ -21,16 +21,19 @@ def make_env() -> dict[str, str]:
     tmp_base = env.get("TMPDIR") or tempfile.gettempdir()
     Path(tmp_base).mkdir(parents=True, exist_ok=True)
     env["TMPDIR"] = tmp_base
+    env["GOTMPDIR"] = tmp_base
+    env["GOCACHE"] = str(Path(tmp_base) / "go-build")
+    env["GOPATH"] = str(Path(tmp_base) / "gopath")
     return env
 
 
-def run_steps(steps: list[tuple[str, list[str]]], env: dict[str, str]) -> int:
+def run_steps(steps: list[tuple[str, list[str], Path | None]], env: dict[str, str]) -> int:
     results: list[tuple[str, int, float]] = []
     t_total = time.monotonic()
-    for name, cmd in steps:
+    for name, cmd, cwd in steps:
         print(f"\n=== [{name}] {' '.join(cmd)} ===", flush=True)
         t0 = time.monotonic()
-        proc = subprocess.run(cmd, cwd=str(ROOT), env=env, check=False)
+        proc = subprocess.run(cmd, cwd=str(cwd or ROOT), env=env, check=False)
         dur = round(time.monotonic() - t0, 2)
         results.append((name, proc.returncode, dur))
         if proc.returncode != 0:
@@ -109,8 +112,8 @@ def _cargo_offline_args(env: dict[str, str]) -> list[str]:
 
 
 def run_fast(env: dict[str, str]) -> int:
-    steps: list[tuple[str, list[str]]] = [
-        ("arch_guard", [sys.executable, "scripts/arch_guard.py"]),
+    steps: list[tuple[str, list[str], Path | None]] = [
+        ("arch_guard", [sys.executable, "scripts/arch_guard.py"], None),
     ]
 
     if (ROOT / "tests").is_dir() and any((ROOT / "tests").rglob("test_*.py")):
@@ -118,7 +121,7 @@ def run_fast(env: dict[str, str]) -> int:
         if not pt:
             print("ERROR: tests/ exists but no working Python with pytest+pillow found", file=sys.stderr)
             return 1
-        steps.append(("pytest", pt))
+        steps.append(("pytest", pt, None))
 
     if (ROOT / "rust" / "Cargo.toml").is_file():
         if shutil.which("cargo"):
@@ -126,15 +129,28 @@ def run_fast(env: dict[str, str]) -> int:
             steps.append((
                 "cargo_test_data",
                 ["cargo", "test", *offline, "--manifest-path", "rust/Cargo.toml", "-p", "voxel-data"],
+                None,
             ))
             steps.append((
                 "cargo_check_ws",
                 ["cargo", "check", *offline, "--manifest-path", "rust/Cargo.toml", "--workspace"],
+                None,
             ))
         else:
             print(
                 "[cargo] skipped (cargo not installed in this environment; "
                 "full Rust/Godot gate runs locally via ./scripts/verify.sh --full and in GitHub Actions)",
+                flush=True,
+            )
+
+    go_dir = ROOT / "services" / "multiplayer"
+    if (go_dir / "go.mod").is_file():
+        if shutil.which("go"):
+            steps.append(("go_vet", ["go", "vet", "./..."], go_dir))
+            steps.append(("go_test", ["go", "test", "-count=1", "./..."], go_dir))
+        else:
+            print(
+                "[go] skipped (go not installed in this environment; runs locally via ./scripts/verify.sh --full and in GitHub Actions)",
                 flush=True,
             )
 

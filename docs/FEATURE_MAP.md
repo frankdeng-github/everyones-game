@@ -1,6 +1,6 @@
 # everyones-game — Feature & Module Map
 
-- **Stack**: `rust`
+- **Stack**: `rust` (6-crate workspace) + `godot` (4.7/4.8) + `go` (multiplayer control plane)
 - **Architecture Reference**: `docs/CONTRACT_OWNERSHIP.md`
 - **Harness**: `.harness.json`, `scripts/verify.py`, `scripts/arch_guard.py`, `.arch-baseline.json`
 
@@ -10,9 +10,12 @@
 
 | 板块 ID | 目录范围 | 对外入口 / 契约 | 依赖红线 | Review 重点 | 验证命令 | 上次深审 |
 |---|---|---|---|---|---|---|
-| `voxel-data` | `rust/crates/voxel-data/` | 方块/配方/道具注册表与 `.egmc` 编解码 | 严禁依赖 `voxel-core` / `voxel-sim` / `voxel-gdext` / `godot` | CRC32 校验、跨版本兼容、确定性反序列化 | `cargo test --manifest-path rust/Cargo.toml -p voxel-data` | 待审 |
-| `voxel-core` | `rust/crates/voxel-core/` | 调色板 Chunk、地形生成、Greedy Meshing + AO、DDA 射线 | 严禁依赖 `voxel-sim` / `voxel-gdext` / `godot` | 负坐标取模、CCW 法线朝向、AO 角落权重 | `cargo test --manifest-path rust/Cargo.toml -p voxel-core` | 待审 |
-| `voxel-sim` | `rust/crates/voxel-sim/` | 20Hz 模拟、后台线程池、异步 `.egmc` 存取、同伴 AI | 严禁依赖 `voxel-gdext` / `godot` | 破坏/放置库存一致性、脏邻块刷新、异步落盘安全 | `cargo test --manifest-path rust/Cargo.toml -p voxel-sim` | 待审 |
-| `voxel-gdext` | `rust/crates/voxel-gdext/` | 薄 GDExtension 桥接（`OurWorld` 节点、限流网格上传） | 唯一允许引入 `godot`；严禁 `rand::` / `tokio::` / `std::fs::write` | 主线程上传预算、无模拟规则泄漏 | `cargo check --manifest-path rust/Cargo.toml -p voxel-gdext` | 待审 |
-| `godot` | `godot/scenes/`, `godot/scripts/` | `OurWorld.tscn`、玩家控制、HUD、无头冒烟脚本 | 严禁 `OS.execute` / `voxel_sim`；仅调用 `OurWorld` 与监听信号 | 3P 射线可达性、热键栏/同伴状态同步、存档路径隔离 | `./scripts/verify.sh --full` | 待审 |
-| `tools-assets` | `tools/`, `assets/`, `data/`, `scripts/` | 素材同步管线、`blocks.json` ↔ `manifest.json` 交叉校验 | 严禁硬编码 `/tmp/`；必须保留 `LICENSE-ASSETS.md` | 2 的幂尺寸校验、JSON 交叉引用完整性 | `python3 scripts/arch_guard.py` | 待审 |
+| `voxel-data` | `rust/crates/voxel-data/` | `ResourceId`、标签、数据组件、数据包、`.egr` Region、`DataFixer` | 严禁依赖其他任何 Rust Crate 或 `godot` | CRC32 校验、跨版本迁移、标签环检测 | `cargo test --manifest-path rust/Cargo.toml -p voxel-data` | 已验收 |
+| `voxel-world` | `rust/crates/voxel-world/` | `ChunkData`、`DimensionId`、地形、DDA 射线、`Aabb` 碰撞 | 严禁依赖 `voxel-protocol` / `voxel-server` / `voxel-client` / `godot` / 网格化 | 负坐标取模、逐轴碰撞防穿模 | `cargo test --manifest-path rust/Cargo.toml -p voxel-world` | 已验收 |
+| `voxel-protocol` | `rust/crates/voxel-protocol/` | `ClientPacket` / `ServerPacket`、`LocalTransport::pair()` | 严禁依赖 `voxel-server` / `voxel-client` / `voxel-gdext` / `godot` | 零拷贝引用、协议版本一致性 | `cargo check --manifest-path rust/Cargo.toml -p voxel-protocol` | 已验收 |
+| `voxel-server` | `rust/crates/voxel-server/` | 20 TPS `IntegratedServer`、`ChunkTicketManager`、异步 `.egr` I/O、指令树 | 严禁依赖 `voxel-client` / `voxel-gdext` / `godot` / 网格化 | 票据卸载收敛、指令校验、同伴 AI | `cargo test --manifest-path rust/Cargo.toml -p voxel-server` | 已验收 |
+| `voxel-client` | `rust/crates/voxel-client/` | `ClientWorld` 缓存、多线程 `GreedyMesher` + AO、客户端 DDA | 严禁依赖 `voxel-server` / `voxel-gdext` / `godot` | `< 2.0 ms/chunk` 基准、邻块重网格化 | `cargo test --manifest-path rust/Cargo.toml -p voxel-client` | 已验收 |
+| `voxel-gdext` | `rust/crates/voxel-gdext/` | 薄 GDExtension 桥接（`OurWorld` 节点、指令/数据包接口、限流上传） | 唯一允许引入 `godot`；严禁 `rand::` / `tokio::` / `std::fs::write` | 主线程上传预算、卸载节点释放 | `cargo check --manifest-path rust/Cargo.toml -p voxel-gdext` | 已验收 |
+| `godot` | `godot/scenes/`, `godot/scripts/` | `OurWorld.tscn`、玩家控制、HUD（含 `/` 指令栏）、无头 E2E | 严禁 `OS.execute` / `voxel_sim` / `voxel_server` | `/` 指令同步、信标光源、存读档恢复 | `./scripts/verify.sh --full` | 已验收 |
+| `multiplayer-cp` | `services/multiplayer/` | Go 标准库多人控制面（节点注册、大厅调度、签名票据） | 零第三方依赖；严禁嵌入体素模拟规则 | `-race` 并发安全、HMAC 票据防篡改 | `cd services/multiplayer && go test -race ./...` | 已验收 |
+| `tools-assets` | `tools/`, `assets/`, `data/`, `scripts/` | 素材同步管线、`blocks.json` ↔ `manifest.json` 交叉校验 | 严禁硬编码 `/tmp/`；必须保留 `LICENSE-ASSETS.md` | 2 的幂尺寸校验、JSON 交叉引用完整性 | `python3 scripts/arch_guard.py` | 已验收 |
