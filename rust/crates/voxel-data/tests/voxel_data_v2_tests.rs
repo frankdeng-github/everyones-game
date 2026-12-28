@@ -6,9 +6,9 @@ use serde_json::json;
 use voxel_data::tags::resolve_kind;
 use voxel_data::{
     BeaconSaveState, ChunkBinaryCodec, ChunkPayloadV2, CompanionSaveState, DataComponentMap,
-    DataComponentValue, DataError, DataFixer, GameDataRegistry, ItemStack, PlayerSaveState,
-    RegionCoord, RegionStore, ResourceId, StorageError, TagKind, WorldMetaSave, CHUNK_VOLUME,
-    CURRENT_SAVE_SCHEMA_VERSION,
+    DataComponentValue, DataError, DataFixer, EntitySaveState, GameDataRegistry, ItemStack,
+    PlayerSaveState, RegionCoord, RegionStore, ResourceId, StorageError, TagKind, WorldMetaSave,
+    CHUNK_VOLUME, CURRENT_SAVE_SCHEMA_VERSION,
 };
 
 fn repo_data_dir() -> PathBuf {
@@ -254,6 +254,7 @@ fn world_meta_and_data_fixer_migrations() {
             position: [1.5, 22.0, -3.5],
             selected_hotbar: 2,
             inventory: vec![ItemStack::new(ResourceId::parse("planks").unwrap(), 16)],
+            hp: Some(85.0),
         },
         companions: vec![CompanionSaveState {
             id: 1,
@@ -263,6 +264,15 @@ fn world_meta_and_data_fixer_migrations() {
             home_beacon: [0, 21, 0],
             mode: "gather".to_string(),
             carried: None,
+        }],
+        entities: vec![EntitySaveState {
+            id: 10,
+            entity_key: "village_elder".to_string(),
+            dimension: dim.clone(),
+            position: [4.0, 19.0, 2.0],
+            hp: 120.0,
+            marker_id: Some("elder_1".to_string()),
+            home_pos: [4.0, 19.0, 2.0],
         }],
         beacons: vec![BeaconSaveState {
             dimension: dim.clone(),

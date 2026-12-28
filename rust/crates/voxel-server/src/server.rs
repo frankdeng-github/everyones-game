@@ -503,11 +503,18 @@ impl IntegratedServer {
                 .map(|p| p.key.clone())
                 .unwrap_or_default(),
             player_pos: self.player_pos,
+            player_hp: 100.0,
+            player_max_hp: 100.0,
+            player_dead: false,
+            player_sprite: "hero".to_string(),
             selected_hotbar: self.selected_hotbar,
             hotbar,
             inventory,
             companion: first_comp,
             companions: self.companions.iter().map(|c| c.snapshot()).collect(),
+            entities: Vec::new(),
+            recent_combat_events: Vec::new(),
+            active_dialogue: None,
             beacons,
             camp_stockpile,
             perf: PerfStatsSnapshot {
@@ -717,6 +724,10 @@ impl IntegratedServer {
                     message: res.message,
                 });
             }
+            SimCommand::PlayerAttack { .. }
+            | SimCommand::InteractEntity { .. }
+            | SimCommand::RespawnPlayer
+            | SimCommand::SummonEntity { .. } => {}
         }
     }
 
@@ -986,8 +997,10 @@ impl IntegratedServer {
                 position: self.player_pos,
                 selected_hotbar: self.selected_hotbar,
                 inventory: self.inventory.clone(),
+                hp: None,
             },
             companions,
+            entities: Vec::new(),
             beacons,
             camp_stockpile: self.camp_stockpile.clone(),
         }

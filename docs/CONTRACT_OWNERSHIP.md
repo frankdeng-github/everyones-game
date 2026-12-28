@@ -27,3 +27,9 @@
 - `world` (`feat/m2-world`): `rust/crates/voxel-world/src/{structure.rs,terrain.rs,lib.rs}`, `rust/crates/voxel-world/tests/voxel_world_tests.rs`.
 - `server` (`feat/m2-server`): `rust/crates/voxel-server/src/{gen_pool.rs,server.rs,commands.rs}`, `rust/crates/voxel-server/tests/voxel_server_tests.rs`.
 - `godot` (`feat/m2-godot`): `rust/crates/voxel-gdext/src/world_node.rs`, `godot/scripts/{world/world_controller.gd,ui/hud_controller.gd,verify_headless.gd}`.
+
+## M3 Phase 1 Parallel Ownership (Entities, AI, Combat & Dynamic Sprites)
+- **Frozen Phase 0 Contracts (Read-Only in Phase 1)**: `rust/crates/voxel-data/*`, `rust/crates/voxel-protocol/*`, `data/*`, `assets/*`.
+- `m3-server` (`feat/m3-server`): `rust/crates/voxel-server/src/{entities.rs,lib.rs,server.rs,commands.rs}`, `rust/crates/voxel-server/tests/voxel_server_tests.rs`.
+- `m3-godot-world` (`feat/m3-godot-world`): `godot/scripts/entities/entity_visual.gd`, `godot/scripts/{world/world_controller.gd,player/player_controller.gd}`, `godot/project.godot`.
+- `m3-godot-hud` (`feat/m3-godot-hud`): `godot/scripts/ui/{hud_controller.gd,ui_catalog.gd}`, `godot/scripts/verify_headless.gd`.

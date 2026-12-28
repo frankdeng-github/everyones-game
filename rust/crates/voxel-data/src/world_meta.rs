@@ -16,6 +16,21 @@ pub struct PlayerSaveState {
     pub position: [f32; 3],
     pub selected_hotbar: usize,
     pub inventory: Vec<ItemStack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hp: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntitySaveState {
+    pub id: u32,
+    pub entity_key: String,
+    pub dimension: ResourceId,
+    pub position: [f32; 3],
+    pub hp: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker_id: Option<String>,
+    #[serde(default)]
+    pub home_pos: [f32; 3],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,6 +62,8 @@ pub struct WorldMetaSave {
     pub player: PlayerSaveState,
     #[serde(default)]
     pub companions: Vec<CompanionSaveState>,
+    #[serde(default)]
+    pub entities: Vec<EntitySaveState>,
     #[serde(default)]
     pub beacons: Vec<BeaconSaveState>,
     #[serde(default)]

@@ -58,6 +58,21 @@ pub enum SimCommand {
         y2: i32,
         z2: i32,
     },
+    PlayerAttack {
+        origin: [f32; 3],
+        dir: [f32; 3],
+        max_dist: f32,
+    },
+    InteractEntity {
+        entity_id: u32,
+    },
+    RespawnPlayer,
+    SummonEntity {
+        entity_key: String,
+        x: f32,
+        y: f32,
+        z: f32,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -110,16 +125,68 @@ pub struct PerfStatsSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EntitySnapshot {
+    pub id: u32,
+    pub entity_key: String,
+    pub name: String,
+    pub category: String,
+    pub faction: String,
+    pub sprite: String,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub yaw: f32,
+    pub width: f32,
+    pub height: f32,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub state: String,
+    pub hurt_flash_ticks: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CombatEvent {
+    pub kind: String,
+    pub attacker_id: Option<u32>,
+    pub target_id: Option<u32>,
+    pub damage: f32,
+    pub target_pos: [f32; 3],
+    #[serde(default)]
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DialogueSnapshot {
+    pub entity_id: u32,
+    pub speaker: String,
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WorldSnapshot {
     pub dimension: String,
     #[serde(default)]
     pub active_map: String,
     pub player_pos: [f32; 3],
+    #[serde(default)]
+    pub player_hp: f32,
+    #[serde(default)]
+    pub player_max_hp: f32,
+    #[serde(default)]
+    pub player_dead: bool,
+    #[serde(default)]
+    pub player_sprite: String,
     pub selected_hotbar: usize,
     pub hotbar: Vec<HotbarSlotSnapshot>,
     pub inventory: Vec<InventorySlot>,
     pub companion: CompanionState,
     pub companions: Vec<CompanionSnapshot>,
+    #[serde(default)]
+    pub entities: Vec<EntitySnapshot>,
+    #[serde(default)]
+    pub recent_combat_events: Vec<CombatEvent>,
+    #[serde(default)]
+    pub active_dialogue: Option<DialogueSnapshot>,
     pub beacons: Vec<BeaconPosSnapshot>,
     pub camp_stockpile: Vec<InventorySlot>,
     pub perf: PerfStatsSnapshot,

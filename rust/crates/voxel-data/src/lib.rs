@@ -27,5 +27,6 @@ pub use types::{
     WorkbenchState, WorldGenParams, WorldPresetDef,
 };
 pub use world_meta::{
-    BeaconSaveState, CompanionSaveState, PlayerSaveState, WorldMetaSave, WORLD_META_FILE,
+    BeaconSaveState, CompanionSaveState, EntitySaveState, PlayerSaveState, WorldMetaSave,
+    WORLD_META_FILE,
 };
