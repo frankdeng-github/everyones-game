@@ -42,6 +42,22 @@ pub enum SimCommand {
     SwitchDimension {
         dimension: String,
     },
+    PlaceStructure {
+        structure_key: String,
+        x: i32,
+        y: i32,
+        z: i32,
+    },
+    SaveStructure {
+        key: String,
+        name: Option<String>,
+        x1: i32,
+        y1: i32,
+        z1: i32,
+        x2: i32,
+        y2: i32,
+        z2: i32,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -96,6 +112,8 @@ pub struct PerfStatsSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WorldSnapshot {
     pub dimension: String,
+    #[serde(default)]
+    pub active_map: String,
     pub player_pos: [f32; 3],
     pub selected_hotbar: usize,
     pub hotbar: Vec<HotbarSlotSnapshot>,

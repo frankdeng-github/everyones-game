@@ -74,6 +74,17 @@ impl IntegratedServer {
         Self::create(seed, registry, Some(save_dir), transport)
     }
 
+    pub fn new_with_preset(
+        seed: u64,
+        registry: Arc<GameDataRegistry>,
+        _data_dir: Option<PathBuf>,
+        _preset_key: Option<String>,
+        save_dir: Option<PathBuf>,
+        transport: Box<dyn ServerTransport>,
+    ) -> Self {
+        Self::create(seed, registry, save_dir, transport)
+    }
+
     fn create(
         seed: u64,
         registry: Arc<GameDataRegistry>,
@@ -443,6 +454,7 @@ impl IntegratedServer {
 
         WorldSnapshot {
             dimension: self.active_dimension.as_str().to_string(),
+            active_map: String::new(),
             player_pos: self.player_pos,
             selected_hotbar: self.selected_hotbar,
             hotbar,
@@ -630,6 +642,7 @@ impl IntegratedServer {
                     });
                 }
             },
+            SimCommand::PlaceStructure { .. } | SimCommand::SaveStructure { .. } => {}
         }
     }
 
@@ -747,6 +760,7 @@ impl IntegratedServer {
             seed: self.seed,
             tick_count: self.tick_count,
             default_dimension: self.active_dimension.resource_id().clone(),
+            map_preset: None,
             player: PlayerSaveState {
                 dimension: self.active_dimension.resource_id().clone(),
                 position: self.player_pos,

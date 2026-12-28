@@ -248,6 +248,7 @@ fn world_meta_and_data_fixer_migrations() {
         seed: 42,
         tick_count: 1200,
         default_dimension: dim.clone(),
+        map_preset: Some("sunlit_grove".to_string()),
         player: PlayerSaveState {
             dimension: dim.clone(),
             position: [1.5, 22.0, -3.5],
@@ -292,6 +293,7 @@ fn world_meta_and_data_fixer_migrations() {
     });
     let migrated = DataFixer::migrate_world_meta(v1_json).unwrap();
     assert_eq!(migrated.schema_version, CURRENT_SAVE_SCHEMA_VERSION);
+    assert_eq!(migrated.map_preset, None);
     assert_eq!(
         migrated.player.inventory[0].item.as_str(),
         "everyones_game:dirt"

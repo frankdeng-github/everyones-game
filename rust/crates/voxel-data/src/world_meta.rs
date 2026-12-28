@@ -42,6 +42,8 @@ pub struct WorldMetaSave {
     pub seed: u64,
     pub tick_count: u64,
     pub default_dimension: ResourceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_preset: Option<String>,
     pub player: PlayerSaveState,
     #[serde(default)]
     pub companions: Vec<CompanionSaveState>,

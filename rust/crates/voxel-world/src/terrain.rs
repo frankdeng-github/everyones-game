@@ -1,4 +1,4 @@
-use voxel_data::GameDataRegistry;
+use voxel_data::{GameDataRegistry, WorldPresetDef};
 
 use crate::chunk::{BlockId, ChunkData};
 use crate::coords::{ChunkPos, CHUNK_SIZE, CHUNK_SIZE_I32};
@@ -11,6 +11,15 @@ pub struct TerrainGenerator;
 
 impl TerrainGenerator {
     pub fn generate_chunk(seed: u64, pos: ChunkPos, registry: &GameDataRegistry) -> ChunkData {
+        generate_chunk(pos, seed, registry)
+    }
+
+    pub fn generate_chunk_with_preset(
+        seed: u64,
+        pos: ChunkPos,
+        registry: &GameDataRegistry,
+        _preset: Option<&WorldPresetDef>,
+    ) -> ChunkData {
         generate_chunk(pos, seed, registry)
     }
 }
