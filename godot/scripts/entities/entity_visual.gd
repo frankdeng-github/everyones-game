@@ -1,0 +1,103 @@
+extends Node3D
+class_name EntityVisual
+
+static var _texture_cache: Dictionary = {}
+
+@export var bob_speed: float = 4.0
+@export var bob_amplitude: float = 0.05
+
+var _sprite: Sprite3D
+var _label: Label3D
+var _base_pos: Vector3 = Vector3.ZERO
+var _time: float = 0.0
+var _is_moving: bool = false
+var _height: float = 1.6
+var _current_sprite_key: String = ""
+
+func _ready() -> void:
+	_sprite = Sprite3D.new()
+	_sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_sprite.pixel_size = 0.05
+	add_child(_sprite)
+
+	_label = Label3D.new()
+	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_label.font_size = 22
+	_label.outline_size = 5
+	_label.modulate = Color(1.0, 1.0, 1.0, 1.0)
+	add_child(_label)
+
+static func _get_cached_texture(sprite_key: String, category: String) -> Texture2D:
+	var cache_key := sprite_key if not sprite_key.is_empty() else ("_fallback_" + category)
+	if _texture_cache.has(cache_key):
+		return _texture_cache[cache_key]
+
+	var img: Image = null
+	if not sprite_key.is_empty():
+		var tex_path := ProjectSettings.globalize_path("res://../assets/sprites/%s.png" % sprite_key)
+		if FileAccess.file_exists(tex_path):
+			img = Image.load_from_file(tex_path)
+
+	if img == null:
+		img = Image.create(16, 24, false, Image.FORMAT_RGBA8)
+		var fallback_color := Color(0.75, 0.75, 0.75, 1.0)
+		match category:
+			"monster":
+				fallback_color = Color(0.9, 0.25, 0.25, 1.0)
+			"creature":
+				fallback_color = Color(0.35, 0.85, 0.45, 1.0)
+			"npc":
+				fallback_color = Color(0.35, 0.65, 0.95, 1.0)
+			"companion":
+				fallback_color = Color(0.35, 0.85, 0.95, 1.0)
+		img.fill(fallback_color)
+
+	var tex := ImageTexture.create_from_image(img)
+	_texture_cache[cache_key] = tex
+	return tex
+
+func apply_snapshot(data: Dictionary) -> void:
+	var pos := Vector3(float(data.get("x", 0.0)), float(data.get("y", 0.0)), float(data.get("z", 0.0)))
+	_is_moving = pos.distance_squared_to(_base_pos) > 0.0004
+	_base_pos = pos
+
+	_height = max(0.4, float(data.get("height", 1.6)))
+	var sprite_key := str(data.get("sprite", ""))
+	var category := str(data.get("category", ""))
+	if sprite_key != _current_sprite_key or _sprite.texture == null:
+		_current_sprite_key = sprite_key
+		var tex := _get_cached_texture(sprite_key, category)
+		_sprite.texture = tex
+		var tex_h := float(tex.get_height()) if tex != null and tex.get_height() > 0 else 24.0
+		_sprite.pixel_size = _height / tex_h
+		_sprite.position.y = _height * 0.5
+
+	var hurt_ticks := int(data.get("hurt_flash_ticks", 0))
+	if hurt_ticks > 0:
+		_sprite.modulate = Color(1.0, 0.25, 0.25, 1.0)
+	else:
+		_sprite.modulate = Color.WHITE
+
+	var hp := float(data.get("hp", 0.0))
+	var max_hp := float(data.get("max_hp", 0.0))
+	var faction := str(data.get("faction", ""))
+	var display_name := str(data.get("name", data.get("key", "")))
+	var show_hp := (max_hp > 0.0 and hp < max_hp) or category == "monster" or faction == "hostile"
+
+	_label.position.y = _height + 0.35
+	if show_hp and max_hp > 0.0:
+		_label.text = "%s\n%d/%d" % [display_name, int(ceil(hp)), int(ceil(max_hp))]
+		_label.visible = true
+	elif not display_name.is_empty():
+		_label.text = display_name
+		_label.visible = true
+	else:
+		_label.visible = false
+
+func _process(delta: float) -> void:
+	_time += delta
+	var speed := bob_speed * 2.0 if _is_moving else bob_speed * 0.6
+	var amp := bob_amplitude if _is_moving else bob_amplitude * 0.4
+	var bob := abs(sin(_time * speed)) * amp if _is_moving else sin(_time * speed) * amp
+	global_position = _base_pos + Vector3(0.0, bob, 0.0)
