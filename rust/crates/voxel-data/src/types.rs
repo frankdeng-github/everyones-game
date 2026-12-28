@@ -1,7 +1,62 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::registry::DataError;
 use crate::resource_id::ResourceId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemKind {
+    Block,
+    #[default]
+    Material,
+    Weapon,
+    Consumable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EntityCategory {
+    Player,
+    Companion,
+    Npc,
+    #[default]
+    Creature,
+    Monster,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EntityFaction {
+    Player,
+    Friendly,
+    #[default]
+    Passive,
+    Neutral,
+    Hostile,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EntityVisualType {
+    #[default]
+    #[serde(rename = "sprite_2d")]
+    Sprite2d,
+    VoxelModel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EntityAiProfile {
+    PlayerControlled,
+    GatherCompanion,
+    StaticNpc,
+    #[default]
+    WanderFlee,
+    GuardRetaliate,
+    PatrolChaseMelee,
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +87,24 @@ pub struct ItemDef {
     pub name: String,
     pub max_stack: u16,
     pub place_block: Option<String>,
+    #[serde(default)]
+    pub kind: Option<ItemKind>,
+    #[serde(default)]
+    pub attack_damage: f32,
+    #[serde(default)]
+    pub heal_amount: f32,
+}
+
+impl ItemDef {
+    pub fn resolved_kind(&self) -> ItemKind {
+        if let Some(k) = self.kind {
+            k
+        } else if self.place_block.is_some() {
+            ItemKind::Block
+        } else {
+            ItemKind::Material
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -50,6 +123,18 @@ pub struct RecipeDef {
     pub output: RecipeIngredient,
 }
 
+fn default_map_color() -> String {
+    "#6ba353".to_string()
+}
+
+fn default_one_f32() -> f32 {
+    1.0
+}
+
+fn default_structure_chance() -> f32 {
+    0.02
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BiomeDef {
@@ -60,6 +145,57 @@ pub struct BiomeDef {
     pub surface_block: String,
     pub subsurface_block: String,
     pub deep_block: String,
+    #[serde(default = "default_map_color")]
+    pub map_color: String,
+    #[serde(default = "default_one_f32")]
+    pub weight: f32,
+    #[serde(default = "default_one_f32")]
+    pub tree_density: f32,
+    #[serde(default = "default_structure_chance")]
+    pub structure_chance: f32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LootDropDef {
+    pub item: String,
+    #[serde(default = "default_one_u16")]
+    pub min_count: u16,
+    #[serde(default = "default_one_u16")]
+    pub max_count: u16,
+    #[serde(default = "default_one_f32")]
+    pub chance: f32,
+}
+
+fn default_one_u16() -> u16 {
+    1
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntitySpawnRules {
+    #[serde(default)]
+    pub biomes: Vec<String>,
+    #[serde(default = "default_one_u16")]
+    pub weight: u16,
+    #[serde(default = "default_max_nearby")]
+    pub max_nearby: u8,
+    #[serde(default = "default_one_u8")]
+    pub min_group: u8,
+    #[serde(default = "default_one_u8")]
+    pub max_group: u8,
+}
+
+fn default_max_nearby() -> u8 {
+    4
+}
+
+fn default_one_u8() -> u8 {
+    1
+}
+
+fn default_attack_range() -> f32 {
+    1.8
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -71,6 +207,249 @@ pub struct EntityDef {
     pub move_speed: f32,
     pub width: f32,
     pub height: f32,
+    #[serde(default)]
+    pub category: Option<EntityCategory>,
+    #[serde(default)]
+    pub faction: Option<EntityFaction>,
+    #[serde(default)]
+    pub visual_type: EntityVisualType,
+    #[serde(default)]
+    pub sprite: Option<String>,
+    #[serde(default)]
+    pub ai_profile: Option<EntityAiProfile>,
+    #[serde(default)]
+    pub attack_damage: f32,
+    #[serde(default = "default_attack_range")]
+    pub attack_range: f32,
+    #[serde(default = "default_one_f32")]
+    pub attack_cooldown: f32,
+    #[serde(default)]
+    pub aggro_range: f32,
+    #[serde(default)]
+    pub drops: Vec<LootDropDef>,
+    #[serde(default)]
+    pub spawn_rules: Option<EntitySpawnRules>,
+    #[serde(default)]
+    pub dialogue: Vec<String>,
+}
+
+impl EntityDef {
+    pub fn resolved_category(&self) -> EntityCategory {
+        if let Some(c) = self.category {
+            return c;
+        }
+        match self.key.as_str() {
+            "player" => EntityCategory::Player,
+            "pixel_companion" => EntityCategory::Companion,
+            _ => EntityCategory::Creature,
+        }
+    }
+
+    pub fn resolved_faction(&self) -> EntityFaction {
+        if let Some(f) = self.faction {
+            return f;
+        }
+        match self.resolved_category() {
+            EntityCategory::Player => EntityFaction::Player,
+            EntityCategory::Companion | EntityCategory::Npc => EntityFaction::Friendly,
+            EntityCategory::Creature => EntityFaction::Passive,
+            EntityCategory::Monster => EntityFaction::Hostile,
+        }
+    }
+
+    pub fn resolved_sprite(&self) -> &str {
+        if let Some(s) = &self.sprite {
+            return s.as_str();
+        }
+        match self.key.as_str() {
+            "player" => "hero",
+            "pixel_companion" => "companion",
+            other => other,
+        }
+    }
+
+    pub fn resolved_ai_profile(&self) -> EntityAiProfile {
+        if let Some(ai) = self.ai_profile {
+            return ai;
+        }
+        match self.resolved_category() {
+            EntityCategory::Player => EntityAiProfile::PlayerControlled,
+            EntityCategory::Companion => EntityAiProfile::GatherCompanion,
+            EntityCategory::Npc => EntityAiProfile::StaticNpc,
+            EntityCategory::Creature => EntityAiProfile::WanderFlee,
+            EntityCategory::Monster => EntityAiProfile::PatrolChaseMelee,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StructureDef {
+    pub key: String,
+    pub name: String,
+    pub size: [u16; 3],
+    #[serde(default)]
+    pub anchor: [i32; 3],
+    #[serde(default)]
+    pub biomes: Vec<String>,
+    pub palette: BTreeMap<String, String>,
+    pub layers: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MapRegionShape {
+    #[default]
+    Circle,
+    Rect,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MapRegionOverride {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub shape: MapRegionShape,
+    pub center_x: i32,
+    pub center_z: i32,
+    pub radius_x: i32,
+    pub radius_z: i32,
+    #[serde(default)]
+    pub biome: Option<String>,
+    #[serde(default)]
+    pub height_offset: i32,
+    #[serde(default)]
+    pub flatten_height: Option<i32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapMarkerKind {
+    PlayerSpawn,
+    Npc,
+    MonsterNest,
+    CreatureHabitat,
+    Structure,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MapMarkerDef {
+    pub id: String,
+    pub kind: MapMarkerKind,
+    pub label: String,
+    pub x: i32,
+    pub z: i32,
+    #[serde(default)]
+    pub y_override: Option<i32>,
+    #[serde(default)]
+    pub entity_key: Option<String>,
+    #[serde(default)]
+    pub structure_key: Option<String>,
+    #[serde(default = "default_one_u8")]
+    pub count: u8,
+    #[serde(default)]
+    pub radius: u16,
+    #[serde(default)]
+    pub respawn_secs: u16,
+}
+
+fn default_cave_threshold() -> f32 {
+    0.42
+}
+
+fn default_ore_threshold() -> f32 {
+    0.48
+}
+
+fn default_biome_scale() -> f64 {
+    0.008
+}
+
+fn default_terrain_scale() -> f64 {
+    0.02
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldGenParams {
+    #[serde(default)]
+    pub sea_level: i32,
+    #[serde(default = "default_cave_threshold")]
+    pub cave_threshold: f32,
+    #[serde(default = "default_ore_threshold")]
+    pub ore_threshold: f32,
+    #[serde(default = "default_biome_scale")]
+    pub biome_scale: f64,
+    #[serde(default = "default_terrain_scale")]
+    pub terrain_scale: f64,
+    #[serde(default = "default_one_f32")]
+    pub tree_multiplier: f32,
+    #[serde(default = "default_true")]
+    pub enable_caves: bool,
+    #[serde(default = "default_true")]
+    pub enable_trees: bool,
+    #[serde(default = "default_true")]
+    pub enable_structures: bool,
+}
+
+impl Default for WorldGenParams {
+    fn default() -> Self {
+        Self {
+            sea_level: 0,
+            cave_threshold: default_cave_threshold(),
+            ore_threshold: default_ore_threshold(),
+            biome_scale: default_biome_scale(),
+            terrain_scale: default_terrain_scale(),
+            tree_multiplier: 1.0,
+            enable_caves: true,
+            enable_trees: true,
+            enable_structures: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldPresetDef {
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub seed: u64,
+    pub spawn: [i32; 3],
+    #[serde(default)]
+    pub gen: WorldGenParams,
+    #[serde(default)]
+    pub enabled_biomes: Vec<String>,
+    #[serde(default)]
+    pub region_overrides: Vec<MapRegionOverride>,
+    #[serde(default)]
+    pub markers: Vec<MapMarkerDef>,
+}
+
+fn default_active_map() -> String {
+    "sunlit_grove".to_string()
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchState {
+    #[serde(default = "default_active_map")]
+    pub active_map: String,
+}
+
+impl Default for WorkbenchState {
+    fn default() -> Self {
+        Self {
+            active_map: default_active_map(),
+        }
+    }
 }
 
 impl BlockDef {
@@ -98,6 +477,18 @@ impl BiomeDef {
 }
 
 impl EntityDef {
+    pub fn resource_id(&self) -> Result<ResourceId, DataError> {
+        ResourceId::parse(&self.key)
+    }
+}
+
+impl StructureDef {
+    pub fn resource_id(&self) -> Result<ResourceId, DataError> {
+        ResourceId::parse(&self.key)
+    }
+}
+
+impl WorldPresetDef {
     pub fn resource_id(&self) -> Result<ResourceId, DataError> {
         ResourceId::parse(&self.key)
     }

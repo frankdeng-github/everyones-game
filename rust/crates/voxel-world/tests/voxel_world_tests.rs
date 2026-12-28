@@ -89,3 +89,76 @@ fn dimension_id_and_aabb_sweep_collision() {
     assert!(!res.collided_z);
     assert!((res.delta_applied[2] - 0.1).abs() < 1e-5);
 }
+
+#[test]
+fn preview_is_deterministic_and_fast_128x128() {
+    use std::time::Instant;
+    use voxel_data::{GameDataRegistry, WorldPresetDef};
+    use voxel_world::preview::generate_map_preview;
+
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data");
+    let registry = GameDataRegistry::load_from_dir(&data_dir).expect("load data");
+    let preset: Option<&WorldPresetDef> = registry.active_map_preset();
+
+    let t0 = Instant::now();
+    let a = generate_map_preview(&registry, preset, 0, 0, 128, 2);
+    let elapsed = t0.elapsed();
+    let b = generate_map_preview(&registry, preset, 0, 0, 128, 2);
+
+    assert_eq!(a.size, 128);
+    assert_eq!(a.step, 2);
+    assert_eq!(a.cells.len(), 128 * 128);
+    assert_eq!(a.heights.len(), 128 * 128);
+    assert_eq!(a.water_mask.len(), 128 * 128);
+    assert_eq!(a.cells, b.cells);
+    assert_eq!(a.heights, b.heights);
+    assert_eq!(a.water_mask, b.water_mask);
+    assert!(
+        elapsed.as_millis() < 120,
+        "128x128 preview took {:?}, expected < 120ms",
+        elapsed
+    );
+}
+
+#[test]
+fn preview_region_overrides_apply_biome_and_flatten() {
+    use voxel_data::{
+        GameDataRegistry, MapRegionOverride, MapRegionShape, WorldGenParams, WorldPresetDef,
+    };
+    use voxel_world::noise::GradientNoise;
+    use voxel_world::preview::sample_column;
+
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data");
+    let registry = GameDataRegistry::load_from_dir(&data_dir).expect("load data");
+    let target_biome_idx = registry.biomes.len().saturating_sub(1);
+    let target_biome_key = registry.biomes[target_biome_idx].key.clone();
+
+    let preset = WorldPresetDef {
+        key: "test_override".to_string(),
+        name: "Test Override".to_string(),
+        description: String::new(),
+        seed: 42,
+        spawn: [0, 8, 0],
+        gen: WorldGenParams::default(),
+        enabled_biomes: vec![],
+        region_overrides: vec![MapRegionOverride {
+            id: "flat_circle".to_string(),
+            name: "Flat Circle".to_string(),
+            shape: MapRegionShape::Circle,
+            center_x: 0,
+            center_z: 0,
+            radius_x: 20,
+            radius_z: 20,
+            biome: Some(target_biome_key),
+            height_offset: 0,
+            flatten_height: Some(25),
+        }],
+        markers: vec![],
+    };
+
+    let h_noise = GradientNoise::new(preset.seed);
+    let b_noise = GradientNoise::new(preset.seed.wrapping_add(0x1234_5678_9ABC_DEF0));
+    let center = sample_column(0, 0, &registry, Some(&preset), &h_noise, &b_noise);
+    assert_eq!(center.biome_index, target_biome_idx);
+    assert_eq!(center.height, 25);
+}

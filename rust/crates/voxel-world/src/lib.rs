@@ -3,6 +3,7 @@ pub mod coords;
 pub mod dimension;
 pub mod noise;
 pub mod phys;
+pub mod preview;
 pub mod raycast;
 pub mod terrain;
 

@@ -6,7 +6,11 @@
     "height_amplitude": 4,
     "surface_block": "grass",
     "subsurface_block": "dirt",
-    "deep_block": "stone"
+    "deep_block": "stone",
+    "map_color": "#78b856",
+    "weight": 1.2,
+    "tree_density": 0.4,
+    "structure_chance": 0.02
   },
   {
     "key": "forest",
@@ -15,7 +19,11 @@
     "height_amplitude": 6,
     "surface_block": "grass",
     "subsurface_block": "dirt",
-    "deep_block": "stone"
+    "deep_block": "stone",
+    "map_color": "#458b47",
+    "weight": 1.1,
+    "tree_density": 1.5,
+    "structure_chance": 0.03
   },
   {
     "key": "highlands",
@@ -24,7 +32,11 @@
     "height_amplitude": 12,
     "surface_block": "stone",
     "subsurface_block": "cobblestone",
-    "deep_block": "stone"
+    "deep_block": "stone",
+    "map_color": "#8b8f98",
+    "weight": 0.9,
+    "tree_density": 0.2,
+    "structure_chance": 0.04
   },
   {
     "key": "shore",
@@ -33,6 +45,10 @@
     "height_amplitude": 2,
     "surface_block": "sand",
     "subsurface_block": "sand",
-    "deep_block": "stone"
+    "deep_block": "stone",
+    "map_color": "#dec88e",
+    "weight": 0.8,
+    "tree_density": 0.1,
+    "structure_chance": 0.01
   }
 ]

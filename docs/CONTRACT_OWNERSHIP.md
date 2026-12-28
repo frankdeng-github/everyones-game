@@ -14,3 +14,10 @@
 | `voxel-client` | `rust/crates/voxel-client/*` | `voxel-server`, `voxel-gdext`, `godot` |
 | `voxel-gdext` | `rust/crates/voxel-gdext/*` | `rand::`, `tokio::`, `std::fs::write` (thin bridge only) |
 | `godot` | `godot/scenes/*`, `godot/scripts/*`, `godot/project.godot` | `OS.execute`, direct simulation rules or chunk persistence |
+
+## M1 Phase 1 Parallel Ownership (Workbench Entities & Maps)
+- **Frozen Phase 0 Contracts (Read-Only in Phase 1)**: `rust/crates/voxel-data/*`, `data/*`, `assets/*`, `rust/crates/voxel-world/Cargo.toml`, `tests/test_asset_pipeline.py`.
+- `preview` (`feat/m1-preview`): `rust/crates/voxel-world/src/{preview.rs,bin/map_preview.rs,terrain.rs,lib.rs}`, `rust/crates/voxel-world/tests/voxel_world_tests.rs`.
+- `backend` (`feat/m1-backend`): `services/multiplayer/internal/{protocol/types.go,registry/store*.go,gateway/server.go,gateway/workbench*.go}`.
+- `frontend` (`feat/m1-frontend`): `services/multiplayer/internal/gateway/web/{index.html,styles.css,app.js}`.
+- `launcher` (`feat/m1-launcher`): `scripts/launcher.py`, `tests/test_launcher.py`.

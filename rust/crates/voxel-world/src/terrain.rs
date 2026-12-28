@@ -3,6 +3,7 @@ use voxel_data::GameDataRegistry;
 use crate::chunk::{BlockId, ChunkData};
 use crate::coords::{ChunkPos, CHUNK_SIZE, CHUNK_SIZE_I32};
 use crate::noise::GradientNoise;
+use crate::preview::sample_column;
 
 const SEA_LEVEL: i32 = 0;
 
@@ -55,24 +56,19 @@ pub fn generate_chunk(pos: ChunkPos, seed: u64, registry: &GameDataRegistry) -> 
         for lz in 0..CHUNK_SIZE {
             let wz = pos.z * CHUNK_SIZE_I32 + lz as i32;
 
-            let (base_h, amp, surf, sub, deep) = if biome_count > 0 {
-                let b_val = biome_noise.noise2d(wx as f64 * 0.008, wz as f64 * 0.008);
-                let b_norm = ((b_val + 1.0) * 0.5).clamp(0.0, 0.9999);
-                let b_idx = (b_norm * biome_count as f64) as usize;
-                let biome = &registry.biomes[b_idx];
+            let col = sample_column(wx, wz, registry, None, &height_noise, &biome_noise);
+            let (surf, sub, deep) = if biome_count > 0 {
+                let biome = &registry.biomes[col.biome_index];
                 (
-                    biome.base_height,
-                    biome.height_amplitude,
                     registry.block_id(&biome.surface_block).unwrap_or(grass),
                     registry.block_id(&biome.subsurface_block).unwrap_or(dirt),
                     registry.block_id(&biome.deep_block).unwrap_or(stone),
                 )
             } else {
-                (6, 8, grass, dirt, stone)
+                (grass, dirt, stone)
             };
 
-            let n = height_noise.fbm2d(wx as f64 * 0.02, wz as f64 * 0.02, 3, 2.0, 0.5);
-            let h = base_h + (n * amp as f64).round() as i32;
+            let h = col.height;
             heights[lx][lz] = h;
             surfaces[lx][lz] = surf;
             subsurfaces[lx][lz] = sub;

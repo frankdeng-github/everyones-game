@@ -17,8 +17,13 @@
       </div>
     </div>
     <div class="topbar-actions">
+      <label class="topbar-map-select">
+        <span>当前地图</span>
+        <select id="select-active-map" aria-label="选择当前激活地图预设"></select>
+      </label>
       <button type="button" class="btn btn-primary" id="btn-launch-editor">打开 Godot 编辑器</button>
-      <button type="button" class="btn btn-sage" id="btn-launch-play">启动游戏试玩</button>
+      <button type="button" class="btn btn-sage" id="btn-launch-play">继续存档试玩</button>
+      <button type="button" class="btn btn-amber" id="btn-launch-rebuild">全新重建试玩</button>
       <button type="button" class="btn btn-secondary" id="btn-run-verify">运行一键体检</button>
     </div>
   </header>
@@ -48,21 +53,23 @@
         </div>
         <div class="quick-chips" id="quick-chips">
           <button type="button" class="chip" data-prompt="新增一种发光方块与合成配方，并保持资源清单一致">新增发光方块</button>
-          <button type="button" class="chip" data-prompt="给制作台加一个实用道具配方">新增制作配方</button>
-          <button type="button" class="chip" data-prompt="优化玩家 HUD 界面体验">优化玩家界面</button>
+          <button type="button" class="chip" data-prompt="设计一个全新的敌对怪物，包含属性、掉落物、群系刷新规则和 16x24 像素精灵图">新增怪物</button>
+          <button type="button" class="chip" data-prompt="新增一位营地 NPC 同伴，包含对话台词与友好阵营设定">新增 NPC</button>
+          <button type="button" class="chip" data-prompt="创建一个新的地图预设与生态群系参数，包含出生点与怪物营哨标记">新增群系/地图</button>
+          <button type="button" class="chip" data-prompt="设计一个 5x5x5 的体素建筑结构蓝图并保存到 data/structures/">新增结构蓝图</button>
           <button type="button" class="chip" data-prompt="检查并修复当前工作区问题">体检与修复</button>
         </div>
       </div>
 
       <div class="chat-messages" id="chat-messages" tabindex="0">
         <div class="chat-empty" id="chat-empty">
-          <p>在这里直接向 AI 下达指令，修改方块、配方、Godot 界面或后端逻辑。</p>
-          <p class="muted">修改完成后，右侧工作区会自动刷新，可随时点击顶部按钮打开 Godot 或试玩。</p>
+          <p>在这里直接向 AI 下达指令，修改方块、物品、角色怪物、地图预设、结构蓝图或后端逻辑。</p>
+          <p class="muted">修改完成后，右侧工作区会自动刷新，可随时点击顶部按钮继续存档或全新重建试玩。</p>
         </div>
       </div>
 
       <form class="chat-composer" id="chat-form">
-        <textarea id="chat-input" rows="3" placeholder="输入你的想法，例如：加一个温暖发光的灯笼方块（Enter 发送，Shift+Enter 换行）..." required></textarea>
+        <textarea id="chat-input" rows="3" placeholder="输入你的想法，例如：加一个会掉落荧光粉的林地小精灵（Enter 发送，Shift+Enter 换行）..." required></textarea>
         <div class="composer-actions">
           <button type="submit" class="btn btn-primary" id="btn-send">发送</button>
           <button type="button" class="btn btn-danger" id="btn-abort" hidden>停止生成</button>
@@ -74,6 +81,8 @@
     <section class="pane studio-pane" aria-label="实时工作区">
       <div class="tablist" role="tablist" aria-label="工作区视图">
         <button type="button" role="tab" id="tab-content" aria-selected="true">内容工坊</button>
+        <button type="button" role="tab" id="tab-entities" aria-selected="false">角色与生物</button>
+        <button type="button" role="tab" id="tab-maps" aria-selected="false">地图设计</button>
         <button type="button" role="tab" id="tab-lobby" aria-selected="false">联机大厅</button>
         <button type="button" role="tab" id="tab-engine" aria-selected="false">引擎与体检</button>
       </div>
@@ -101,6 +110,26 @@
         </div>
 
         <div class="section-head">
+          <h3>物品与武器</h3>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-add-item">+ 新增物品/武器</button>
+        </div>
+        <div tabindex="0" role="region" aria-label="物品列表" class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th>标识</th>
+                <th>类型</th>
+                <th>堆叠</th>
+                <th>攻击力</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="items-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="section-head">
           <h3>制作配方</h3>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-ask-ai-recipe">让 AI 新增配方</button>
         </div>
@@ -119,7 +148,169 @@
         </div>
       </div>
 
-      <!-- Panel 2: Multiplayer Lobby -->
+      <!-- Panel 2: Entities & Creatures -->
+      <div role="tabpanel" id="panel-entities" aria-labelledby="tab-entities" class="tabpanel" hidden>
+        <div class="section-head">
+          <div class="filter-pills" id="entity-filter-pills" role="group" aria-label="角色分类筛选">
+            <button type="button" class="pill active" data-cat="all">全部</button>
+            <button type="button" class="pill" data-cat="player">主角</button>
+            <button type="button" class="pill" data-cat="companion,npc">同伴与NPC</button>
+            <button type="button" class="pill" data-cat="creature">生态生物</button>
+            <button type="button" class="pill" data-cat="monster">敌对怪物</button>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-add-entity">+ 新增角色/生物</button>
+        </div>
+        <div tabindex="0" role="region" aria-label="角色与生物列表" class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>精灵图</th>
+                <th>名称</th>
+                <th>分类 / 阵营</th>
+                <th>生命 / 移速</th>
+                <th>AI 行为</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="entities-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Panel 3: Map Design -->
+      <div role="tabpanel" id="panel-maps" aria-labelledby="tab-maps" class="tabpanel" hidden>
+        <div class="map-preset-bar">
+          <label class="inline-label">
+            <span>地图预设</span>
+            <select id="select-map-preset" aria-label="选择要编辑的地图预设"></select>
+          </label>
+          <div class="btn-group">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-map-new">新建</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-map-dup">复制</button>
+            <button type="button" class="btn btn-danger btn-sm" id="btn-map-del">删除</button>
+            <button type="button" class="btn btn-sage btn-sm" id="btn-map-set-active">设为当前</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-map-save">保存预设</button>
+          </div>
+        </div>
+
+        <div class="subtablist" role="tablist" aria-label="地图设计子视图">
+          <button type="button" class="subtab active" data-subtab="map-sub-params">世界与群系参数</button>
+          <button type="button" class="subtab" data-subtab="map-sub-canvas">2D 实时俯视地图</button>
+          <button type="button" class="subtab" data-subtab="map-sub-structure">Y-层体素结构蓝图</button>
+        </div>
+
+        <!-- Sub-view 1: World & Biome Params -->
+        <div id="map-sub-params" class="subpanel">
+          <div class="params-grid">
+            <label>
+              <span>世界种子 (Seed)</span>
+              <div class="inline-form">
+                <input type="number" id="map-seed" step="1">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-map-rand-seed">随机</button>
+              </div>
+            </label>
+            <label><span>海平面高度</span><input type="number" id="map-sea-level" step="1"></label>
+            <label><span>洞穴阈值</span><input type="number" id="map-cave-threshold" step="0.01" min="0" max="1"></label>
+            <label><span>矿石阈值</span><input type="number" id="map-ore-threshold" step="0.01" min="0" max="1"></label>
+            <label><span>群系缩放</span><input type="number" id="map-biome-scale" step="0.001" min="0.001"></label>
+            <label><span>地形缩放</span><input type="number" id="map-terrain-scale" step="0.001" min="0.001"></label>
+            <label><span>树木倍率</span><input type="number" id="map-tree-mult" step="0.1" min="0"></label>
+          </div>
+          <div class="checkbox-row">
+            <label><input type="checkbox" id="map-enable-caves"> 生成洞穴</label>
+            <label><input type="checkbox" id="map-enable-trees"> 生成树木</label>
+            <label><input type="checkbox" id="map-enable-structures"> 生成自然结构</label>
+          </div>
+
+          <div class="section-head">
+            <h3>生态群系配置</h3>
+            <span class="muted">勾选启用该群系，点击编辑调整地形与方块</span>
+          </div>
+          <div tabindex="0" role="region" aria-label="生态群系列表" class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>启用</th>
+                  <th>群系</th>
+                  <th>基准高度 / 振幅</th>
+                  <th>地表 / 地下</th>
+                  <th>地图色</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="biomes-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Sub-view 2: 2D Live Top-Down Map Canvas -->
+        <div id="map-sub-canvas" class="subpanel" hidden>
+          <div class="map-toolbar">
+            <div class="btn-group" id="map-tool-group">
+              <button type="button" class="pill active" data-tool="pan">平移/查看</button>
+              <button type="button" class="pill" data-tool="marker">放置标记</button>
+              <button type="button" class="pill" data-tool="brush_circle">圆形区域刷</button>
+              <button type="button" class="pill" data-tool="brush_rect">矩形区域刷</button>
+            </div>
+            <select id="map-marker-kind" aria-label="标记类型" hidden>
+              <option value="player_spawn">出生点</option>
+              <option value="npc">NPC</option>
+              <option value="structure">建筑结构</option>
+              <option value="monster_nest">怪物营哨</option>
+            </select>
+            <select id="map-brush-biome" aria-label="区域覆盖群系" hidden></select>
+            <div class="btn-group">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-map-zoom-in">+</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-map-zoom-out">-</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-map-refresh-preview">刷新预览</button>
+            </div>
+          </div>
+          <div class="map-canvas-wrap">
+            <canvas id="map-preview-canvas" width="512" height="360"></canvas>
+            <div class="map-hover-info" id="map-hover-info">坐标: (0, 0) | 群系: - | 高度: -</div>
+          </div>
+          <div class="map-lists-grid">
+            <div class="card">
+              <h4>地图标记点</h4>
+              <div id="map-markers-list" class="compact-list"></div>
+            </div>
+            <div class="card">
+              <h4>局部区域覆盖</h4>
+              <div id="map-regions-list" class="compact-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-view 3: Y-Slice 2D Voxel Structure Blueprint Canvas -->
+        <div id="map-sub-structure" class="subpanel" hidden>
+          <div class="map-toolbar">
+            <select id="select-structure" aria-label="选择结构蓝图"></select>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-struct-new">新建蓝图</button>
+            <button type="button" class="btn btn-danger btn-sm" id="btn-struct-del">删除</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-struct-save">保存蓝图</button>
+            <button type="button" class="btn btn-amber btn-sm" id="btn-struct-ai">让 AI 生成蓝图</button>
+          </div>
+          <div class="struct-editor-layout">
+            <div class="struct-controls">
+              <label>
+                <span>Y 层切片：<strong id="struct-y-label">0</strong></span>
+                <input type="range" id="struct-y-slider" min="0" max="3" value="0">
+              </label>
+              <div class="btn-group">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-struct-copy-prev">复制上一层</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-struct-clear-layer">清空当前层</button>
+              </div>
+              <div>
+                <span class="muted">方块调色板（点击选择）：</span>
+                <div id="struct-palette" class="struct-palette"></div>
+              </div>
+            </div>
+            <canvas id="structure-canvas" width="320" height="320" class="pixel-canvas"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel 4: Multiplayer Lobby -->
       <div role="tabpanel" id="panel-lobby" aria-labelledby="tab-lobby" class="tabpanel" hidden>
         <div class="lobby-grid">
           <div class="card">
@@ -134,6 +325,7 @@
             <h3>本地节点与房间</h3>
             <div class="inline-form">
               <button type="button" class="btn btn-sage btn-sm" id="btn-reg-node">注册本地节点</button>
+              <select id="select-room-map" aria-label="房间地图预设"></select>
               <button type="button" class="btn btn-primary btn-sm" id="btn-create-room">创建房间</button>
               <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh-lobby">刷新</button>
             </div>
@@ -145,6 +337,7 @@
             <thead>
               <tr>
                 <th>房间名</th>
+                <th>地图</th>
                 <th>人数</th>
                 <th>状态</th>
                 <th>操作</th>
@@ -155,7 +348,7 @@
         </div>
       </div>
 
-      <!-- Panel 3: Engine & Verify -->
+      <!-- Panel 5: Engine & Verify -->
       <div role="tabpanel" id="panel-engine" aria-labelledby="tab-engine" class="tabpanel" hidden>
         <div class="engine-cards" id="engine-cards"></div>
         <div class="section-head">
@@ -166,28 +359,173 @@
     </section>
   </main>
 
-  <!-- Native Modal Dialog for Editing Block -->
+  <!-- Native Modal Dialog: Edit Block -->
   <dialog id="block-dialog" closedby="any" aria-labelledby="block-dialog-title">
     <h1 id="block-dialog-title">编辑方块属性</h1>
     <form id="block-form" method="dialog" class="dialog-form">
-      <label>
-        <span>显示名称</span>
-        <input type="text" id="edit-block-name" required>
-      </label>
-      <label>
-        <span>硬度（>= 0）</span>
-        <input type="number" id="edit-block-hardness" step="0.1" min="0" required>
-      </label>
-      <label>
-        <span>发光强度（0 - 15）</span>
-        <input type="number" id="edit-block-light" step="1" min="0" max="15" required>
-      </label>
+      <label><span>显示名称</span><input type="text" id="edit-block-name" required></label>
+      <label><span>硬度（>= 0）</span><input type="number" id="edit-block-hardness" step="0.1" min="0" required></label>
+      <label><span>发光强度（0 - 15）</span><input type="number" id="edit-block-light" step="1" min="0" max="15" required></label>
       <div class="checkbox-row">
         <label><input type="checkbox" id="edit-block-solid"> 实体碰撞</label>
         <label><input type="checkbox" id="edit-block-transparent"> 透明材质</label>
       </div>
       <div class="dialog-actions">
         <button type="button" class="btn btn-ghost" id="btn-block-cancel">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal Dialog: Add/Edit Item -->
+  <dialog id="item-dialog" closedby="any" aria-labelledby="item-dialog-title">
+    <h1 id="item-dialog-title">编辑物品 / 武器</h1>
+    <form id="item-form" method="dialog" class="dialog-form">
+      <label><span>唯一标识 (key)</span><input type="text" id="edit-item-key" required></label>
+      <label><span>显示名称</span><input type="text" id="edit-item-name" required></label>
+      <label>
+        <span>类型</span>
+        <select id="edit-item-kind">
+          <option value="block">方块物品 (block)</option>
+          <option value="material">材料 (material)</option>
+          <option value="weapon">武器 (weapon)</option>
+          <option value="tool">工具 (tool)</option>
+          <option value="consumable">消耗品 (consumable)</option>
+        </select>
+      </label>
+      <label><span>最大堆叠</span><input type="number" id="edit-item-stack" min="1" max="999" required></label>
+      <label><span>放置方块 Key（可选）</span><input type="text" id="edit-item-place"></label>
+      <label><span>攻击力（武器可选）</span><input type="number" id="edit-item-damage" step="0.5" min="0"></label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="btn-item-cancel">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal Dialog: Add/Edit Entity -->
+  <dialog id="entity-dialog" closedby="any" aria-labelledby="entity-dialog-title" class="dialog-wide">
+    <h1 id="entity-dialog-title">编辑角色与生物</h1>
+    <form id="entity-form" method="dialog" class="dialog-form">
+      <div class="form-grid-2">
+        <label><span>标识 (key)</span><input type="text" id="edit-ent-key" required></label>
+        <label><span>名称</span><input type="text" id="edit-ent-name" required></label>
+        <label>
+          <span>分类</span>
+          <select id="edit-ent-category">
+            <option value="player">主角 (player)</option>
+            <option value="companion">同伴 (companion)</option>
+            <option value="npc">NPC (npc)</option>
+            <option value="creature">生态生物 (creature)</option>
+            <option value="monster">敌对怪物 (monster)</option>
+          </select>
+        </label>
+        <label>
+          <span>阵营</span>
+          <select id="edit-ent-faction">
+            <option value="player">玩家 (player)</option>
+            <option value="friendly">友好 (friendly)</option>
+            <option value="passive">中立被动 (passive)</option>
+            <option value="hostile">敌对 (hostile)</option>
+          </select>
+        </label>
+        <label>
+          <span>AI 行为</span>
+          <select id="edit-ent-ai">
+            <option value="player_controlled">玩家控制</option>
+            <option value="gather_companion">采集同伴</option>
+            <option value="static_npc">静态 NPC</option>
+            <option value="wander_flee">漫游逃跑</option>
+            <option value="chase_melee">追击近战</option>
+          </select>
+        </label>
+        <label><span>精灵图名称</span><input type="text" id="edit-ent-sprite" required></label>
+        <label><span>最大生命</span><input type="number" id="edit-ent-hp" step="1" min="1" required></label>
+        <label><span>移动速度</span><input type="number" id="edit-ent-speed" step="0.1" min="0" required></label>
+        <label><span>碰撞宽 / 高</span>
+          <div class="inline-form">
+            <input type="number" id="edit-ent-width" step="0.1" min="0.1" required>
+            <input type="number" id="edit-ent-height" step="0.1" min="0.1" required>
+          </div>
+        </label>
+        <label><span>攻击力 / 攻击距离</span>
+          <div class="inline-form">
+            <input type="number" id="edit-ent-dmg" step="0.5" min="0">
+            <input type="number" id="edit-ent-range" step="0.1" min="0">
+          </div>
+        </label>
+        <label><span>攻击冷却 / 仇恨半径</span>
+          <div class="inline-form">
+            <input type="number" id="edit-ent-cd" step="0.1" min="0.1">
+            <input type="number" id="edit-ent-aggro" step="0.5" min="0">
+          </div>
+        </label>
+        <label><span>刷新群系（逗号分隔）</span><input type="text" id="edit-ent-biomes" placeholder="plains, forest"></label>
+      </div>
+      <label><span>掉落物（每行：item_key,min,max,chance）</span>
+        <textarea id="edit-ent-drops" rows="2" placeholder="slime_gel,1,2,0.9"></textarea>
+      </label>
+      <label><span>NPC 对话台词（每行一句）</span>
+        <textarea id="edit-ent-dialogue" rows="2" placeholder="欢迎来到阳光林地！"></textarea>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="btn-ent-cancel">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal Dialog: 4-in-1 Visual Pixel Sprite Editor -->
+  <dialog id="sprite-dialog" closedby="any" aria-labelledby="sprite-dialog-title" class="dialog-wide">
+    <h1 id="sprite-dialog-title">像素精灵图编辑器</h1>
+    <div class="sprite-toolbar">
+      <label class="inline-label">
+        <span>精灵名</span>
+        <input type="text" id="sprite-name-input" placeholder="slime">
+      </label>
+      <select id="sprite-preset-select" aria-label="选择已有精灵预设"></select>
+      <select id="sprite-size-select" aria-label="画布尺寸">
+        <option value="16x24">16 × 24</option>
+        <option value="16x16">16 × 16</option>
+      </select>
+      <label class="btn btn-ghost btn-sm">
+        上传 PNG
+        <input type="file" id="sprite-upload" accept="image/png" hidden>
+      </label>
+      <button type="button" class="btn btn-amber btn-sm" id="btn-sprite-ai">让 AI 画精灵图</button>
+    </div>
+    <div class="sprite-workspace">
+      <div class="sprite-tools" id="sprite-tools">
+        <button type="button" class="pill active" data-stool="pencil">画笔</button>
+        <button type="button" class="pill" data-stool="eraser">橡皮</button>
+        <button type="button" class="pill" data-stool="eyedropper">吸管</button>
+        <button type="button" class="pill" data-stool="bucket">油漆桶</button>
+        <button type="button" class="pill" id="btn-sprite-mirror">镜像: 关</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-sprite-undo">撤销</button>
+        <input type="color" id="sprite-color-picker" value="#C85A32" aria-label="选择颜色">
+        <div id="sprite-palette" class="sprite-palette"></div>
+      </div>
+      <canvas id="sprite-canvas" width="256" height="384" class="pixel-canvas"></canvas>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="btn-sprite-cancel">关闭</button>
+      <button type="button" class="btn btn-primary" id="btn-sprite-save">保存精灵图</button>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Edit Biome -->
+  <dialog id="biome-dialog" closedby="any" aria-labelledby="biome-dialog-title">
+    <h1 id="biome-dialog-title">编辑生态群系</h1>
+    <form id="biome-form" method="dialog" class="dialog-form">
+      <label><span>名称</span><input type="text" id="edit-biome-name" required></label>
+      <label><span>基准高度</span><input type="number" id="edit-biome-height" step="1" required></label>
+      <label><span>高度振幅</span><input type="number" id="edit-biome-amp" step="1" min="0" required></label>
+      <label><span>地表方块</span><input type="text" id="edit-biome-surface" required></label>
+      <label><span>地下方块</span><input type="text" id="edit-biome-subsurface" required></label>
+      <label><span>深层方块</span><input type="text" id="edit-biome-deep" required></label>
+      <label><span>地图色</span><input type="color" id="edit-biome-color"></label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="btn-biome-cancel">取消</button>
         <button type="submit" class="btn btn-primary">保存</button>
       </div>
     </form>

@@ -21,7 +21,10 @@ pub use resource_id::{ResourceId, DEFAULT_NAMESPACE};
 pub use storage::{ChunkBinaryCodec, StorageError, CHUNK_VOLUME};
 pub use tags::{TagFileEntry, TagKind, TagRegistry};
 pub use types::{
-    BiomeDef, BlockDef, BlockTextures, EntityDef, ItemDef, RecipeDef, RecipeIngredient,
+    BiomeDef, BlockDef, BlockTextures, EntityAiProfile, EntityCategory, EntityDef, EntityFaction,
+    EntitySpawnRules, EntityVisualType, ItemDef, ItemKind, LootDropDef, MapMarkerDef,
+    MapMarkerKind, MapRegionOverride, MapRegionShape, RecipeDef, RecipeIngredient, StructureDef,
+    WorkbenchState, WorldGenParams, WorldPresetDef,
 };
 pub use world_meta::{
     BeaconSaveState, CompanionSaveState, PlayerSaveState, WorldMetaSave, WORLD_META_FILE,

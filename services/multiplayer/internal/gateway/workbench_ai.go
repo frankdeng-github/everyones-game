@@ -341,7 +341,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	emit(aiStreamEvent{Type: "session", NativeSessionID: nativeID})
 
 	sysPrompt := "You are the AI assistant inside Everyone's Game Workbench (" + s.cfg.WorkbenchRoot + "). " +
-		"Key files: data/blocks.json, data/recipes.json, godot/scripts/, rust/crates/, services/multiplayer/. " +
+		"Key files: data/blocks.json, data/items.json, data/recipes.json, data/entities.json, data/biomes.json, data/maps/*.json, data/structures/*.json, data/workbench.json, assets/sprites/, assets/manifest.json, godot/scripts/, rust/crates/, services/multiplayer/. " +
 		"After editing code or data, run `python3 scripts/verify.py --fast` to verify. Reply concisely in Chinese."
 
 	cmd, stdinPayload := buildAICommand(ctx, runtimeID, execPath, s.cfg.WorkbenchRoot, req.Permission, nativeID, sysPrompt, prompt)

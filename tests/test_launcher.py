@@ -85,3 +85,75 @@ def test_install_desktop_files_creates_icons_and_executable_shortcut(tmp_path: P
     assert paths["app_desktop"].is_file()
     assert paths["user_desktop"].is_file()
     assert os.access(paths["user_desktop"], os.X_OK)
+
+
+def test_needs_rebuild_detects_web_asset_changes(tmp_path: Path) -> None:
+    web_dir = tmp_path / "web"
+    web_dir.mkdir()
+    artifact = tmp_path / "bin" / "controlplane"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_bytes(b"bin")
+    base_time = time.time() + 10.0
+    os.utime(artifact, (base_time, base_time))
+
+    for ext in (".html", ".js", ".css", ".svg"):
+        asset = web_dir / f"index{ext}"
+        asset.write_text("content", encoding="utf-8")
+        newer = base_time + 20.0
+        os.utime(asset, (newer, newer))
+        assert launcher.needs_rebuild(
+            artifact, [web_dir], (".go", ".html", ".js", ".css", ".svg")
+        ) is True
+        older = base_time - 10.0
+        os.utime(asset, (older, older))
+        assert launcher.needs_rebuild(
+            artifact, [web_dir], (".go", ".html", ".js", ".css", ".svg")
+        ) is False
+
+
+def test_cli_start_and_editor_forward_map_and_reset_save(monkeypatch) -> None:
+    captured: list[dict[str, object]] = []
+
+    def fake_launch_godot(
+        editor: bool,
+        addr: str,
+        keep_backend: bool,
+        no_build: bool,
+        map_preset: str | None = None,
+        reset_save: bool = False,
+    ) -> int:
+        captured.append(
+            {
+                "editor": editor,
+                "addr": addr,
+                "keep_backend": keep_backend,
+                "no_build": no_build,
+                "map_preset": map_preset,
+                "reset_save": reset_save,
+            }
+        )
+        return 0
+
+    monkeypatch.setattr(launcher, "_launch_godot", fake_launch_godot)
+
+    assert launcher.main(["start", "--map", "island", "--reset-save"]) == 0
+    assert launcher.main(["editor", "--map", "canyon"]) == 0
+
+    assert captured == [
+        {
+            "editor": False,
+            "addr": launcher.DEFAULT_ADDR,
+            "keep_backend": False,
+            "no_build": False,
+            "map_preset": "island",
+            "reset_save": True,
+        },
+        {
+            "editor": True,
+            "addr": launcher.DEFAULT_ADDR,
+            "keep_backend": False,
+            "no_build": False,
+            "map_preset": "canyon",
+            "reset_save": False,
+        },
+    ]

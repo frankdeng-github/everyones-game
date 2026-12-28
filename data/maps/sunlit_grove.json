@@ -1,0 +1,78 @@
+{
+  "key": "sunlit_grove",
+  "name": "阳光林地",
+  "description": "适合新手探索与营地建造的温暖平原与森林。",
+  "seed": 42,
+  "spawn": [0, 20, 0],
+  "gen": {
+    "sea_level": 0,
+    "cave_threshold": 0.42,
+    "ore_threshold": 0.48,
+    "biome_scale": 0.008,
+    "terrain_scale": 0.02,
+    "tree_multiplier": 1.0,
+    "enable_caves": true,
+    "enable_trees": true,
+    "enable_structures": true
+  },
+  "enabled_biomes": ["plains", "forest", "highlands", "shore"],
+  "region_overrides": [
+    {
+      "id": "camp_plateau",
+      "name": "起始营地平地",
+      "shape": "circle",
+      "center_x": 0,
+      "center_z": 0,
+      "radius_x": 14,
+      "radius_z": 14,
+      "biome": "plains",
+      "height_offset": 0,
+      "flatten_height": 18
+    }
+  ],
+  "markers": [
+    {
+      "id": "spawn_1",
+      "kind": "player_spawn",
+      "label": "冒险者出生点",
+      "x": 0,
+      "z": 0,
+      "count": 1,
+      "radius": 0,
+      "respawn_secs": 0
+    },
+    {
+      "id": "elder_1",
+      "kind": "npc",
+      "label": "营地村长",
+      "x": 4,
+      "z": 2,
+      "entity_key": "village_elder",
+      "count": 1,
+      "radius": 2,
+      "respawn_secs": 30
+    },
+    {
+      "id": "camp_1",
+      "kind": "structure",
+      "label": "起始营地木屋",
+      "x": -6,
+      "z": -6,
+      "structure_key": "starter_camp",
+      "count": 1,
+      "radius": 0,
+      "respawn_secs": 0
+    },
+    {
+      "id": "goblin_nest_1",
+      "kind": "monster_nest",
+      "label": "林地哥布林营哨",
+      "x": 28,
+      "z": 24,
+      "entity_key": "forest_goblin",
+      "count": 2,
+      "radius": 6,
+      "respawn_secs": 45
+    }
+  ]
+}
