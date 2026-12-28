@@ -1,4 +1,4 @@
-# PixelRealm v0.1 Architecture & Frozen Interface Contract
+# Everyone's Game v0.1 Architecture & Frozen Interface Contract
 
 ## 1. Data Plane (`data/*.json` + `voxel-data`)
 
@@ -49,8 +49,8 @@ Array of `EntityDef`:
 - `width: f32`
 - `height: f32`
 
-### `PRMC` Binary Chunk Format (`voxel-data::storage::ChunkBinaryCodec`)
-- Magic: `b"PRMC"` (4 bytes)
+### `EGMC` Binary Chunk Format (`voxel-data::storage::ChunkBinaryCodec`)
+- Magic: `b"EGMC"` (4 bytes)
 - Version: `1u8` (1 byte)
 - Palette length: `u16` LE
 - Palette entries: `u16` LE × palette_len
@@ -85,8 +85,8 @@ Array of `EntityDef`:
 - `CompanionBrain`: `tick(&mut self, player_pos: [f32; 3], dt: f32) -> CompanionState`
 - `SimRuntime`: `new(seed: u64, registry: Arc<GameDataRegistry>) -> Self`, `enqueue(&mut self, cmd: SimCommand)`, `tick(&mut self, dt: f32) -> Vec<SimEvent>`, `snapshot(&self) -> WorldSnapshot`
 
-## 4. `PixelRealmWorld` GDExtension Contract (`voxel-gdext`)
-- Class name: `PixelRealmWorld` (inherits `Node3D`)
+## 4. `OurWorld` GDExtension Contract (`voxel-gdext`)
+- Class name: `OurWorld` (inherits `Node3D`, main scene `godot/scenes/OurWorld.tscn`)
 - `#[func]` methods:
   - `init_world(&mut self, data_dir: GString, seed: i64) -> bool`
   - `step(&mut self, dt: f64)`

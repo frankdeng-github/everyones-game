@@ -15,7 +15,7 @@ const MAX_CHUNKS_PER_FRAME: usize = 4;
 
 #[derive(GodotClass)]
 #[class(base=Node3D)]
-pub struct PixelRealmWorld {
+pub struct OurWorld {
     base: Base<Node3D>,
     runtime: Option<SimRuntime>,
     accumulator: f64,
@@ -26,7 +26,7 @@ pub struct PixelRealmWorld {
 }
 
 #[godot_api]
-impl INode3D for PixelRealmWorld {
+impl INode3D for OurWorld {
     fn init(base: Base<Node3D>) -> Self {
         Self {
             base,
@@ -55,7 +55,7 @@ impl INode3D for PixelRealmWorld {
 }
 
 #[godot_api]
-impl PixelRealmWorld {
+impl OurWorld {
     #[signal]
     fn chunk_dirty(cx: i32, cy: i32, cz: i32);
 

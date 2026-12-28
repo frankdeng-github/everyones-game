@@ -17,12 +17,12 @@ func _init() -> void:
 	var tmp_base := OS.get_environment("TMPDIR")
 	if tmp_base.is_empty():
 		tmp_base = OS.get_cache_dir()
-	var save_dir := tmp_base.path_join("pixelrealm_headless_save_%d" % OS.get_process_id())
+	var save_dir := tmp_base.path_join("everyones_game_headless_save_%d" % OS.get_process_id())
 	DirAccess.make_dir_recursive_absolute(save_dir)
 
-	var main_scene := load("res://scenes/Main.tscn") as PackedScene
+	var main_scene := load("res://scenes/OurWorld.tscn") as PackedScene
 	if main_scene == null:
-		printerr("[HEADLESS_VERIFY] FAIL: Could not load res://scenes/Main.tscn")
+		printerr("[HEADLESS_VERIFY] FAIL: Could not load res://scenes/OurWorld.tscn")
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
@@ -33,10 +33,10 @@ func _init() -> void:
 		wc.save_dir = save_dir
 	get_root().add_child(root_node)
 
-	var world_node := root_node.get_node_or_null("PixelRealmWorld")
+	var world_node := root_node.get_node_or_null("OurWorld")
 	var player := root_node.get_node_or_null("PlayerRig")
 	if world_node == null or wc == null or player == null:
-		printerr("[HEADLESS_VERIFY] FAIL: Missing PixelRealmWorld, WorldController, or PlayerRig")
+		printerr("[HEADLESS_VERIFY] FAIL: Missing OurWorld, WorldController, or PlayerRig")
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
@@ -105,23 +105,23 @@ func _init() -> void:
 	for i in range(15):
 		await process_frame
 
-	var saved_prmc := 0
+	var saved_egmc := 0
 	var sdir := DirAccess.open(save_dir)
 	if sdir != null:
 		sdir.list_dir_begin()
 		var f := sdir.get_next()
 		while f != "":
-			if not sdir.current_is_dir() and f.ends_with(".prmc"):
-				saved_prmc += 1
+			if not sdir.current_is_dir() and f.ends_with(".egmc"):
+				saved_egmc += 1
 			f = sdir.get_next()
 		sdir.list_dir_end()
 
 	_cleanup_dir(save_dir)
 
-	if saved_prmc < 1:
-		printerr("[HEADLESS_VERIFY] FAIL: Expected >= 1 .prmc file after save_all_dirty(), got %d" % saved_prmc)
+	if saved_egmc < 1:
+		printerr("[HEADLESS_VERIFY] FAIL: Expected >= 1 .egmc file after save_all_dirty(), got %d" % saved_egmc)
 		quit(1)
 		return
 
-	print("[HEADLESS_VERIFY] PASS (chunks=%d, verts=%d, companions=%d, saved_prmc=%d)" % [chunks, verts, companions.size(), saved_prmc])
+	print("[HEADLESS_VERIFY] PASS (chunks=%d, verts=%d, companions=%d, saved_egmc=%d)" % [chunks, verts, companions.size(), saved_egmc])
 	quit(0)

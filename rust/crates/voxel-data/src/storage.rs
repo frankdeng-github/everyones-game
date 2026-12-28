@@ -5,7 +5,7 @@ use std::path::Path;
 
 use thiserror::Error;
 
-const MAGIC: &[u8; 4] = b"PRMC";
+const MAGIC: &[u8; 4] = b"EGMC";
 const VERSION: u8 = 1;
 pub const CHUNK_VOLUME: usize = 16 * 16 * 16;
 
@@ -131,7 +131,7 @@ impl ChunkBinaryCodec {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let tmp_path = path.with_extension("prmc.tmp");
+        let tmp_path = path.with_extension("egmc.tmp");
         {
             let mut f = File::create(&tmp_path)?;
             f.write_all(&encoded)?;
@@ -152,7 +152,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn roundtrip_prmc_codec() {
+    fn roundtrip_egmc_codec() {
         let mut voxels = vec![0u16; CHUNK_VOLUME];
         for v in voxels.iter_mut().take(512) {
             *v = 3;

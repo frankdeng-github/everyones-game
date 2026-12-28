@@ -1,4 +1,4 @@
-# AGENTS.md — PixelRealm v0.1
+# AGENTS.md — Everyone's Game v0.1
 
 ## 1. Authoritative Verification Command
 Every code or data change must pass:
@@ -15,7 +15,7 @@ Which runs:
 - `voxel-core` must NEVER import `voxel-sim`, `voxel-gdext`, or `godot`.
 - `voxel-sim` must NEVER import `voxel-gdext` or `godot`.
 - `voxel-gdext` is the ONLY crate that imports `godot` (`godot = { version = "0.5.6", features = ["api-4-7"] }`).
-- `godot/scripts/` must NEVER implement simulation rules or chunk persistence; it calls `PixelRealmWorld` and listens to its signals.
+- `godot/scripts/` must NEVER implement simulation rules or chunk persistence; it calls `OurWorld` and listens to its signals.
 
 ## 3. Module Ownership
 See [docs/CONTRACT_OWNERSHIP.md](docs/CONTRACT_OWNERSHIP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

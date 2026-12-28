@@ -21,7 +21,7 @@ const RECIPES: Array[Dictionary] = [
 ]
 
 func _ready() -> void:
-	_world_node = get_node_or_null("../PixelRealmWorld")
+	_world_node = get_node_or_null("../OurWorld")
 	_build_ui()
 	_connect_signals()
 	call_deferred("_sync_initial_snapshot")

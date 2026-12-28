@@ -34,7 +34,7 @@ func _ready() -> void:
 	_setup_camera_rig()
 	_voxel_cursor = get_node_or_null("../VoxelCursor")
 	_build_cursor_wireframe()
-	_world_node = get_node_or_null("../PixelRealmWorld")
+	_world_node = get_node_or_null("../OurWorld")
 	if _world_node != null and _world_node.has_signal("snapshot_updated"):
 		_world_node.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

@@ -151,10 +151,13 @@ fn camp_beacon_spawns_companions_and_completes_gather_cycle() {
 }
 
 #[test]
-fn async_prmc_save_and_reload_round_trip() {
+fn async_egmc_save_and_reload_round_trip() {
     let reg = load_registry();
-    let temp_dir =
-        std::env::temp_dir().join(format!("pixelrealm_sim_test_{}_{}", std::process::id(), 42));
+    let temp_dir = std::env::temp_dir().join(format!(
+        "everyones_game_sim_test_{}_{}",
+        std::process::id(),
+        42
+    ));
     let _ = std::fs::remove_dir_all(&temp_dir);
 
     {
@@ -166,7 +169,7 @@ fn async_prmc_save_and_reload_round_trip() {
             item_key: "cobblestone".to_string(),
         });
         sim.tick(0.05);
-        // Give background storage thread a moment to flush PRMC file
+        // Give background storage thread a moment to flush EGMC file
         std::thread::sleep(Duration::from_millis(80));
     }
 
@@ -182,7 +185,7 @@ fn async_prmc_save_and_reload_round_trip() {
         }
         let chunk = sim2
             .get_chunk(ChunkPos::new(0, 0, 0))
-            .expect("chunk (0,0,0) should reload from PRMC");
+            .expect("chunk (0,0,0) should reload from EGMC");
         assert_eq!(chunk.get(3, 7, 4), reg.block_id("cobblestone").unwrap());
     }
 

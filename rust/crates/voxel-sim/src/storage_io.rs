@@ -71,7 +71,7 @@ impl Drop for StorageIo {
 }
 
 fn chunk_file_path(dir: &Path, pos: ChunkPos) -> PathBuf {
-    dir.join(format!("chunk_{}_{}_{}.prmc", pos.x, pos.y, pos.z))
+    dir.join(format!("chunk_{}_{}_{}.egmc", pos.x, pos.y, pos.z))
 }
 
 fn storage_loop(

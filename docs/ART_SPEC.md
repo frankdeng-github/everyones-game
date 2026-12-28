@@ -1,4 +1,4 @@
-# PixelRealm v0.1 Art Spec
+# Everyone's Game v0.1 Art Spec
 
 - **Block Textures**: 16x16 RGBA PNGs in `assets/textures/blocks/<name>.png`, crisp nearest-neighbor pixel art.
 - **Sprites**: 16x24 RGBA PNGs in `assets/sprites/` (`hero.png`, `companion.png`).

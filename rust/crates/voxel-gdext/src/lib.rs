@@ -3,9 +3,9 @@ mod world_node;
 
 use godot::prelude::*;
 
-pub use world_node::PixelRealmWorld;
+pub use world_node::OurWorld;
 
-struct PixelRealmExtension;
+struct EveryonesGameExtension;
 
 #[gdextension]
-unsafe impl ExtensionLibrary for PixelRealmExtension {}
+unsafe impl ExtensionLibrary for EveryonesGameExtension {}

@@ -1,4 +1,4 @@
-# PixelRealm v0.1 Contract Ownership
+# Everyone's Game v0.1 Contract Ownership
 
 | Phase / Role | Owned Paths | Forbidden Paths |
 |---|---|---|

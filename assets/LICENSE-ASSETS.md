@@ -1,9 +1,9 @@
-# PixelRealm Assets License
+# Everyone's Game Assets License
 
 All Rights Reserved.
 
 All artwork, pixel textures, sprites, audio, and visual assets in `assets/`
-are copyright (c) PixelRealm Founder / Maintainers.
+are copyright (c) Everyone's Game Founder / Maintainers.
 
 You may NOT redistribute, sell, or use these assets outside of running
-PixelRealm without explicit written permission from the copyright holder.
+Everyone's Game without explicit written permission from the copyright holder.

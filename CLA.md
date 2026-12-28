@@ -1,9 +1,9 @@
-# PixelRealm Contributor License Agreement (CLA)
+# Everyone's Game Contributor License Agreement (CLA)
 
 By submitting a contribution (code, data, documentation, or assets) to
-PixelRealm, you agree to the following terms:
+Everyone's Game, you agree to the following terms:
 
-1. **Copyright Grant**: You grant the PixelRealm Founder / Maintainer a
+1. **Copyright Grant**: You grant the Everyone's Game Founder / Maintainer a
    perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable
    copyright license to reproduce, prepare derivative works of, publicly
    display, publicly perform, sublicense, and distribute your contributions

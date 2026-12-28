@@ -78,7 +78,7 @@ func _build_texture_array() -> Texture2DArray:
 	return tex_array
 
 func _setup_world_node() -> void:
-	world_node = get_node_or_null("../PixelRealmWorld")
+	world_node = get_node_or_null("../OurWorld")
 	if world_node == null:
 		return
 	if world_node.has_signal("snapshot_updated"):
@@ -88,7 +88,7 @@ func _setup_world_node() -> void:
 	if world_node.has_method("set_chunk_material") and _terrain_material != null:
 		world_node.set_chunk_material(_terrain_material)
 
-	var env_save := OS.get_environment("PIXELREALM_SAVE_DIR")
+	var env_save := OS.get_environment("EVERYONES_GAME_SAVE_DIR")
 	var target_save := env_save if not env_save.is_empty() else save_dir
 	var is_default_headless := DisplayServer.get_name() == "headless" and env_save.is_empty() and save_dir == "user://saves/default"
 	if use_storage and not target_save.is_empty() and not is_default_headless and world_node.has_method("init_world_with_storage"):
@@ -154,7 +154,7 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 				_beacon_lights.erase(existing_key)
 
 func _on_sim_error(message: String) -> void:
-	push_warning("[PixelRealmSim] " + message)
+	push_warning("[OurWorldSim] " + message)
 
 func get_chunk_count() -> int:
 	if world_node != null and world_node.has_method("get_chunk_count"):

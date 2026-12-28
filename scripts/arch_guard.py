@@ -109,7 +109,7 @@ def check_repo(root: Path) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run PixelRealm architecture and asset guardrails.")
+    parser = argparse.ArgumentParser(description="Run Everyone's Game architecture and asset guardrails.")
     parser.add_argument("--root", type=Path, default=ROOT, help="Repository root")
     args = parser.parse_args()
 

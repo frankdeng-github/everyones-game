@@ -121,9 +121,9 @@ def sync_assets(source_dir: Path, root: Path, use_pixelfixer: bool = True) -> di
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync PNG and audio assets into PixelRealm assets/manifest.json.")
+    parser = argparse.ArgumentParser(description="Sync PNG and audio assets into Everyone's Game assets/manifest.json.")
     parser.add_argument("--source", required=True, type=Path, help="Source directory containing PNG/audio assets")
-    parser.add_argument("--root", type=Path, default=ROOT, help="Repository root (default: PixelRealm root)")
+    parser.add_argument("--root", type=Path, default=ROOT, help="Repository root (default: Everyone's Game root)")
     parser.add_argument("--no-pixelfixer", action="store_true", help="Disable pixelfixer grid repair")
     args = parser.parse_args()
 
