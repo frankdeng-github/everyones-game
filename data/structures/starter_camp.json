@@ -1,0 +1,42 @@
+{
+  "key": "starter_camp",
+  "name": "起始营地木屋",
+  "size": [5, 4, 5],
+  "anchor": [2, 0, 2],
+  "biomes": ["plains", "forest"],
+  "palette": {
+    "P": "planks",
+    "L": "oak_log",
+    "B": "camp_beacon"
+  },
+  "layers": [
+    [
+      "LPPPL",
+      "PPPPP",
+      "PPBPP",
+      "PPPPP",
+      "LPPPL"
+    ],
+    [
+      "L...L",
+      ".....",
+      ".....",
+      ".....",
+      "L...L"
+    ],
+    [
+      "L...L",
+      ".....",
+      ".....",
+      ".....",
+      "L...L"
+    ],
+    [
+      "LPPPL",
+      "PPPPP",
+      "PPPPP",
+      "PPPPP",
+      "LPPPL"
+    ]
+  ]
+}

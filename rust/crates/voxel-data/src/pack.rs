@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::registry::{DataError, GameDataRegistry};
 use crate::resource_id::ResourceId;
 use crate::tags::TagFileEntry;
-use crate::types::{BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef};
+use crate::types::{
+    BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, StructureDef, WorkbenchState, WorldPresetDef,
+};
 
 pub const SUPPORTED_PACK_FORMAT: u32 = 1;
 
@@ -33,6 +35,12 @@ impl DataPackLoader {
         let mut raw_item_tags = read_optional_tags(&base_dir.join("tags").join("items.json"))?;
         let mut raw_biome_tags = read_optional_tags(&base_dir.join("tags").join("biomes.json"))?;
         let mut raw_entity_tags = read_optional_tags(&base_dir.join("tags").join("entities.json"))?;
+
+        let mut structures = read_json_dir::<StructureDef>(&base_dir.join("structures"))?;
+        let mut maps = read_json_dir::<WorldPresetDef>(&base_dir.join("maps"))?;
+        let mut workbench =
+            read_optional_json::<WorkbenchState>(&base_dir.join("workbench.json"))?
+                .unwrap_or_default();
 
         for overlay in overlay_dirs {
             let manifest_path = overlay.join("pack.json");
@@ -84,14 +92,31 @@ impl DataPackLoader {
                 &overlay.join("tags").join("entities.json"),
                 &mut raw_entity_tags,
             )?;
+
+            let ov_structures = read_json_dir::<StructureDef>(&overlay.join("structures"))?;
+            if !ov_structures.is_empty() {
+                merge_by_key(&mut structures, ov_structures, |s| s.resource_id())?;
+            }
+            let ov_maps = read_json_dir::<WorldPresetDef>(&overlay.join("maps"))?;
+            if !ov_maps.is_empty() {
+                merge_by_key(&mut maps, ov_maps, |m| m.resource_id())?;
+            }
+            if let Some(ov_wb) =
+                read_optional_json::<WorkbenchState>(&overlay.join("workbench.json"))?
+            {
+                workbench = ov_wb;
+            }
         }
 
-        GameDataRegistry::from_raw(
+        GameDataRegistry::from_raw_v2(
             blocks,
             items,
             recipes,
             biomes,
             entities,
+            structures,
+            maps,
+            workbench.active_map,
             raw_block_tags,
             raw_item_tags,
             raw_biome_tags,
@@ -161,6 +186,26 @@ fn merge_tag_file(
         }
     }
     Ok(())
+}
+
+fn read_json_dir<T: serde::de::DeserializeOwned>(dir: &Path) -> Result<Vec<T>, DataError> {
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|source| DataError::Io {
+            path: dir.display().to_string(),
+            source,
+        })?
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("json"))
+        .collect();
+    paths.sort();
+    let mut out = Vec::with_capacity(paths.len());
+    for p in paths {
+        out.push(read_json(&p)?);
+    }
+    Ok(out)
 }
 
 fn read_optional_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, DataError> {

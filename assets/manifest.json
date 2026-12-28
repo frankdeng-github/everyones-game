@@ -129,6 +129,38 @@
         16,
         24
       ]
+    },
+    {
+      "name": "elder_npc",
+      "path": "assets/sprites/elder_npc.png",
+      "size": [
+        16,
+        24
+      ]
+    },
+    {
+      "name": "slime",
+      "path": "assets/sprites/slime.png",
+      "size": [
+        16,
+        24
+      ]
+    },
+    {
+      "name": "goblin",
+      "path": "assets/sprites/goblin.png",
+      "size": [
+        16,
+        24
+      ]
+    },
+    {
+      "name": "golem",
+      "path": "assets/sprites/golem.png",
+      "size": [
+        16,
+        24
+      ]
     }
   ]
 }

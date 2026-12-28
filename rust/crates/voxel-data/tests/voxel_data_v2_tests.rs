@@ -317,3 +317,26 @@ fn world_meta_and_data_fixer_migrations() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn m1_backward_compat_and_cross_ref_validation() {
+    let reg = GameDataRegistry::load_from_dir(&repo_data_dir()).unwrap();
+    assert_eq!(reg.entities.len(), 6);
+    assert_eq!(reg.structures.len(), 2);
+    assert_eq!(reg.maps.len(), 2);
+    let goblin = reg.entity_by_id("forest_goblin").unwrap();
+    assert_eq!(goblin.resolved_sprite(), "goblin");
+    assert!(reg.active_map_preset().is_some());
+
+    // Minimal legacy entity JSON without M1 fields must still deserialize
+    let minimal_entity: voxel_data::EntityDef = serde_json::from_value(json!({
+        "key": "player",
+        "name": "Hero",
+        "max_hp": 100.0,
+        "move_speed": 6.0,
+        "width": 0.6,
+        "height": 1.8
+    }))
+    .unwrap();
+    assert_eq!(minimal_entity.resolved_sprite(), "hero");
+}

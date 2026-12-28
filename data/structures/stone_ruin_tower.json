@@ -1,0 +1,56 @@
+{
+  "key": "stone_ruin_tower",
+  "name": "古代石塔遗迹",
+  "size": [5, 6, 5],
+  "anchor": [2, 0, 2],
+  "biomes": ["highlands"],
+  "palette": {
+    "S": "stone",
+    "C": "cobblestone",
+    "B": "camp_beacon"
+  },
+  "layers": [
+    [
+      "CCCCC",
+      "CSSSC",
+      "CSSSC",
+      "CSSSC",
+      "CCCCC"
+    ],
+    [
+      "C.C.C",
+      ".....",
+      "C...C",
+      ".....",
+      "C.C.C"
+    ],
+    [
+      "CCCCC",
+      "C...C",
+      "C...C",
+      "C...C",
+      "CCCCC"
+    ],
+    [
+      "C...C",
+      ".....",
+      ".....",
+      ".....",
+      "C...C"
+    ],
+    [
+      "CCCCC",
+      "CSSSC",
+      "CSBSC",
+      "CSSSC",
+      "CCCCC"
+    ],
+    [
+      "C.C.C",
+      ".....",
+      ".....",
+      ".....",
+      "C.C.C"
+    ]
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "key": "highland_ruins",
+  "name": "高地遗迹",
+  "description": "崎岖高地与古代石塔遗迹交错的挑战地图。",
+  "seed": 1337,
+  "spawn": [0, 28, 0],
+  "gen": {
+    "sea_level": 2,
+    "cave_threshold": 0.38,
+    "ore_threshold": 0.44,
+    "biome_scale": 0.01,
+    "terrain_scale": 0.025,
+    "tree_multiplier": 0.7,
+    "enable_caves": true,
+    "enable_trees": true,
+    "enable_structures": true
+  },
+  "enabled_biomes": ["highlands", "forest", "plains"],
+  "region_overrides": [],
+  "markers": [
+    {
+      "id": "spawn_1",
+      "kind": "player_spawn",
+      "label": "高地营地",
+      "x": 0,
+      "z": 0,
+      "count": 1,
+      "radius": 0,
+      "respawn_secs": 0
+    },
+    {
+      "id": "ruin_tower_1",
+      "kind": "structure",
+      "label": "古代石塔",
+      "x": 14,
+      "z": -12,
+      "structure_key": "stone_ruin_tower",
+      "count": 1,
+      "radius": 0,
+      "respawn_secs": 0
+    },
+    {
+      "id": "golem_nest_1",
+      "kind": "monster_nest",
+      "label": "石魔守卫点",
+      "x": 16,
+      "z": -10,
+      "entity_key": "stone_golem",
+      "count": 1,
+      "radius": 5,
+      "respawn_secs": 60
+    }
+  ]
+}

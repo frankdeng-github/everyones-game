@@ -1,10 +1,14 @@
 [
-  { "key": "dirt", "name": "Dirt", "max_stack": 64, "place_block": "dirt" },
-  { "key": "stone", "name": "Stone", "max_stack": 64, "place_block": "stone" },
-  { "key": "cobblestone", "name": "Cobblestone", "max_stack": 64, "place_block": "cobblestone" },
-  { "key": "oak_log", "name": "Oak Log", "max_stack": 64, "place_block": "oak_log" },
-  { "key": "planks", "name": "Oak Planks", "max_stack": 64, "place_block": "planks" },
-  { "key": "sand", "name": "Sand", "max_stack": 64, "place_block": "sand" },
-  { "key": "coal", "name": "Coal", "max_stack": 64, "place_block": null },
-  { "key": "camp_beacon", "name": "Camp Beacon", "max_stack": 16, "place_block": "camp_beacon" }
+  { "key": "dirt", "name": "Dirt", "max_stack": 64, "place_block": "dirt", "kind": "block" },
+  { "key": "stone", "name": "Stone", "max_stack": 64, "place_block": "stone", "kind": "block" },
+  { "key": "cobblestone", "name": "Cobblestone", "max_stack": 64, "place_block": "cobblestone", "kind": "block" },
+  { "key": "oak_log", "name": "Oak Log", "max_stack": 64, "place_block": "oak_log", "kind": "block" },
+  { "key": "planks", "name": "Oak Planks", "max_stack": 64, "place_block": "planks", "kind": "block" },
+  { "key": "sand", "name": "Sand", "max_stack": 64, "place_block": "sand", "kind": "block" },
+  { "key": "coal", "name": "Coal", "max_stack": 64, "place_block": null, "kind": "material" },
+  { "key": "camp_beacon", "name": "Camp Beacon", "max_stack": 16, "place_block": "camp_beacon", "kind": "block" },
+  { "key": "wood_sword", "name": "木剑", "max_stack": 1, "place_block": null, "kind": "weapon", "attack_damage": 12.0 },
+  { "key": "stone_sword", "name": "石剑", "max_stack": 1, "place_block": null, "kind": "weapon", "attack_damage": 18.0 },
+  { "key": "slime_gel", "name": "史莱姆凝胶", "max_stack": 64, "place_block": null, "kind": "material" },
+  { "key": "goblin_fang", "name": "哥布林尖牙", "max_stack": 64, "place_block": null, "kind": "material" }
 ]

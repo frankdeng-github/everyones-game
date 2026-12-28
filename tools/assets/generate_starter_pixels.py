@@ -181,6 +181,84 @@ def make_companion_sprite(out_path: Path) -> None:
     img.save(out_path)
 
 
+def make_elder_npc_sprite(out_path: Path) -> None:
+    img = Image.new("RGBA", (16, 24), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    outline = (36, 26, 24, 255)
+    hair = (224, 220, 214, 255)
+    skin = (238, 196, 158, 255)
+    robe = (148, 78, 52, 255)
+    robe_hi = (188, 112, 76, 255)
+    draw.rectangle([4, 1, 11, 9], fill=outline)
+    draw.rectangle([5, 2, 10, 4], fill=hair)
+    draw.rectangle([5, 5, 10, 8], fill=skin)
+    draw.point((6, 6), fill=outline)
+    draw.point((9, 6), fill=outline)
+    draw.rectangle([5, 8, 10, 11], fill=hair)  # beard
+    draw.rectangle([3, 10, 12, 20], fill=outline)
+    draw.rectangle([4, 11, 11, 19], fill=robe)
+    draw.rectangle([5, 12, 8, 16], fill=robe_hi)
+    draw.rectangle([4, 20, 6, 23], fill=(64, 46, 36, 255))
+    draw.rectangle([9, 20, 11, 23], fill=(64, 46, 36, 255))
+    img.save(out_path)
+
+
+def make_slime_sprite(out_path: Path) -> None:
+    img = Image.new("RGBA", (16, 24), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    outline = (24, 68, 42, 255)
+    body = (72, 196, 108, 255)
+    hi = (146, 238, 162, 255)
+    draw.rectangle([2, 11, 13, 21], fill=outline)
+    draw.rectangle([3, 10, 12, 11], fill=outline)
+    draw.rectangle([3, 12, 12, 20], fill=body)
+    draw.rectangle([4, 11, 11, 13], fill=body)
+    draw.rectangle([4, 13, 6, 15], fill=hi)
+    draw.point((5, 16), fill=(20, 28, 24, 255))
+    draw.point((10, 16), fill=(20, 28, 24, 255))
+    img.save(out_path)
+
+
+def make_goblin_sprite(out_path: Path) -> None:
+    img = Image.new("RGBA", (16, 24), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    outline = (28, 36, 22, 255)
+    skin = (98, 154, 68, 255)
+    tunic = (118, 82, 48, 255)
+    eye = (232, 68, 52, 255)
+    draw.rectangle([2, 4, 4, 6], fill=skin)  # left ear
+    draw.rectangle([11, 4, 13, 6], fill=skin)  # right ear
+    draw.rectangle([4, 3, 11, 9], fill=outline)
+    draw.rectangle([5, 4, 10, 8], fill=skin)
+    draw.point((6, 6), fill=eye)
+    draw.point((9, 6), fill=eye)
+    draw.rectangle([3, 10, 12, 18], fill=outline)
+    draw.rectangle([4, 11, 11, 17], fill=tunic)
+    draw.rectangle([4, 19, 6, 23], fill=outline)
+    draw.rectangle([9, 19, 11, 23], fill=outline)
+    img.save(out_path)
+
+
+def make_golem_sprite(out_path: Path) -> None:
+    img = Image.new("RGBA", (16, 24), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    outline = (38, 40, 46, 255)
+    stone = (122, 126, 136, 255)
+    moss = (86, 148, 72, 255)
+    core = (236, 172, 58, 255)
+    draw.rectangle([4, 1, 11, 7], fill=outline)
+    draw.rectangle([5, 2, 10, 6], fill=stone)
+    draw.point((6, 4), fill=core)
+    draw.point((9, 4), fill=core)
+    draw.rectangle([2, 8, 13, 18], fill=outline)
+    draw.rectangle([3, 9, 12, 17], fill=stone)
+    draw.rectangle([3, 9, 7, 11], fill=moss)
+    draw.rectangle([6, 12, 9, 14], fill=core)
+    draw.rectangle([3, 18, 6, 23], fill=outline)
+    draw.rectangle([9, 18, 12, 23], fill=outline)
+    img.save(out_path)
+
+
 def main() -> None:
     TEX_DIR.mkdir(parents=True, exist_ok=True)
     SPRITE_DIR.mkdir(parents=True, exist_ok=True)
@@ -201,12 +279,20 @@ def main() -> None:
 
     make_hero_sprite(SPRITE_DIR / "hero.png")
     make_companion_sprite(SPRITE_DIR / "companion.png")
+    make_elder_npc_sprite(SPRITE_DIR / "elder_npc.png")
+    make_slime_sprite(SPRITE_DIR / "slime.png")
+    make_goblin_sprite(SPRITE_DIR / "goblin.png")
+    make_golem_sprite(SPRITE_DIR / "golem.png")
 
     manifest = {
         "textures": textures,
         "sprites": [
             {"name": "hero", "path": "assets/sprites/hero.png", "size": [16, 24]},
             {"name": "companion", "path": "assets/sprites/companion.png", "size": [16, 24]},
+            {"name": "elder_npc", "path": "assets/sprites/elder_npc.png", "size": [16, 24]},
+            {"name": "slime", "path": "assets/sprites/slime.png", "size": [16, 24]},
+            {"name": "goblin", "path": "assets/sprites/goblin.png", "size": [16, 24]},
+            {"name": "golem", "path": "assets/sprites/golem.png", "size": [16, 24]},
         ],
     }
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

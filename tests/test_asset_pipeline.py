@@ -80,3 +80,41 @@ def test_sync_assets_invokes_pixelfixer_bin(tmp_path: Path, monkeypatch: pytest.
     assert marker.is_file()
     assert "process" in marker.read_text(encoding="utf-8")
     assert [t["name"] for t in manifest["textures"]] == ["tile"]
+
+
+def test_m1_entities_maps_structures_cross_refs() -> None:
+    manifest = json.loads((ROOT / "assets" / "manifest.json").read_text(encoding="utf-8"))
+    sprite_names = {s["name"]: s for s in manifest["sprites"]}
+    blocks = {b["key"] for b in json.loads((ROOT / "data" / "blocks.json").read_text(encoding="utf-8"))}
+    biomes = {b["key"] for b in json.loads((ROOT / "data" / "biomes.json").read_text(encoding="utf-8"))}
+    entities_list = json.loads((ROOT / "data" / "entities.json").read_text(encoding="utf-8"))
+    entities = {e["key"] for e in entities_list}
+
+    for ent in entities_list:
+        spr = ent.get("sprite") or ("hero" if ent["key"] == "player" else "companion" if ent["key"] == "pixel_companion" else ent["key"])
+        assert spr in sprite_names, f"entity {ent['key']} missing sprite {spr} in manifest.json"
+        assert (ROOT / sprite_names[spr]["path"]).is_file()
+
+    structures_dir = ROOT / "data" / "structures"
+    structure_keys = set()
+    for p in sorted(structures_dir.glob("*.json")):
+        st = json.loads(p.read_text(encoding="utf-8"))
+        structure_keys.add(st["key"])
+        for blk_key in st["palette"].values():
+            assert blk_key in blocks, f"structure {st['key']} references unknown block {blk_key}"
+
+    maps_dir = ROOT / "data" / "maps"
+    map_keys = set()
+    for p in sorted(maps_dir.glob("*.json")):
+        mp = json.loads(p.read_text(encoding="utf-8"))
+        map_keys.add(mp["key"])
+        for b in mp.get("enabled_biomes", []):
+            assert b in biomes
+        for mk in mp.get("markers", []):
+            if mk.get("entity_key"):
+                assert mk["entity_key"] in entities
+            if mk.get("structure_key"):
+                assert mk["structure_key"] in structure_keys
+
+    wb = json.loads((ROOT / "data" / "workbench.json").read_text(encoding="utf-8"))
+    assert wb["active_map"] in map_keys

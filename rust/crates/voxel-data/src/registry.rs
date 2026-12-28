@@ -6,7 +6,9 @@ use thiserror::Error;
 use crate::pack::DataPackLoader;
 use crate::resource_id::ResourceId;
 use crate::tags::{resolve_kind, TagKind, TagRegistry};
-use crate::types::{BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, RecipeIngredient};
+use crate::types::{
+    BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, RecipeIngredient, StructureDef, WorldPresetDef,
+};
 
 #[derive(Debug, Error)]
 pub enum DataError {
@@ -34,6 +36,8 @@ pub enum DataError {
     CyclicTag { kind: &'static str, tag: String },
     #[error("Unsupported data pack format version {version} in {path}")]
     UnsupportedPackVersion { path: String, version: u32 },
+    #[error("Invalid structure '{key}': {reason}")]
+    InvalidStructure { key: String, reason: String },
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +62,11 @@ pub struct GameDataRegistry {
     pub entity_by_key: HashMap<String, usize>,
     pub entity_ids: Vec<ResourceId>,
     pub entity_by_rid: HashMap<ResourceId, usize>,
+    pub structures: Vec<StructureDef>,
+    pub structure_by_key: HashMap<String, usize>,
+    pub maps: Vec<WorldPresetDef>,
+    pub map_by_key: HashMap<String, usize>,
+    pub active_map: String,
     pub tags: TagRegistry,
     pub texture_layers: Vec<String>,
     pub texture_layer_by_name: HashMap<String, u16>,
@@ -72,13 +81,44 @@ impl GameDataRegistry {
         DataPackLoader::load(base_dir, overlay_dirs)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code, clippy::too_many_arguments)]
     pub(crate) fn from_raw(
         blocks: Vec<BlockDef>,
         items: Vec<ItemDef>,
         recipes: Vec<RecipeDef>,
         biomes: Vec<BiomeDef>,
         entities: Vec<EntityDef>,
+        raw_block_tags: HashMap<ResourceId, Vec<String>>,
+        raw_item_tags: HashMap<ResourceId, Vec<String>>,
+        raw_biome_tags: HashMap<ResourceId, Vec<String>>,
+        raw_entity_tags: HashMap<ResourceId, Vec<String>>,
+    ) -> Result<Self, DataError> {
+        Self::from_raw_v2(
+            blocks,
+            items,
+            recipes,
+            biomes,
+            entities,
+            Vec::new(),
+            Vec::new(),
+            "sunlit_grove".to_string(),
+            raw_block_tags,
+            raw_item_tags,
+            raw_biome_tags,
+            raw_entity_tags,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_raw_v2(
+        blocks: Vec<BlockDef>,
+        items: Vec<ItemDef>,
+        recipes: Vec<RecipeDef>,
+        biomes: Vec<BiomeDef>,
+        entities: Vec<EntityDef>,
+        structures: Vec<StructureDef>,
+        maps: Vec<WorldPresetDef>,
+        active_map: String,
         raw_block_tags: HashMap<ResourceId, Vec<String>>,
         raw_item_tags: HashMap<ResourceId, Vec<String>>,
         raw_biome_tags: HashMap<ResourceId, Vec<String>>,
@@ -204,6 +244,151 @@ impl GameDataRegistry {
             entity_by_key.insert(rid.short_key().to_string(), idx);
             valid_entity_rids.insert(rid.clone());
             entity_ids.push(rid);
+
+            for drop in &e.drops {
+                let drop_rid = ResourceId::parse(&drop.item)?;
+                if !item_by_rid.contains_key(&drop_rid) {
+                    return Err(DataError::MissingReference {
+                        from: format!("entity:{}", e.key),
+                        target: format!("item:{}", drop.item),
+                    });
+                }
+            }
+            if let Some(rules) = &e.spawn_rules {
+                for bkey in &rules.biomes {
+                    let b_rid = ResourceId::parse(bkey)?;
+                    if !biome_by_rid.contains_key(&b_rid) {
+                        return Err(DataError::MissingReference {
+                            from: format!("entity:{}", e.key),
+                            target: format!("biome:{bkey}"),
+                        });
+                    }
+                }
+            }
+        }
+
+        let mut structure_by_key = HashMap::with_capacity(structures.len());
+        let mut valid_structure_rids = HashSet::with_capacity(structures.len());
+        for (idx, st) in structures.iter().enumerate() {
+            let rid = st.resource_id()?;
+            if !valid_structure_rids.insert(rid.clone()) {
+                return Err(DataError::DuplicateKey {
+                    kind: "structures",
+                    key: rid.to_string(),
+                });
+            }
+            let [w, h, d] = st.size;
+            if w == 0 || h == 0 || d == 0 || w > 32 || h > 32 || d > 32 {
+                return Err(DataError::InvalidStructure {
+                    key: st.key.clone(),
+                    reason: format!("size {:?} must be 1..=32 on each axis", st.size),
+                });
+            }
+            if st.layers.len() != h as usize {
+                return Err(DataError::InvalidStructure {
+                    key: st.key.clone(),
+                    reason: format!("expected {} Y layers, got {}", h, st.layers.len()),
+                });
+            }
+            for (y, layer) in st.layers.iter().enumerate() {
+                if layer.len() != d as usize {
+                    return Err(DataError::InvalidStructure {
+                        key: st.key.clone(),
+                        reason: format!("layer {y} expected {d} rows, got {}", layer.len()),
+                    });
+                }
+                for (z, row) in layer.iter().enumerate() {
+                    if row.chars().count() != w as usize {
+                        return Err(DataError::InvalidStructure {
+                            key: st.key.clone(),
+                            reason: format!(
+                                "layer {y} row {z} expected {w} chars, got {}",
+                                row.chars().count()
+                            ),
+                        });
+                    }
+                }
+            }
+            for (sym, blk_key) in &st.palette {
+                if sym.chars().count() != 1 {
+                    return Err(DataError::InvalidStructure {
+                        key: st.key.clone(),
+                        reason: format!("palette key '{sym}' must be a single character"),
+                    });
+                }
+                let blk_rid = ResourceId::parse(blk_key)?;
+                if !block_by_rid.contains_key(&blk_rid) {
+                    return Err(DataError::MissingReference {
+                        from: format!("structure:{}", st.key),
+                        target: format!("block:{blk_key}"),
+                    });
+                }
+            }
+            for bkey in &st.biomes {
+                let b_rid = ResourceId::parse(bkey)?;
+                if !biome_by_rid.contains_key(&b_rid) {
+                    return Err(DataError::MissingReference {
+                        from: format!("structure:{}", st.key),
+                        target: format!("biome:{bkey}"),
+                    });
+                }
+            }
+            structure_by_key.insert(st.key.clone(), idx);
+            structure_by_key.insert(rid.short_key().to_string(), idx);
+        }
+
+        let mut map_by_key = HashMap::with_capacity(maps.len());
+        let mut valid_map_rids = HashSet::with_capacity(maps.len());
+        for (idx, m) in maps.iter().enumerate() {
+            let rid = m.resource_id()?;
+            if !valid_map_rids.insert(rid.clone()) {
+                return Err(DataError::DuplicateKey {
+                    kind: "maps",
+                    key: rid.to_string(),
+                });
+            }
+            for bkey in &m.enabled_biomes {
+                let b_rid = ResourceId::parse(bkey)?;
+                if !biome_by_rid.contains_key(&b_rid) {
+                    return Err(DataError::MissingReference {
+                        from: format!("map:{}", m.key),
+                        target: format!("biome:{bkey}"),
+                    });
+                }
+            }
+            for ov in &m.region_overrides {
+                if let Some(bkey) = &ov.biome {
+                    let b_rid = ResourceId::parse(bkey)?;
+                    if !biome_by_rid.contains_key(&b_rid) {
+                        return Err(DataError::MissingReference {
+                            from: format!("map:{}/region:{}", m.key, ov.id),
+                            target: format!("biome:{bkey}"),
+                        });
+                    }
+                }
+            }
+            for mk in &m.markers {
+                if let Some(ekey) = &mk.entity_key {
+                    let e_rid = ResourceId::parse(ekey)?;
+                    if !entity_by_rid.contains_key(&e_rid) {
+                        return Err(DataError::MissingReference {
+                            from: format!("map:{}/marker:{}", m.key, mk.id),
+                            target: format!("entity:{ekey}"),
+                        });
+                    }
+                }
+                if let Some(skey) = &mk.structure_key {
+                    let s_rid = ResourceId::parse(skey)?;
+                    if !valid_structure_rids.contains(&s_rid) {
+                        return Err(DataError::MissingReference {
+                            from: format!("map:{}/marker:{}", m.key, mk.id),
+                            target: format!("structure:{skey}"),
+                        });
+                    }
+                }
+            }
+            map_by_key.insert(m.key.clone(), idx);
+            map_by_key.insert(rid.short_key().to_string(), idx);
         }
 
         let tags = TagRegistry::from_resolved(
@@ -284,6 +469,11 @@ impl GameDataRegistry {
             entity_by_key,
             entity_ids,
             entity_by_rid,
+            structures,
+            structure_by_key,
+            maps,
+            map_by_key,
+            active_map,
             tags,
             texture_layers,
             texture_layer_by_name,
@@ -335,6 +525,41 @@ impl GameDataRegistry {
             .and_then(|idx| self.recipes.get(idx))
     }
 
+    pub fn entity_by_id(&self, key: &str) -> Option<&EntityDef> {
+        if let Some(&idx) = self.entity_by_key.get(key) {
+            return self.entities.get(idx);
+        }
+        ResourceId::parse(key)
+            .ok()
+            .and_then(|rid| self.entity_by_rid.get(&rid).copied())
+            .and_then(|idx| self.entities.get(idx))
+    }
+
+    pub fn biome_by_id(&self, key: &str) -> Option<&BiomeDef> {
+        if let Some(&idx) = self.biome_by_key.get(key) {
+            return self.biomes.get(idx);
+        }
+        ResourceId::parse(key)
+            .ok()
+            .and_then(|rid| self.biome_by_rid.get(&rid).copied())
+            .and_then(|idx| self.biomes.get(idx))
+    }
+
+    pub fn structure_by_id(&self, key: &str) -> Option<&StructureDef> {
+        self.structure_by_key
+            .get(key)
+            .and_then(|&idx| self.structures.get(idx))
+    }
+
+    pub fn map_by_id(&self, key: &str) -> Option<&WorldPresetDef> {
+        self.map_by_key.get(key).and_then(|&idx| self.maps.get(idx))
+    }
+
+    pub fn active_map_preset(&self) -> Option<&WorldPresetDef> {
+        self.map_by_id(&self.active_map)
+            .or_else(|| self.maps.first())
+    }
+
     pub fn ingredient_matches(&self, ing: &RecipeIngredient, item_key_or_rid: &str) -> bool {
         let Ok(candidate) = ResourceId::parse(item_key_or_rid) else {
             return false;
@@ -366,9 +591,12 @@ mod tests {
         assert_eq!(reg.block_id("air"), Some(0));
         assert_eq!(reg.block_id("everyones_game:air"), Some(0));
         assert_eq!(reg.block_id("camp_beacon"), Some(11));
-        assert_eq!(reg.recipes.len(), 3);
+        assert_eq!(reg.recipes.len(), 5);
         assert_eq!(reg.biomes.len(), 4);
-        assert_eq!(reg.entities.len(), 2);
+        assert_eq!(reg.entities.len(), 6);
+        assert_eq!(reg.structures.len(), 2);
+        assert_eq!(reg.maps.len(), 2);
+        assert_eq!(reg.active_map, "sunlit_grove");
         assert!(!reg.texture_layers.is_empty());
         assert!(reg.tags.tag_count(TagKind::Block) >= 4);
         assert!(reg.tags.tag_count(TagKind::Item) >= 3);

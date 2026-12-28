@@ -22,5 +22,23 @@
       { "item": "coal", "count": 1 }
     ],
     "output": { "item": "stone", "count": 2 }
+  },
+  {
+    "key": "craft_wood_sword",
+    "name": "制作木剑",
+    "inputs": [
+      { "item": "planks", "count": 2 },
+      { "item": "oak_log", "count": 1 }
+    ],
+    "output": { "item": "wood_sword", "count": 1 }
+  },
+  {
+    "key": "craft_stone_sword",
+    "name": "制作石剑",
+    "inputs": [
+      { "item": "cobblestone", "count": 2 },
+      { "item": "oak_log", "count": 1 }
+    ],
+    "output": { "item": "stone_sword", "count": 1 }
   }
 ]
