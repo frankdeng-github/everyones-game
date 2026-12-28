@@ -1,0 +1,134 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/auth"
+	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/config"
+	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/protocol"
+	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/registry"
+)
+
+func TestHTTPControlPlaneE2E(t *testing.T) {
+	cfg := config.Config{
+		ListenAddr:    "127.0.0.1:0",
+		SigningSecret: []byte("test-signing-secret-32-bytes-ok!"),
+		NodeAuthToken: "node-secret-xyz",
+		HeartbeatTTL:  15 * time.Second,
+		SessionTTL:    time.Hour,
+		JoinTicketTTL: time.Minute,
+	}
+	store := registry.NewStore(nil)
+	tokens := auth.NewTokenService(cfg.SigningSecret, nil)
+	srv := NewServer(cfg, store, tokens, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Healthz
+	resp, err := http.Get(ts.URL + "/healthz")
+	if err != nil {
+		t.Fatalf("healthz: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("healthz status = %d", resp.StatusCode)
+	}
+
+	// 2. Guest auth (host + guest2)
+	hostAuth := postJSON[protocol.GuestAuthResponse](t, ts.URL+"/api/v1/auth/guest", "", protocol.GuestAuthRequest{DisplayName: "Host"}, http.StatusOK)
+	guest2Auth := postJSON[protocol.GuestAuthResponse](t, ts.URL+"/api/v1/auth/guest", "", protocol.GuestAuthRequest{DisplayName: "Guest2"}, http.StatusOK)
+
+	// 3. Node register (unauthorized without token, succeeds with token)
+	_ = postJSON[protocol.ErrorResponse](t, ts.URL+"/api/v1/nodes/register", "", protocol.RegisterNodeRequest{
+		ID:              "rust-node-1",
+		PublicAddr:      "127.0.0.1:25565",
+		ProtocolVersion: protocol.ProtocolVersion,
+		MaxRooms:        8,
+		MaxPlayers:      64,
+	}, http.StatusUnauthorized)
+
+	_ = postJSON[protocol.NodeInfo](t, ts.URL+"/api/v1/nodes/register", cfg.NodeAuthToken, protocol.RegisterNodeRequest{
+		ID:              "rust-node-1",
+		PublicAddr:      "127.0.0.1:25565",
+		ProtocolVersion: protocol.ProtocolVersion,
+		MaxRooms:        8,
+		MaxPlayers:      64,
+	}, http.StatusOK)
+
+	// 4. Create room (MaxPlayers = 1 to test capacity)
+	room := postJSON[protocol.RoomInfo](t, ts.URL+"/api/v1/rooms", hostAuth.SessionToken, protocol.CreateRoomRequest{
+		Name:       "OurWorld",
+		Seed:       42,
+		MaxPlayers: 1,
+	}, http.StatusCreated)
+
+	// 5. Host joins & Rust node verifies ticket
+	ticket := postJSON[protocol.JoinTicketResponse](t, ts.URL+"/api/v1/rooms/"+room.ID+"/join", hostAuth.SessionToken, protocol.JoinRoomRequest{}, http.StatusOK)
+	verified := postJSON[protocol.VerifyTicketResponse](t, ts.URL+"/api/v1/tickets/verify", cfg.NodeAuthToken, protocol.VerifyTicketRequest{
+		JoinToken:      ticket.JoinToken,
+		ExpectedRoomID: room.ID,
+	}, http.StatusOK)
+	if !verified.Valid || verified.PlayerID != hostAuth.PlayerID || verified.Role != "host" {
+		t.Fatalf("unexpected verify response: %+v", verified)
+	}
+
+	// 6. Guest2 cannot join full room (409)
+	_ = postJSON[protocol.ErrorResponse](t, ts.URL+"/api/v1/rooms/"+room.ID+"/join", guest2Auth.SessionToken, protocol.JoinRoomRequest{}, http.StatusConflict)
+
+	// 7. Non-host cannot delete room (403), host can delete (200)
+	reqDelFail, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/v1/rooms/"+room.ID, nil)
+	reqDelFail.Header.Set("Authorization", "Bearer "+guest2Auth.SessionToken)
+	resDelFail, err := http.DefaultClient.Do(reqDelFail)
+	if err != nil {
+		t.Fatalf("delete fail req: %v", err)
+	}
+	_ = resDelFail.Body.Close()
+	if resDelFail.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", resDelFail.StatusCode)
+	}
+
+	reqDelOK, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/v1/rooms/"+room.ID, nil)
+	reqDelOK.Header.Set("Authorization", "Bearer "+hostAuth.SessionToken)
+	resDelOK, err := http.DefaultClient.Do(reqDelOK)
+	if err != nil {
+		t.Fatalf("delete ok req: %v", err)
+	}
+	_ = resDelOK.Body.Close()
+	if resDelOK.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resDelOK.StatusCode)
+	}
+}
+
+func postJSON[T any](t *testing.T, url, bearer string, body any, wantStatus int) T {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("new req: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do %s: %v", url, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != wantStatus {
+		t.Fatalf("%s status = %d, want %d", url, resp.StatusCode, wantStatus)
+	}
+	var out T
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode %s: %v", url, err)
+	}
+	return out
+}
