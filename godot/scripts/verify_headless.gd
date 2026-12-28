@@ -66,6 +66,36 @@ func _init() -> void:
 		quit(1)
 		return
 
+	# Assert active_map == "sunlit_grove" in data/workbench.json
+	var wb_file := FileAccess.open("res://../data/workbench.json", FileAccess.READ)
+	var wb_parsed = JSON.parse_string(wb_file.get_as_text()) if wb_file != null else null
+	if typeof(wb_parsed) != TYPE_DICTIONARY or str(wb_parsed.get("active_map", "")) != "sunlit_grove":
+		printerr("[HEADLESS_VERIFY] FAIL: expected active_map == sunlit_grove")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# Verify starter_camp structure blocks exist near (-6, 19, -6)
+	var camp_hit: Dictionary = {}
+	for i in range(120):
+		camp_hit = world_node.raycast_voxel(-5.5, 30.0, -5.5, 0.0, -1.0, 0.0, 20.0)
+		if camp_hit.get("hit", false) and int(camp_hit.get("y", 0)) >= 19:
+			break
+		await process_frame
+	if not camp_hit.get("hit", false) or int(camp_hit.get("y", 0)) < 19:
+		printerr("[HEADLESS_VERIFY] FAIL: starter_camp blocks not found near (-6, 19, -6): %s" % str(camp_hit))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# Verify /place_structure starter_camp 10 20 10 returns ok == true
+	var place_res = JSON.parse_string(world_node.execute_command("/place_structure starter_camp 10 20 10"))
+	if typeof(place_res) != TYPE_DICTIONARY or not place_res.get("ok", false):
+		printerr("[HEADLESS_VERIFY] FAIL: /place_structure starter_camp 10 20 10 failed: %s" % str(place_res))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
 	if not player.hotbar_items.has("camp_beacon") or player.hotbar_items.has("<null>"):
 		printerr("[HEADLESS_VERIFY] FAIL: hotbar_items not synced cleanly: %s" % str(player.hotbar_items))
 		_cleanup_dir(save_dir)
@@ -115,6 +145,122 @@ func _init() -> void:
 	var planks_after := _count_item(parsed_after, "planks")
 	if planks_after != planks_before + 8:
 		printerr("[HEADLESS_VERIFY] FAIL: expected planks=%d, got %d" % [planks_before + 8, planks_after])
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# M3 E2E: /summon stone_golem, /give stone_sword, player_attack -> cobblestone drop
+	var cobble_before := _count_item(parsed_after, "cobblestone")
+	var summon_golem = JSON.parse_string(world_node.execute_command("/summon stone_golem 3 20 3"))
+	if typeof(summon_golem) != TYPE_DICTIONARY or not summon_golem.get("ok", false):
+		printerr("[HEADLESS_VERIFY] FAIL: /summon stone_golem failed: %s" % str(summon_golem))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	for i in range(5):
+		await process_frame
+
+	var snap_golem = JSON.parse_string(world_node.get_snapshot_json())
+	var golem_id: int = -1
+	var golem_pos := Vector3(3.0, 20.0, 3.0)
+	for ent in snap_golem.get("entities", []):
+		if typeof(ent) == TYPE_DICTIONARY and str(ent.get("entity_key", "")) == "stone_golem":
+			golem_id = int(ent.get("id", -1))
+			golem_pos = Vector3(float(ent.get("x", 3.0)), float(ent.get("y", 20.0)), float(ent.get("z", 3.0)))
+			break
+	if golem_id < 0:
+		printerr("[HEADLESS_VERIFY] FAIL: stone_golem not found in snapshot entities")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	var give_sword = JSON.parse_string(world_node.execute_command("/give stone_sword 1"))
+	if typeof(give_sword) != TYPE_DICTIONARY or not give_sword.get("ok", false):
+		printerr("[HEADLESS_VERIFY] FAIL: /give stone_sword 1 failed")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	for i in range(5):
+		await process_frame
+
+	var sword_slot: int = player.hotbar_items.find("stone_sword")
+	if sword_slot >= 0:
+		player.selected_hotbar_index = sword_slot
+
+	# Move player near stone_golem and attack until defeated
+	var p_pos: Vector3 = player.global_position
+	var aim_dir := (golem_pos - p_pos).normalized()
+	if aim_dir.length_squared() < 0.01:
+		aim_dir = Vector3(0.0, 0.0, 1.0)
+	var golem_defeated := false
+	for attempt in range(25):
+		var origin := Vector3(golem_pos.x - aim_dir.x * 1.5, golem_pos.y + 0.8, golem_pos.z - aim_dir.z * 1.5)
+		var dir := (Vector3(golem_pos.x, golem_pos.y + 0.8, golem_pos.z) - origin).normalized()
+		world_node.send_command_json(JSON.stringify({
+			"type": "player_attack",
+			"origin": [origin.x, origin.y, origin.z],
+			"dir": [dir.x, dir.y, dir.z],
+			"max_dist": 4.5,
+		}))
+		for f in range(8):
+			await process_frame
+		var s_chk = JSON.parse_string(world_node.get_snapshot_json())
+		var still_alive := false
+		for ent in s_chk.get("entities", []):
+			if typeof(ent) == TYPE_DICTIONARY and int(ent.get("id", -1)) == golem_id:
+				still_alive = true
+				golem_pos = Vector3(float(ent.get("x", golem_pos.x)), float(ent.get("y", golem_pos.y)), float(ent.get("z", golem_pos.z)))
+				break
+		if not still_alive:
+			golem_defeated = true
+			break
+
+	if not golem_defeated:
+		printerr("[HEADLESS_VERIFY] FAIL: stone_golem was not defeated")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	var snap_after_kill = JSON.parse_string(world_node.get_snapshot_json())
+	var cobble_after := _count_item(snap_after_kill, "cobblestone")
+	if cobble_after <= cobble_before:
+		printerr("[HEADLESS_VERIFY] FAIL: expected cobblestone > %d after stone_golem kill, got %d" % [cobble_before, cobble_after])
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# M3 E2E: village_elder interact_entity -> active_dialogue
+	var elder_id: int = -1
+	for ent in snap_after_kill.get("entities", []):
+		if typeof(ent) == TYPE_DICTIONARY and str(ent.get("entity_key", "")) == "village_elder":
+			elder_id = int(ent.get("id", -1))
+			break
+	if elder_id < 0:
+		world_node.execute_command("/summon village_elder 5 20 5")
+		for i in range(5):
+			await process_frame
+		var snap_elder = JSON.parse_string(world_node.get_snapshot_json())
+		for ent in snap_elder.get("entities", []):
+			if typeof(ent) == TYPE_DICTIONARY and str(ent.get("entity_key", "")) == "village_elder":
+				elder_id = int(ent.get("id", -1))
+				break
+	if elder_id < 0:
+		printerr("[HEADLESS_VERIFY] FAIL: village_elder not found")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	player.global_position = Vector3(4.0, 19.0, 2.0)
+	world_node.send_command_json(JSON.stringify({"type": "set_player_pos", "x": 4.0, "y": 19.0, "z": 2.0}))
+	for i in range(3):
+		await process_frame
+	world_node.send_command_json(JSON.stringify({"type": "interact_entity", "entity_id": elder_id}))
+	for i in range(5):
+		await process_frame
+	var snap_dlg = JSON.parse_string(world_node.get_snapshot_json())
+	var dlg = snap_dlg.get("active_dialogue", null)
+	if typeof(dlg) != TYPE_DICTIONARY or str(dlg.get("speaker", "")).is_empty() or dlg.get("lines", []).is_empty():
+		printerr("[HEADLESS_VERIFY] FAIL: expected active_dialogue with speaker and lines, got %s" % str(dlg))
 		_cleanup_dir(save_dir)
 		quit(1)
 		return

@@ -210,3 +210,391 @@ fn async_egr_region_and_world_meta_round_trip() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn preset_seed_spawn_and_world_meta_round_trip() {
+    let reg = load_registry();
+    let Some(first_preset) = reg.maps.first().cloned() else {
+        panic!("expected at least one map preset in data/maps");
+    };
+
+    let save_dir = std::env::temp_dir().join(format!(
+        "eg_preset_roundtrip_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&save_dir);
+
+    {
+        let (_client_rx, server_tx) = LocalTransport::pair();
+        let mut server = IntegratedServer::new_with_preset(
+            9999,
+            Arc::clone(&reg),
+            None,
+            Some(first_preset.key.clone()),
+            Some(save_dir.clone()),
+            Box::new(server_tx),
+        );
+        assert_eq!(server.seed, first_preset.seed);
+        assert_eq!(server.snapshot().active_map, first_preset.key);
+        assert!((server.player_pos[0] - (first_preset.spawn[0] as f32 + 0.5)).abs() < 0.01);
+        assert!((server.player_pos[2] - (first_preset.spawn[2] as f32 + 0.5)).abs() < 0.01);
+
+        let preset_res = server.execute_command_direct("/preset");
+        assert!(preset_res.ok);
+        assert!(preset_res.message.contains(&first_preset.key));
+
+        server.flush_all_dirty_to_storage();
+    }
+
+    let (_client_rx2, server_tx2) = LocalTransport::pair();
+    let reloaded = IntegratedServer::new_with_preset(
+        1,
+        Arc::clone(&reg),
+        None,
+        None,
+        Some(save_dir.clone()),
+        Box::new(server_tx2),
+    );
+    assert_eq!(reloaded.seed, first_preset.seed);
+    assert_eq!(reloaded.snapshot().active_map, first_preset.key);
+
+    let _ = std::fs::remove_dir_all(&save_dir);
+}
+
+#[test]
+fn place_structure_places_blocks_and_emits_deltas() {
+    let reg = load_registry();
+    let Some(first_struct) = reg.structures.first().cloned() else {
+        panic!("expected at least one structure in data/structures");
+    };
+
+    let (client_rx, server_tx) = LocalTransport::pair();
+    let mut server = IntegratedServer::new(1234, Arc::clone(&reg), Box::new(server_tx));
+    let res =
+        server.execute_command_direct(&format!("/place_structure {} 4 20 4", first_struct.key));
+    assert!(res.ok, "place_structure failed: {}", res.message);
+
+    let mut delta_count = 0usize;
+    while let Some(pkt) = client_rx.try_recv() {
+        if matches!(pkt, ServerPacket::BlockDelta { .. }) {
+            delta_count += 1;
+        }
+    }
+    assert!(
+        delta_count > 0,
+        "expected BlockDelta packets from /place_structure"
+    );
+}
+
+#[test]
+fn save_structure_writes_json_and_reloads_when_supported() {
+    let reg = load_registry();
+    let data_dir = std::env::temp_dir().join(format!(
+        "eg_save_struct_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+
+    let (_client_rx, server_tx) = LocalTransport::pair();
+    let mut server = IntegratedServer::new_with_preset(
+        1234,
+        Arc::clone(&reg),
+        Some(data_dir.clone()),
+        None,
+        None,
+        Box::new(server_tx),
+    );
+    assert!(server.execute_command_direct("/setblock 1 20 1 stone").ok);
+    let res = server.execute_command_direct("/save_structure test_hut 1 20 1 2 21 2");
+    if res.ok {
+        let json_path = data_dir.join("structures").join("test_hut.json");
+        assert!(
+            json_path.exists(),
+            "expected structure json at {:?}",
+            json_path
+        );
+        let place_res = server.execute_command_direct("/place_structure test_hut 10 20 10");
+        assert!(
+            place_res.ok,
+            "place_structure failed: {}",
+            place_res.message
+        );
+    } else {
+        assert_eq!(res.message, "not implemented");
+    }
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn summon_command_spawns_entity_in_snapshot() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, reg, Box::new(server_tx));
+    client_tx.send(ClientPacket::Command(SimCommand::RunCommand {
+        line: "/summon meadow_slime 5.0 70.0 5.0".to_string(),
+    }));
+    srv.tick(0.05);
+    let snap = srv.snapshot();
+    assert!(
+        snap.entities.iter().any(|e| e.entity_key == "meadow_slime"),
+        "meadow_slime should appear in snapshot entities"
+    );
+}
+
+#[test]
+fn stone_sword_bonus_and_stone_golem_guaranteed_drop() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, reg.clone(), Box::new(server_tx));
+    client_tx.send(ClientPacket::Command(SimCommand::RunCommand {
+        line: "/give stone_sword 1".to_string(),
+    }));
+    srv.tick(0.05);
+
+    let snap = srv.snapshot();
+    let sword_slot = snap
+        .hotbar
+        .iter()
+        .position(|h| {
+            h.item_key
+                .as_deref()
+                .is_some_and(|k| k == "stone_sword" || k == "everyones_game:stone_sword")
+        })
+        .expect("stone_sword in hotbar");
+    client_tx.send(ClientPacket::Command(SimCommand::SelectHotbar {
+        slot: sword_slot,
+    }));
+
+    let px = srv.player_pos[0];
+    let py = srv.player_pos[1];
+    let pz = srv.player_pos[2];
+    client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+        entity_key: "stone_golem".to_string(),
+        x: px + 2.0,
+        y: py,
+        z: pz,
+    }));
+    srv.tick(0.05);
+
+    let mut killed = false;
+    let mut saw_loot_event = false;
+    for _ in 0..15 {
+        let s_before = srv.snapshot();
+        let golem_pos = s_before
+            .entities
+            .iter()
+            .find(|e| e.entity_key == "stone_golem")
+            .map(|e| [e.x - 1.0, e.y + 0.5, e.z])
+            .unwrap_or([px, py + 0.5, pz]);
+        client_tx.send(ClientPacket::Command(SimCommand::PlayerAttack {
+            origin: golem_pos,
+            dir: [1.0, 0.0, 0.0],
+            max_dist: 5.0,
+        }));
+        srv.tick(0.05);
+        let s = srv.snapshot();
+        if s.recent_combat_events
+            .iter()
+            .any(|e| e.kind == "entity_killed")
+        {
+            killed = true;
+        }
+        if s.recent_combat_events.iter().any(|e| e.kind == "loot_drop") {
+            saw_loot_event = true;
+        }
+        if killed {
+            break;
+        }
+    }
+    assert!(killed, "stone_golem should be killed");
+    assert!(saw_loot_event, "stone_golem should emit loot_drop event");
+
+    let golem_def = reg.entity_by_id("stone_golem").expect("stone_golem def");
+    let final_snap = srv.snapshot();
+    for drop in golem_def.drops.iter().filter(|d| d.chance >= 1.0) {
+        assert!(
+            final_snap.inventory.iter().any(|i| i.item_key == drop.item),
+            "guaranteed drop {} should be in player inventory",
+            drop.item
+        );
+    }
+}
+
+#[test]
+fn hostile_attack_respawns_player_keeping_inventory() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, reg, Box::new(server_tx));
+    client_tx.send(ClientPacket::Command(SimCommand::RunCommand {
+        line: "/give stone_sword 1".to_string(),
+    }));
+    srv.tick(0.05);
+    srv.player_hp = 1.0;
+
+    for _ in 0..30 {
+        srv.tick(0.05);
+        if srv.loaded_chunk_count() > 0 {
+            break;
+        }
+    }
+
+    let px = srv.player_pos[0];
+    let py = srv.player_pos[1];
+    let pz = srv.player_pos[2];
+    client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+        entity_key: "stone_golem".to_string(),
+        x: px + 0.5,
+        y: py,
+        z: pz,
+    }));
+
+    let mut respawned = false;
+    for _ in 0..40 {
+        srv.tick(0.05);
+        let s = srv.snapshot();
+        if s.recent_combat_events
+            .iter()
+            .any(|e| e.kind == "player_respawned")
+        {
+            respawned = true;
+            assert_eq!(s.player_hp, s.player_max_hp);
+            assert!(
+                s.inventory
+                    .iter()
+                    .any(|i| i.item_key == "stone_sword"
+                        || i.item_key == "everyones_game:stone_sword"),
+                "inventory should be preserved on respawn"
+            );
+            break;
+        }
+    }
+    assert!(
+        respawned,
+        "player should respawn after fatal hostile attack"
+    );
+}
+
+#[test]
+fn npc_dialogue_opens_and_clears_on_distance() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, reg, Box::new(server_tx));
+    let px = srv.player_pos[0];
+    let py = srv.player_pos[1];
+    let pz = srv.player_pos[2];
+
+    client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+        entity_key: "village_elder".to_string(),
+        x: px + 2.0,
+        y: py,
+        z: pz,
+    }));
+    srv.tick(0.05);
+    let npc_id = srv
+        .snapshot()
+        .entities
+        .iter()
+        .find(|e| e.entity_key == "village_elder")
+        .expect("village_elder spawned")
+        .id;
+
+    client_tx.send(ClientPacket::Command(SimCommand::InteractEntity {
+        entity_id: npc_id,
+    }));
+    srv.tick(0.05);
+    assert!(
+        srv.snapshot().active_dialogue.is_some(),
+        "active_dialogue should be set when interacting within 5.5 blocks"
+    );
+
+    client_tx.send(ClientPacket::Command(SimCommand::SetPlayerPos {
+        x: px + 20.0,
+        y: py,
+        z: pz,
+    }));
+    srv.tick(0.05);
+    assert!(
+        srv.snapshot().active_dialogue.is_none(),
+        "active_dialogue should clear when player moves > 8 blocks away"
+    );
+}
+
+#[test]
+fn save_and_reload_preserves_player_hp_and_entities() {
+    let dir = temp_dir("hp_entities_save");
+    let reg = load_registry();
+    {
+        let (client_tx, server_tx) = LocalTransport::pair();
+        let mut srv =
+            IntegratedServer::new_with_storage(42, reg.clone(), dir.clone(), Box::new(server_tx));
+        srv.player_hp = 55.0;
+        let px = srv.player_pos[0];
+        let py = srv.player_pos[1];
+        let pz = srv.player_pos[2];
+        client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+            entity_key: "meadow_slime".to_string(),
+            x: px + 3.0,
+            y: py,
+            z: pz,
+        }));
+        srv.tick(0.05);
+        client_tx.send(ClientPacket::Command(SimCommand::RunCommand {
+            line: "/save".to_string(),
+        }));
+        srv.tick(0.05);
+    }
+
+    let (_client_tx2, server_tx2) = LocalTransport::pair();
+    let srv2 = IntegratedServer::new_with_storage(42, reg, dir.clone(), Box::new(server_tx2));
+    let snap = srv2.snapshot();
+    assert!(
+        (snap.player_hp - 55.0).abs() < 0.01,
+        "player_hp should be restored"
+    );
+    assert!(
+        snap.entities.iter().any(|e| e.entity_key == "meadow_slime"),
+        "saved entities should be restored"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn twenty_four_entities_tick_under_five_ms() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, reg, Box::new(server_tx));
+    for _ in 0..20 {
+        srv.tick(0.05);
+    }
+    let px = srv.player_pos[0];
+    let py = srv.player_pos[1];
+    let pz = srv.player_pos[2];
+    for i in 0..24 {
+        client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+            entity_key: "meadow_slime".to_string(),
+            x: px + (i % 6) as f32 * 2.0,
+            y: py,
+            z: pz + (i / 6) as f32 * 2.0,
+        }));
+    }
+    srv.tick(0.05);
+    let start = std::time::Instant::now();
+    let ticks = 20;
+    for _ in 0..ticks {
+        srv.tick(0.05);
+    }
+    let avg_ms = start.elapsed().as_secs_f64() * 1000.0 / ticks as f64;
+    assert!(
+        avg_ms < 5.0,
+        "24-entity tick average {avg_ms:.3} ms/tick exceeded 5.0 ms/tick"
+    );
+}

@@ -162,3 +162,165 @@ fn preview_region_overrides_apply_biome_and_flatten() {
     assert_eq!(center.biome_index, target_biome_idx);
     assert_eq!(center.height, 25);
 }
+
+#[test]
+fn different_presets_produce_different_terrain_and_sea_levels() {
+    use voxel_data::{GameDataRegistry, WorldGenParams, WorldPresetDef};
+    use voxel_world::TerrainGenerator;
+
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data");
+    let registry = GameDataRegistry::load_from_dir(&data_dir).unwrap();
+    let preset_low = WorldPresetDef {
+        key: "low_sea".to_string(),
+        name: "Low Sea".to_string(),
+        description: String::new(),
+        seed: 77,
+        spawn: [0, 10, 0],
+        gen: WorldGenParams {
+            sea_level: -10,
+            enable_caves: false,
+            enable_trees: false,
+            enable_structures: false,
+            ..WorldGenParams::default()
+        },
+        enabled_biomes: vec!["plains".to_string()],
+        region_overrides: vec![],
+        markers: vec![],
+    };
+    let mut preset_high = preset_low.clone();
+    preset_high.key = "high_sea".to_string();
+    preset_high.gen.sea_level = 24;
+    preset_high.enabled_biomes = vec!["plains".to_string()];
+
+    let c_low = TerrainGenerator::generate_chunk_with_preset(
+        preset_low.seed,
+        ChunkPos::new(0, 1, 0),
+        &registry,
+        Some(&preset_low),
+    );
+    let c_high = TerrainGenerator::generate_chunk_with_preset(
+        preset_high.seed,
+        ChunkPos::new(0, 1, 0),
+        &registry,
+        Some(&preset_high),
+    );
+
+    let water_id = registry.block_id("water").unwrap();
+    let mut low_water = 0usize;
+    let mut high_water = 0usize;
+    let mut diffs = 0usize;
+    for x in 0..16 {
+        for y in 0..16 {
+            for z in 0..16 {
+                let a = c_low.get(x, y, z);
+                let b = c_high.get(x, y, z);
+                if a == water_id {
+                    low_water += 1;
+                }
+                if b == water_id {
+                    high_water += 1;
+                }
+                if a != b {
+                    diffs += 1;
+                }
+            }
+        }
+    }
+    assert!(diffs > 0);
+    assert!(high_water > low_water);
+}
+
+#[test]
+fn sunlit_grove_flattens_origin_and_stamps_starter_camp_across_negative_chunks() {
+    use voxel_data::GameDataRegistry;
+    use voxel_world::TerrainGenerator;
+
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data");
+    let registry = GameDataRegistry::load_from_dir(&data_dir).unwrap();
+    let sunlit = registry
+        .map_by_id("sunlit_grove")
+        .expect("sunlit_grove preset must exist");
+    let air_id = registry.block_id("air").unwrap();
+
+    // Chunk (0, 1, 0) covers x: 0..16, y: 16..32, z: 0..16
+    let c_origin = TerrainGenerator::generate_chunk_with_preset(
+        sunlit.seed,
+        ChunkPos::new(0, 1, 0),
+        &registry,
+        Some(sunlit),
+    );
+    // (0, 18, 0) is solid surface, (0, 19, 0) is air
+    assert_ne!(c_origin.get(0, 18 - 16, 0), air_id);
+    assert_eq!(c_origin.get(0, 19 - 16, 0), air_id);
+
+    // starter_camp is at (-6, 19, -6) which is in negative chunk (-1, 1, -1)
+    let starter_camp = registry
+        .structure_by_id("starter_camp")
+        .expect("starter_camp structure must exist");
+    let expected_writes = voxel_world::plan_structure_blocks(starter_camp, [-6, 19, -6], &registry);
+    assert!(!expected_writes.is_empty());
+
+    let c_neg = TerrainGenerator::generate_chunk_with_preset(
+        sunlit.seed,
+        ChunkPos::new(-1, 1, -1),
+        &registry,
+        Some(sunlit),
+    );
+    let mut verified = 0usize;
+    for w in expected_writes {
+        if (-16..0).contains(&w.x) && (16..32).contains(&w.y) && (-16..0).contains(&w.z) {
+            let lx = (w.x + 16) as usize;
+            let ly = (w.y - 16) as usize;
+            let lz = (w.z + 16) as usize;
+            assert_eq!(c_neg.get(lx, ly, lz), w.block_id);
+            verified += 1;
+        }
+    }
+    assert!(verified > 0);
+}
+
+#[test]
+fn extract_and_plan_structure_round_trip() {
+    use voxel_data::GameDataRegistry;
+
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data");
+    let registry = GameDataRegistry::load_from_dir(&data_dir).unwrap();
+    let air = registry.block_id("air").unwrap();
+    let stone = registry.block_id("stone").unwrap();
+    let oak_log = registry.block_id("oak_log").unwrap();
+
+    let extracted = voxel_world::extract_structure_from_voxels(
+        "mini_pillar",
+        "Mini Pillar",
+        [10, 5, 20],
+        [12, 7, 22],
+        &registry,
+        |x, y, z| {
+            if x == 11 && z == 21 {
+                oak_log
+            } else if y == 5 {
+                stone
+            } else {
+                air
+            }
+        },
+    )
+    .expect("extract should succeed");
+
+    assert_eq!(extracted.size, [3, 3, 3]);
+    assert_eq!(extracted.anchor, [1, 0, 1]);
+
+    let planned = voxel_world::plan_structure_blocks(&extracted, [11, 5, 21], &registry);
+    // 9 stone at y=5 (center is oak_log) + 2 oak_log at y=6,7 = 11 non-air blocks
+    assert_eq!(planned.len(), 11);
+    for w in planned {
+        let expected = if w.x == 11 && w.z == 21 {
+            oak_log
+        } else if w.y == 5 {
+            stone
+        } else {
+            air
+        };
+        assert_eq!(w.block_id, expected);
+    }
+}

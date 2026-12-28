@@ -5,6 +5,7 @@ pub mod noise;
 pub mod phys;
 pub mod preview;
 pub mod raycast;
+pub mod structure;
 pub mod terrain;
 
 pub use chunk::{BlockId, ChunkData, ChunkLight};
@@ -16,4 +17,5 @@ pub use dimension::{DimChunkPos, DimensionId};
 pub use noise::GradientNoise;
 pub use phys::{is_aabb_colliding, sweep_aabb, Aabb, SweepResult};
 pub use raycast::{raycast_voxel, RaycastHit};
+pub use structure::{extract_structure_from_voxels, plan_structure_blocks, StructureBlockWrite};
 pub use terrain::{generate_chunk, TerrainGenerator};

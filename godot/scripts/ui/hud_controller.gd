@@ -13,6 +13,8 @@ var _player: Node = null
 var _root: Control
 var _status_pill: PanelContainer
 var _status_label: Label
+var _hp_label: Label
+var _hp_bar: ProgressBar
 var _hint_pill: PanelContainer
 var _held_item_label: Label
 var _hotbar_container: HBoxContainer
@@ -29,6 +31,9 @@ var _workbench_modal: PanelContainer
 var _recipe_list: VBoxContainer
 var _backpack_grid: GridContainer
 var _menu_modal: PanelContainer
+var _dialogue_modal: PanelContainer
+var _dialogue_speaker_label: Label
+var _dialogue_body_label: Label
 var _command_bar_panel: PanelContainer
 var _command_input: LineEdit
 var _debug_panel: PanelContainer
@@ -38,7 +43,9 @@ var _snapshot_data: Dictionary = {}
 var _debug_visible: bool = false
 var _workbench_open: bool = false
 var _menu_open: bool = false
+var _dialogue_open: bool = false
 var _command_open: bool = false
+var _seen_combat_events: Dictionary = {}
 
 func _ready() -> void:
 	_world = get_parent().get_node_or_null("WorldController")
@@ -70,11 +77,15 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if _dialogue_open and (event.keycode == KEY_ESCAPE or event.keycode == KEY_E):
+			close_all_modals()
+			get_viewport().set_input_as_handled()
+			return
 		if event.keycode == KEY_F3:
 			toggle_debug()
 			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_SLASH or event.keycode == KEY_T:
-			if not _workbench_open and not _menu_open and not _command_open:
+			if not _workbench_open and not _menu_open and not _command_open and not _dialogue_open:
 				open_command_bar()
 				get_viewport().set_input_as_handled()
 
@@ -112,17 +123,47 @@ func _build_ui() -> void:
 	status_margin.add_theme_constant_override("margin_bottom", 6)
 	_status_pill.add_child(status_margin)
 
+	var status_vbox := VBoxContainer.new()
+	status_vbox.add_theme_constant_override("separation", 4)
+	status_margin.add_child(status_vbox)
+
 	_status_label = Label.new()
 	_status_label.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
 	_status_label.add_theme_font_size_override("font_size", 13)
-	_status_label.text = "阳光林地 · 坐标 0, 0, 0"
-	status_margin.add_child(_status_label)
+	_status_label.text = "%s · 坐标 0, 0, 0" % _resolve_map_display_name()
+	status_vbox.add_child(_status_label)
+
+	var hp_row := HBoxContainer.new()
+	hp_row.add_theme_constant_override("separation", 8)
+	status_vbox.add_child(hp_row)
+
+	_hp_label = Label.new()
+	_hp_label.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+	_hp_label.add_theme_font_size_override("font_size", 12)
+	_hp_label.text = "♥ 100 / 100"
+	hp_row.add_child(_hp_label)
+
+	_hp_bar = ProgressBar.new()
+	_hp_bar.custom_minimum_size = Vector2(120, 10)
+	_hp_bar.min_value = 0.0
+	_hp_bar.max_value = 100.0
+	_hp_bar.value = 100.0
+	_hp_bar.show_percentage = false
+	var hp_bg := StyleBoxFlat.new()
+	hp_bg.bg_color = Color(0.18, 0.14, 0.12, 0.8)
+	hp_bg.set_corner_radius_all(4)
+	var hp_fill := StyleBoxFlat.new()
+	hp_fill.bg_color = UiTheme.ACCENT_TERRACOTTA
+	hp_fill.set_corner_radius_all(4)
+	_hp_bar.add_theme_stylebox_override("background", hp_bg)
+	_hp_bar.add_theme_stylebox_override("fill", hp_fill)
+	hp_row.add_child(_hp_bar)
 
 	# Bottom-right subtle keycap hint pill
 	_hint_pill = PanelContainer.new()
 	_hint_pill.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_HUD_PILL, 8))
 	_hint_pill.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_hint_pill.offset_left = -260
+	_hint_pill.offset_left = -380
 	_hint_pill.offset_top = -52
 	_hint_pill.offset_right = -16
 	_hint_pill.offset_bottom = -16
@@ -139,7 +180,7 @@ func _build_ui() -> void:
 	var hint_label := Label.new()
 	hint_label.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
 	hint_label.add_theme_font_size_override("font_size", 12)
-	hint_label.text = "E 背包与制作  |  V 视角  |  Esc 菜单"
+	hint_label.text = "C 制作台  |  E 交互  |  左键 攻击/挖掘  |  V 视角"
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_margin.add_child(hint_label)
 
@@ -241,6 +282,9 @@ func _build_ui() -> void:
 
 	# Game Menu Modal
 	_build_menu_modal()
+
+	# NPC Dialogue Modal
+	_build_dialogue_modal()
 
 	# Command Bar (hidden by default, opened with / or T)
 	_build_command_bar()
@@ -392,6 +436,50 @@ func _build_menu_modal() -> void:
 	craft_btn.pressed.connect(open_workbench)
 	vbox.add_child(craft_btn)
 
+func _build_dialogue_modal() -> void:
+	_dialogue_modal = PanelContainer.new()
+	_dialogue_modal.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_SURFACE, 12, UiTheme.BORDER_SUBTLE, 2))
+	_dialogue_modal.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_dialogue_modal.offset_left = -280
+	_dialogue_modal.offset_top = -260
+	_dialogue_modal.offset_right = 280
+	_dialogue_modal.offset_bottom = -120
+	_dialogue_modal.visible = false
+	_root.add_child(_dialogue_modal)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_top", 14)
+	margin.add_theme_constant_override("margin_bottom", 14)
+	_dialogue_modal.add_child(margin)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	margin.add_child(vbox)
+
+	_dialogue_speaker_label = Label.new()
+	_dialogue_speaker_label.add_theme_font_size_override("font_size", 16)
+	_dialogue_speaker_label.add_theme_color_override("font_color", UiTheme.ACCENT_TERRACOTTA)
+	vbox.add_child(_dialogue_speaker_label)
+
+	_dialogue_body_label = Label.new()
+	_dialogue_body_label.add_theme_font_size_override("font_size", 14)
+	_dialogue_body_label.add_theme_color_override("font_color", UiTheme.TEXT_DARK)
+	_dialogue_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(_dialogue_body_label)
+
+	var footer := HBoxContainer.new()
+	footer.alignment = BoxContainer.ALIGNMENT_END
+	vbox.add_child(footer)
+
+	var close_btn := Button.new()
+	close_btn.text = "关闭 (E / Esc)"
+	close_btn.add_theme_stylebox_override("normal", UiTheme.make_button_style(UiTheme.ACCENT_TERRACOTTA))
+	close_btn.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+	close_btn.pressed.connect(close_all_modals)
+	footer.add_child(close_btn)
+
 func _build_command_bar() -> void:
 	_command_bar_panel = PanelContainer.new()
 	_command_bar_panel.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_HUD_PILL, 8))
@@ -408,11 +496,41 @@ func _build_command_bar() -> void:
 	_command_input.text_submitted.connect(_on_command_submitted)
 	_command_bar_panel.add_child(_command_input)
 
+func _resolve_map_display_name() -> String:
+	var active_map := OS.get_environment("EVERYONES_GAME_MAP_PRESET").strip_edges()
+	if active_map.is_empty():
+		var wb_path := "res://../data/workbench.json"
+		if FileAccess.file_exists(wb_path):
+			var wf := FileAccess.open(wb_path, FileAccess.READ)
+			if wf != null:
+				var wp = JSON.parse_string(wf.get_as_text())
+				if typeof(wp) == TYPE_DICTIONARY:
+					active_map = str(wp.get("active_map", "")).strip_edges()
+	if active_map.is_empty():
+		active_map = "sunlit_grove"
+	var map_path := "res://../data/maps/%s.json" % active_map
+	if FileAccess.file_exists(map_path):
+		var mf := FileAccess.open(map_path, FileAccess.READ)
+		if mf != null:
+			var mp = JSON.parse_string(mf.get_as_text())
+			if typeof(mp) == TYPE_DICTIONARY:
+				var friendly := str(mp.get("name", "")).strip_edges()
+				if not friendly.is_empty():
+					return friendly
+	return active_map if not active_map.is_empty() else "阳光林地"
+
 func _update_status_pill() -> void:
 	if _status_label == null or _player == null:
 		return
 	var pos: Vector3 = _player.global_position
-	_status_label.text = "阳光林地 · 位置 %d, %d, %d" % [int(round(pos.x)), int(round(pos.y)), int(round(pos.z))]
+	_status_label.text = "%s · 位置 %d, %d, %d" % [_resolve_map_display_name(), int(round(pos.x)), int(round(pos.y)), int(round(pos.z))]
+	var hp := float(_snapshot_data.get("player_hp", 100.0))
+	var max_hp := float(_snapshot_data.get("player_max_hp", 100.0))
+	if _hp_label != null:
+		_hp_label.text = "♥ %d / %d" % [int(round(hp)), int(round(max_hp))]
+	if _hp_bar != null:
+		_hp_bar.max_value = maxf(1.0, max_hp)
+		_hp_bar.value = clampf(hp, 0.0, max_hp)
 
 func _refresh_hotbar() -> void:
 	if _player == null:
@@ -436,7 +554,12 @@ func _refresh_hotbar() -> void:
 			var cnt := int(inv_map.get(item_id, 0))
 			_hotbar_counts[i].text = str(cnt) if cnt > 0 else ""
 			if is_selected:
-				_held_item_label.text = UiCatalog.display_name(item_id)
+				var display := UiCatalog.display_name(item_id)
+				var dmg := UiCatalog.get_attack_damage(item_id)
+				if UiCatalog.get_item_kind(item_id) == "weapon" and dmg > 0.0:
+					_held_item_label.text = "%s · 攻击 %d" % [display, int(round(dmg))]
+				else:
+					_held_item_label.text = display
 		else:
 			_hotbar_icons[i].texture = null
 			_hotbar_counts[i].text = ""
@@ -447,12 +570,23 @@ func _populate_workbench() -> void:
 	for c in _backpack_grid.get_children():
 		c.queue_free()
 
-	var recipes := [
-		{"id": "craft_planks", "out": "planks", "desc": "雪松原木 x1 -> 雪松木板 x4"},
-		{"id": "craft_camp_beacon", "out": "camp_beacon", "desc": "雪松木板 x2 + 圆石 x2 -> 营地灯塔 x1"},
-		{"id": "craft_stone", "out": "stone", "desc": "泥土 x2 -> 圆石 x1"},
-	]
+	var recipes := UiCatalog.get_recipes()
 	for r in recipes:
+		if typeof(r) != TYPE_DICTIONARY:
+			continue
+		var rid: String = str(r.get("key", ""))
+		var out_dict: Dictionary = r.get("output", {})
+		var out_item: String = str(out_dict.get("item", ""))
+		var out_count: int = int(out_dict.get("count", 1))
+		var inputs: Array = r.get("inputs", [])
+		var input_parts: PackedStringArray = []
+		for inp in inputs:
+			if typeof(inp) == TYPE_DICTIONARY:
+				var in_item: String = str(inp.get("item", ""))
+				var in_cnt: int = int(inp.get("count", 1))
+				input_parts.append("%s x%d" % [UiCatalog.display_name(in_item), in_cnt])
+		var desc_text := "%s -> %s x%d" % [" + ".join(input_parts), UiCatalog.display_name(out_item), out_count]
+
 		var card := PanelContainer.new()
 		card.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_CARD, 8))
 		_recipe_list.add_child(card)
@@ -466,12 +600,12 @@ func _populate_workbench() -> void:
 		hbox.add_child(info)
 
 		var name_lbl := Label.new()
-		name_lbl.text = UiCatalog.recipe_title(r["id"], r["out"])
+		name_lbl.text = UiCatalog.recipe_title(rid, out_item)
 		name_lbl.add_theme_color_override("font_color", UiTheme.TEXT_DARK)
 		info.add_child(name_lbl)
 
 		var desc_lbl := Label.new()
-		desc_lbl.text = r["desc"]
+		desc_lbl.text = desc_text
 		desc_lbl.add_theme_font_size_override("font_size", 12)
 		desc_lbl.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
 		info.add_child(desc_lbl)
@@ -480,7 +614,6 @@ func _populate_workbench() -> void:
 		btn.text = "制作"
 		btn.add_theme_stylebox_override("normal", UiTheme.make_button_style(UiTheme.ACCENT_TERRACOTTA))
 		btn.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
-		var rid: String = r["id"]
 		btn.pressed.connect(func(): _on_craft_pressed(rid))
 		hbox.add_child(btn)
 
@@ -512,7 +645,7 @@ func _populate_workbench() -> void:
 
 func _on_craft_pressed(recipe_id: String) -> void:
 	if _our_world != null and _our_world.has_method("send_command_json"):
-		_our_world.send_command_json(JSON.stringify({"Craft": {"recipe_id": recipe_id}}))
+		_our_world.send_command_json(JSON.stringify({"type": "craft", "recipe_key": recipe_id}))
 		show_toast("已制作：" + UiCatalog.recipe_title(recipe_id, recipe_id))
 
 func _on_save_pressed() -> void:
@@ -534,6 +667,45 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 		_snapshot_data = parsed
 		if _workbench_open:
 			_populate_workbench()
+
+		var dlg = parsed.get("active_dialogue", null)
+		if typeof(dlg) == TYPE_DICTIONARY and not dlg.is_empty():
+			var speaker := str(dlg.get("speaker", "村民"))
+			var lines_arr: Array = dlg.get("lines", [])
+			var lines_str := "\n".join(PackedStringArray(lines_arr))
+			if _dialogue_speaker_label != null:
+				_dialogue_speaker_label.text = speaker
+			if _dialogue_body_label != null:
+				_dialogue_body_label.text = lines_str
+			if not _dialogue_open:
+				close_all_modals()
+				_dialogue_open = true
+				if _dialogue_modal != null:
+					_dialogue_modal.visible = true
+				_emit_blocking_state()
+		elif _dialogue_open:
+			_dialogue_open = false
+			if _dialogue_modal != null:
+				_dialogue_modal.visible = false
+			_emit_blocking_state()
+
+		var combat_events: Array = parsed.get("recent_combat_events", [])
+		for ev in combat_events:
+			if typeof(ev) != TYPE_DICTIONARY:
+				continue
+			var ev_key := str(ev)
+			if _seen_combat_events.has(ev_key):
+				continue
+			_seen_combat_events[ev_key] = true
+			var ev_type := str(ev.get("type", ""))
+			if ev_type == "entity_hit_player":
+				show_toast("受到攻击 -%d 生命" % int(round(float(ev.get("damage", 0)))))
+			elif ev_type == "loot_drop":
+				var item_k := str(ev.get("item_key", ""))
+				var cnt := int(ev.get("count", 1))
+				show_toast("获得战利品：%s x%d" % [UiCatalog.display_name(item_k), cnt])
+			elif ev_type == "player_respawned":
+				show_toast("已重生，恢复满生命")
 
 func _on_command_output(ok: bool, message: String) -> void:
 	show_toast(message if ok else "指令未生效：" + message)
@@ -608,11 +780,14 @@ func close_all_modals() -> void:
 	var was_cmd := _command_open
 	_workbench_open = false
 	_menu_open = false
+	_dialogue_open = false
 	_command_open = false
 	if _workbench_modal != null:
 		_workbench_modal.visible = false
 	if _menu_modal != null:
 		_menu_modal.visible = false
+	if _dialogue_modal != null:
+		_dialogue_modal.visible = false
 	if _command_bar_panel != null:
 		_command_bar_panel.visible = false
 	if was_cmd:
@@ -620,7 +795,7 @@ func close_all_modals() -> void:
 	_emit_blocking_state()
 
 func _emit_blocking_state() -> void:
-	var blocking := _workbench_open or _menu_open or _command_open
+	var blocking := _workbench_open or _menu_open or _dialogue_open or _command_open
 	ui_blocking_changed.emit(blocking)
 	if not DisplayServer.get_name().to_lower().contains("headless"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if blocking else Input.MOUSE_MODE_CAPTURED

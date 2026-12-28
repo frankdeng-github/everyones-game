@@ -2,8 +2,9 @@ pub mod packets;
 pub mod transport;
 
 pub use packets::{
-    BeaconPosSnapshot, ClientPacket, CompanionSnapshot, CompanionState, HotbarSlotSnapshot,
-    InventorySlot, PerfStatsSnapshot, ServerPacket, SimCommand, WorldSnapshot,
+    BeaconPosSnapshot, ClientPacket, CombatEvent, CompanionSnapshot, CompanionState,
+    DialogueSnapshot, EntitySnapshot, HotbarSlotSnapshot, InventorySlot, PerfStatsSnapshot,
+    ServerPacket, SimCommand, WorldSnapshot,
 };
 pub use transport::{
     ClientTransport, LocalClientTransport, LocalServerTransport, LocalTransport, ServerTransport,

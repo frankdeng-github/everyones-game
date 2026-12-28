@@ -28,8 +28,12 @@ var _world_node: Node
 var _walk_time: float = 0.0
 var _last_synced_pos: Vector3 = Vector3.INF
 var _ui_blocking: bool = false
+var _move_speed: float = MOVE_SPEED
+var _current_player_sprite: String = "hero"
+var _latest_entities: Array = []
 
 func _ready() -> void:
+	_load_player_config()
 	_setup_collision()
 	_setup_hero_sprite()
 	_setup_camera_rig()
@@ -60,8 +64,54 @@ func _sync_hotbar_from_snapshot() -> void:
 		return
 	_apply_hotbar_from_json(_world_node.get_snapshot_json())
 
+func _load_player_config() -> void:
+	var entities_path := ProjectSettings.globalize_path("res://../data/entities.json")
+	if not FileAccess.file_exists(entities_path):
+		return
+	var f := FileAccess.open(entities_path, FileAccess.READ)
+	if f == null:
+		return
+	var parsed = JSON.parse_string(f.get_as_text())
+	if typeof(parsed) != TYPE_ARRAY:
+		return
+	for entry in parsed:
+		if typeof(entry) == TYPE_DICTIONARY and str(entry.get("key", "")) == "player":
+			_move_speed = float(entry.get("move_speed", MOVE_SPEED))
+			break
+
+func _apply_player_sprite(sprite_key: String) -> void:
+	if sprite_key.is_empty() or sprite_key == _current_player_sprite or _hero_sprite == null:
+		return
+	var tex_path := ProjectSettings.globalize_path("res://../assets/sprites/%s.png" % sprite_key)
+	if FileAccess.file_exists(tex_path):
+		var img := Image.load_from_file(tex_path)
+		if img != null:
+			_hero_sprite.texture = ImageTexture.create_from_image(img)
+			_current_player_sprite = sprite_key
+
 func _on_snapshot_updated(snapshot_json: String) -> void:
 	_apply_hotbar_from_json(snapshot_json)
+	var parsed = JSON.parse_string(snapshot_json)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	if parsed.has("entities") and typeof(parsed["entities"]) == TYPE_ARRAY:
+		_latest_entities = parsed["entities"]
+	if parsed.has("player_sprite") and typeof(parsed["player_sprite"]) == TYPE_STRING:
+		_apply_player_sprite(parsed["player_sprite"])
+	if parsed.has("recent_combat_events") and typeof(parsed["recent_combat_events"]) == TYPE_ARRAY:
+		for ev in parsed["recent_combat_events"]:
+			var is_respawn := false
+			if typeof(ev) == TYPE_DICTIONARY and str(ev.get("type", "")) == "player_respawned":
+				is_respawn = true
+			elif typeof(ev) == TYPE_STRING and ev == "player_respawned":
+				is_respawn = true
+			if is_respawn and parsed.has("player_pos"):
+				var pp = parsed["player_pos"]
+				if typeof(pp) == TYPE_ARRAY and pp.size() >= 3:
+					teleport_to(Vector3(float(pp[0]), float(pp[1]), float(pp[2])))
+				elif typeof(pp) == TYPE_DICTIONARY:
+					teleport_to(Vector3(float(pp.get("x", 0.0)), float(pp.get("y", 0.0)), float(pp.get("z", 0.0))))
+				break
 
 func _apply_hotbar_from_json(snapshot_json: String) -> void:
 	var parsed = JSON.parse_string(snapshot_json)
@@ -191,9 +241,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		if event.is_action_pressed("dig"):
-			_send_voxel_action(true)
+			_handle_left_click()
 		elif event.is_action_pressed("place"):
 			_send_voxel_action(false)
+		elif event.is_action_pressed("interact"):
+			_handle_interact()
 
 func _apply_camera_mode() -> void:
 	if _spring_arm == null:
@@ -226,15 +278,15 @@ func _physics_process(delta: float) -> void:
 
 	var move_dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	if move_dir.length() > 0.01:
-		velocity.x = move_dir.x * MOVE_SPEED
-		velocity.z = move_dir.z * MOVE_SPEED
+		velocity.x = move_dir.x * _move_speed
+		velocity.z = move_dir.z * _move_speed
 		_walk_time += delta * 10.0
 		_hero_sprite.position.y = 0.66 + abs(sin(_walk_time)) * 0.07
 		if abs(input_dir.x) > 0.1:
 			_hero_sprite.flip_h = input_dir.x < 0.0
 	else:
-		velocity.x = move_toward(velocity.x, 0.0, MOVE_SPEED)
-		velocity.z = move_toward(velocity.z, 0.0, MOVE_SPEED)
+		velocity.x = move_toward(velocity.x, 0.0, _move_speed)
+		velocity.z = move_toward(velocity.z, 0.0, _move_speed)
 		_hero_sprite.position.y = 0.66
 
 	move_and_slide()
@@ -291,6 +343,70 @@ func _send_move_command(delta_pos: Vector3) -> void:
 		return
 	var payload := JSON.stringify({"type": "move_player", "dx": delta_pos.x, "dy": delta_pos.y, "dz": delta_pos.z})
 	_world_node.send_command_json(payload)
+
+func _handle_left_click() -> void:
+	if _world_node == null or not _world_node.has_method("send_command_json") or _camera == null:
+		return
+	var origin := _camera.global_position
+	var dir := -_camera.global_transform.basis.z.normalized()
+	var max_dist := 4.5
+	var entity_hit_dist := _raycast_entity_dist(origin, dir, max_dist)
+	var voxel_hit := _get_target_voxel()
+	var voxel_dist := INF
+	if not voxel_hit.is_empty():
+		var vp: Vector3i = voxel_hit["pos"]
+		voxel_dist = origin.distance_to(Vector3(float(vp.x) + 0.5, float(vp.y) + 0.5, float(vp.z) + 0.5))
+	if entity_hit_dist < voxel_dist:
+		_world_node.send_command_json(JSON.stringify({
+			"type": "player_attack",
+			"origin": [origin.x, origin.y, origin.z],
+			"dir": [dir.x, dir.y, dir.z],
+			"max_dist": max_dist
+		}))
+	else:
+		_send_voxel_action(true)
+
+func _raycast_entity_dist(origin: Vector3, dir: Vector3, max_dist: float) -> float:
+	var best_t := INF
+	for e in _latest_entities:
+		if typeof(e) != TYPE_DICTIONARY:
+			continue
+		var cat := str(e.get("category", ""))
+		if cat == "player" or cat == "companion" or cat == "npc":
+			continue
+		var h := float(e.get("height", 1.6))
+		var w := float(e.get("width", 0.6))
+		var center := Vector3(float(e.get("x", 0.0)), float(e.get("y", 0.0)) + h * 0.5, float(e.get("z", 0.0)))
+		var to_center := center - origin
+		var t := to_center.dot(dir)
+		if t < 0.0 or t > max_dist:
+			continue
+		var closest := origin + dir * t
+		var radius: float = maxf(w * 0.6, 0.5)
+		if closest.distance_to(center) <= radius and t < best_t:
+			best_t = t
+	return best_t
+
+func _handle_interact() -> void:
+	if _world_node == null or not _world_node.has_method("send_command_json"):
+		return
+	var best_id := -1
+	var best_dist := 4.5
+	for e in _latest_entities:
+		if typeof(e) != TYPE_DICTIONARY:
+			continue
+		if str(e.get("category", "")) != "npc":
+			continue
+		var pos := Vector3(float(e.get("x", 0.0)), float(e.get("y", 0.0)), float(e.get("z", 0.0)))
+		var d := global_position.distance_to(pos)
+		if d <= best_dist:
+			best_dist = d
+			best_id = int(e.get("id", -1))
+	if best_id >= 0:
+		_world_node.send_command_json(JSON.stringify({
+			"type": "interact_entity",
+			"entity_id": best_id
+		}))
 
 func _send_voxel_action(is_dig: bool) -> void:
 	if _world_node == null or not _world_node.has_method("send_command_json"):
