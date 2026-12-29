@@ -174,12 +174,13 @@ def test_enqueue_groups_and_records_bridge_state(tmp_path: Path) -> None:
     sent = state.enqueued_payloads[0]
     assert sent["format"] == "items"
     assert sent["reuseChatByGroup"] is True
-    assert sent["lockReferenceStyle"] is True
+    assert sent["lockReferenceStyle"] is False
     items_by_key = {t["key"]: t for t in sent["items"]}
     assert items_by_key["coal"]["groupKey"] == "eg_items"
     assert items_by_key["coal"]["filenameStem"] == "coal"
     assert items_by_key["dirt"]["groupKey"] == "eg_blocks"
     assert items_by_key["dirt"]["filenameStem"] == "dirt"
+    assert items_by_key["dirt"]["title"] == "Dirt (dirt)"
     assert items_by_key["coal"]["prompt"]
     bridge_state = json.loads((repo / "outputs" / "art-raw" / "bridge-state.json").read_text(encoding="utf-8"))
     assert "job-99" in bridge_state["jobs"]
@@ -452,3 +453,33 @@ def test_import_block_texture_converts_webp_and_png_to_16x16(tmp_path: Path) -> 
         create_art_bridge.import_block_texture(repo, "air", webp_path)
     with pytest.raises(ValueError):
         create_art_bridge.import_block_texture(repo, "../bad", webp_path)
+
+
+def test_block_texture_enqueue_uses_owning_name_material_prompt_and_no_refs(tmp_path: Path) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    create_art_bridge._save_manifest_entry(
+        repo, "textures", "grass_top", "assets/textures/blocks/grass_top.png", [16, 16], source="create_art"
+    )
+    (repo / "assets" / "textures" / "blocks" / "grass_top.png").write_bytes(_make_png_bytes((16, 16)))
+
+    state = _MockCreateArtState()
+    server, url = _start_mock_server(state)
+    try:
+        res = create_art_bridge.enqueue_assets(repo, url, asset_ids=["grass_side", "dirt"], include_placeholders=True)
+    finally:
+        server.shutdown()
+
+    assert res["ok"] is True
+    sent = state.enqueued_payloads[0]
+    assert sent["reuseChatByGroup"] is False
+    assert sent["lockReferenceStyle"] is False
+    by_key = {it["key"]: it for it in sent["items"]}
+    assert by_key["dirt"]["title"] == "Dirt (dirt)"
+    assert "Grass Block" not in by_key["dirt"]["prompt"]
+    assert "brown" in by_key["dirt"]["prompt"].lower()
+    assert "no green grass" in by_key["dirt"]["prompt"].lower()
+    assert by_key["grass_side"]["title"] == "Grass Block - Side (grass_side)"
+    assert "brown soil" in by_key["grass_side"]["prompt"].lower()
+    assert "not full green" in by_key["grass_side"]["prompt"].lower()
+    assert "referenceFiles" not in by_key["dirt"]
+    assert "referenceFiles" not in by_key["grass_side"]
