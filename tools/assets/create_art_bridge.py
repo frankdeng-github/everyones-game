@@ -145,19 +145,33 @@ def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
         entities = _load_project_records(root, "entities")
         items = _load_project_records(root, "items")
 
+    block_by_key = {
+        str(b.get("key") or ""): b
+        for b in blocks
+        if b.get("key") and b.get("key") != "air"
+    }
+
     expected: dict[str, dict[str, Any]] = {}
 
     for block in blocks:
         if block.get("key") == "air":
             continue
         textures = block.get("textures") or {}
-        for tex_name in textures.values():
+        for face, tex_name in textures.items():
             if not tex_name or tex_name == "air":
                 continue
             if tex_name not in expected:
+                owner = block_by_key.get(tex_name)
+                if owner is not None:
+                    owner_name = owner.get("name", tex_name)
+                    face_hint = ""
+                else:
+                    owner_name = block.get("name", tex_name)
+                    face_hint = face if face in ("top", "side", "bottom") else ""
                 expected[tex_name] = {
                     "id": tex_name,
-                    "name": block.get("name", tex_name),
+                    "name": owner_name,
+                    "face": face_hint,
                     "kind": "block_texture",
                     "section": "textures",
                     "group": "eg_blocks",
@@ -262,12 +276,39 @@ def scan_assets(root: Path, create_art_url: str | None = None) -> dict[str, Any]
     }
 
 
+_BLOCK_TEXTURE_VISUALS: dict[str, str] = {
+    "grass_top": "lush sunlit green meadow grass top-down tile, varied emerald and warm olive blades, subtle soil flecks, no dirt band",
+    "grass_side": "side cross-section of a grass block: bottom 75% rich warm brown soil dirt with small pebbles and roots, top 25% overhanging bright green grass tufts along the upper edge ONLY, NOT full green",
+    "dirt": "rich warm brown earthy soil and loam tile with scattered dark soil clods and tiny grey pebbles, NO green grass, NO leaves",
+    "stone": "cool grey rough natural stone tile with subtle cracks and mineral grain",
+    "cobblestone": "interlocking weathered grey stone cobbles with dark mortar crevices",
+    "oak_log_top": "top cut cross-section of an oak tree log showing concentric warm tan wood growth rings surrounded by a dark brown bark rim",
+    "oak_log_side": "vertical dark brown rough oak tree bark texture with vertical grooves and wood grain",
+    "oak_leaves": "dense cluster of vibrant green oak foliage leaves with shadowy depth gaps",
+    "sand": "warm golden-beige fine sand tile with gentle wind ripple shading",
+    "water": "clear sparkling azure water surface tile with gentle pixel wave highlights",
+    "planks": "warm honey-brown horizontal wooden planks with dark seams and subtle nail dots",
+    "coal_ore": "grey natural stone block embedded with dark matte black coal chunks",
+    "camp_beacon_top": "top view of a warm glowing amber crystal lantern framed by dark cedar wood and brass corners",
+    "camp_beacon_side": "side view of a glowing amber camp beacon block with dark cedar wood frame rails and radiant golden core",
+}
+
+
 def build_prompt(item: dict[str, Any]) -> str:
     kind = item["kind"]
     name = item.get("name") or item["id"]
     if kind == "block_texture":
+        visual = _BLOCK_TEXTURE_VISUALS.get(item["id"])
+        face = (item.get("face") or "").strip()
+        face_label = f", {face} face" if face in ("top", "side", "bottom") else ""
+        if visual:
+            return (
+                f"HD-2D pixel art seamless 16x16 block texture for '{name}' ({item['id']}{face_label}): "
+                f"{visual}. Crisp pixel grid, rich shading, orthographic flat tile, no text, no border."
+            )
         return (
-            f"HD-2D pixel art seamless 16x16 block texture for '{name}' ({item['id']}), "
+            f"HD-2D pixel art seamless 16x16 block texture for '{name}' ({item['id']}{face_label}), "
+            "strictly depict this specific material and color palette only, "
             "crisp pixel grid, rich shading, orthographic flat tile, no text, no border."
         )
     if kind == "entity_sprite":
@@ -289,15 +330,20 @@ def build_prompt(item: dict[str, Any]) -> str:
     )
 
 
-def _reference_files(root: Path) -> list[str]:
+def _reference_files(root: Path, section: str | None = None, exclude_id: str | None = None) -> list[str]:
     manifest = load_manifest(root)
+    sections = (section,) if section else ("textures", "sprites", "icons")
     refs: list[str] = []
-    for sec in ("textures", "sprites", "icons"):
+    for sec in sections:
         for entry in manifest.get(sec, []):
+            if exclude_id and entry.get("name") == exclude_id:
+                continue
             if entry.get("source") == "create_art":
                 p = root / entry["path"]
                 if p.is_file():
                     refs.append(str(p))
+                    if len(refs) >= 2:
+                        return refs
     return refs
 
 
@@ -340,14 +386,19 @@ def enqueue_assets(
 
     output_dir = root / "outputs" / "art-raw"
     output_dir.mkdir(parents=True, exist_ok=True)
-    refs = _reference_files(root)
 
     overrides = prompt_overrides or {}
     items: list[dict[str, Any]] = []
     for item in selected:
         tw, th = int(item["target_size"][0]), int(item["target_size"][1])
         aspect_ratio = "1:1" if tw == th else ("2:3" if (tw, th) == (16, 24) else None)
-        title = f"{item['name']} ({item['id']})" if item.get("name") and item["name"] != item["id"] else item["id"]
+        face = (item.get("face") or "").strip()
+        if item["kind"] == "block_texture" and face in ("top", "side", "bottom"):
+            title = f"{item['name']} - {face.capitalize()} ({item['id']})"
+        elif item.get("name") and item["name"] != item["id"]:
+            title = f"{item['name']} ({item['id']})"
+        else:
+            title = item["id"]
         entry: dict[str, Any] = {
             "key": item["id"],
             "title": title,
@@ -358,16 +409,20 @@ def enqueue_assets(
         }
         if aspect_ratio:
             entry["aspectRatio"] = aspect_ratio
-        if refs and item["kind"] != "entity_concept":
-            entry["referenceFiles"] = refs
+        if item["kind"] in ("entity_sprite", "item_icon"):
+            refs = _reference_files(root, section=item["section"], exclude_id=item["id"])
+            if refs:
+                entry["referenceFiles"] = refs
         items.append(entry)
 
+    has_refs = any("referenceFiles" in it for it in items)
+    all_blocks = all(it["kind"] == "block_texture" for it in selected)
     payload = {
         "name": job_name,
         "outputDir": str(output_dir),
         "format": "items",
-        "reuseChatByGroup": True,
-        "lockReferenceStyle": True,
+        "reuseChatByGroup": not all_blocks,
+        "lockReferenceStyle": has_refs,
         "items": items,
     }
 

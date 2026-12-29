@@ -1,6 +1,7 @@
 import { state, hooks, el, showToast, sendPromptToAI, injectAIPrompt } from "./state.js";
 
 let assetCacheBust = Date.now();
+const lastEnqueuedJobByTex = new Map();
 
 export async function loadCatalog() {
   assetCacheBust = Date.now();
@@ -322,6 +323,9 @@ function renderBlockDialogTextures(block) {
         body: JSON.stringify({ items: [{ key: t.tex }] }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.ok && data.job_id) {
+        lastEnqueuedJobByTex.set(t.tex, String(data.job_id));
+      }
       showToast(res.ok ? `已推送 ${t.tex} 到 CreateArt` : `推送失败：${data.error?.message || data.error || res.status}`);
     });
 
@@ -330,10 +334,13 @@ function renderBlockDialogTextures(block) {
     btnSync.className = "btn btn-ghost btn-sm";
     btnSync.textContent = "拉取入库";
     btnSync.addEventListener("click", async () => {
+      const syncBody = { allow_unapproved: false };
+      const jid = lastEnqueuedJobByTex.get(t.tex);
+      if (jid) syncBody.job_id = jid;
       const res = await fetch("/api/v1/workbench/art/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ allow_unapproved: false }),
+        body: JSON.stringify(syncBody),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
