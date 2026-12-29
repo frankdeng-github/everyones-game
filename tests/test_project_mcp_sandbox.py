@@ -146,6 +146,33 @@ class TestProjectMcpSandbox(unittest.TestCase):
             self.assertEqual(target_script.read_bytes(), original_bytes)
             self.assertFalse((proj / "extra_file.txt").exists())
 
+    def test_project_export_validation_and_subprocess(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            proj.mkdir()
+            mcp.configure_project(proj)
+
+            bad = mcp.dispatch_tool("project_export", {"out_dir": "relative/path"})
+            self.assertFalse(bad["ok"])
+
+            bad_mode = mcp.dispatch_tool("project_export", {"out_dir": str(Path(tmp) / "dist"), "mode": "invalid"})
+            self.assertFalse(bad_mode["ok"])
+
+            out_dir = str(Path(tmp) / "dist")
+            fake_proc = mock.Mock(returncode=0, stdout='{"ok": true}', stderr="")
+            with mock.patch.object(mcp.subprocess, "run", return_value=fake_proc) as run_mock:
+                res = mcp.dispatch_tool(
+                    "project_export",
+                    {"out_dir": out_dir, "mode": "pck", "platform": "linux-x86_64", "smoke_test": True},
+                )
+            self.assertTrue(res["ok"], msg=res)
+            cmd = run_mock.call_args[0][0]
+            self.assertIn(str(REPO_ROOT / "scripts" / "export_project.py"), cmd)
+            self.assertIn("--smoke-test", cmd)
+            self.assertIn(out_dir, cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

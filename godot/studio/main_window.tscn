@@ -52,7 +52,7 @@ text = "Play Runtime"
 [node name="ExportPlaceholderButton" type="Button" parent="RootVBox/TopToolbar"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Export (M5)"
+text = "Export Game"
 
 [node name="StatusLabel" type="Label" parent="RootVBox/TopToolbar"]
 unique_name_in_owner = true

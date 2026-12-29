@@ -51,7 +51,7 @@ func load_active_project() -> bool:
 		if not proj_path.is_empty() and _world_bridge.has_method("init_project"):
 			_world_bridge.call("init_project", base_pack, proj_path, "")
 		elif _world_bridge.has_method("init_world_with_preset"):
-			_world_bridge.call("init_world_with_preset", "flat")
+			_world_bridge.call("init_world_with_preset", base_pack, "flat", "")
 	return _world_bridge != null or _ctx != null
 
 

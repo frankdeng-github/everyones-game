@@ -156,6 +156,33 @@ func _run_checks() -> void:
 	_assert(grid != null and grid.get_child_count() == 3, "Expected exact 3 dynamic slots for smelter_3slot")
 	hud.queue_free()
 
+	# 9. StudioExportDialog.build_export_payload() produces valid game_data and pck payloads
+	var export_dialog_script := load("res://studio/export_dialog/export_dialog.gd") as GDScript
+	_assert(export_dialog_script != null, "Failed to load res://studio/export_dialog/export_dialog.gd")
+	var export_dlg: AcceptDialog = export_dialog_script.new() as AcceptDialog
+	_assert(export_dlg != null, "Failed to instantiate StudioExportDialog")
+	main_win.add_child(export_dlg)
+	export_dlg.call("setup", main_win.get("studio_ctx"), main_win.get("api_client"))
+	export_dlg.call("set_export_mode", "game_data")
+	export_dlg.call("set_platform", "linux-x86_64")
+	export_dlg.call("set_output_dir", "outputs/export_gd")
+	export_dlg.call("set_smoke_test", true)
+	var gd_payload: Variant = export_dlg.call("build_export_payload")
+	_assert(typeof(gd_payload) == TYPE_DICTIONARY, "game_data payload is not Dictionary")
+	_assert((gd_payload as Dictionary).get("mode") == "game_data", "game_data mode mismatch")
+	_assert((gd_payload as Dictionary).get("platform") == "linux-x86_64", "game_data platform mismatch")
+	_assert(bool((gd_payload as Dictionary).get("smoke_test", false)), "game_data smoke_test mismatch")
+	export_dlg.call("set_export_mode", "pck")
+	export_dlg.call("set_platform", "windows-x86_64")
+	export_dlg.call("set_output_dir", "outputs/export_pck")
+	export_dlg.call("set_smoke_test", false)
+	var pck_payload: Variant = export_dlg.call("build_export_payload")
+	_assert(typeof(pck_payload) == TYPE_DICTIONARY, "pck payload is not Dictionary")
+	_assert((pck_payload as Dictionary).get("mode") == "pck", "pck mode mismatch")
+	_assert((pck_payload as Dictionary).get("platform") == "windows-x86_64", "pck platform mismatch")
+	_assert(not bool((pck_payload as Dictionary).get("smoke_test", true)), "pck smoke_test mismatch")
+	export_dlg.queue_free()
+
 	main_win.queue_free()
 	await process_frame
 	print("[STUDIO_HEADLESS_VERIFY] PASS")

@@ -79,3 +79,13 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 ## 6. M4 Trigger Graph, Rhai Scripting & Dynamic Container HUD
 - **Graph & Rhai Editor (`godot/studio/graph_editor/graph_editor_panel.gd`)**: Docks in `main_window.tscn` (`CenterTabs`: `3D 视口` | `触发器与脚本`), providing native `GraphEdit`/`GraphNode` editing for `TriggerGraphDef` JSON, split `CodeEdit` for Rhai scripts, and live validation via `VoxelWorldBridge.validate_trigger_graph_json` / `validate_rhai_script`.
 - **Dynamic Runtime Container HUD (`godot/runtime/hud_and_menus.gd`)**: `RuntimeHudAndMenus.open_container_from_schema(container_json)` dynamically builds `cols × rows` container slots from `ContainerManager.snapshot_json` / `ContainerLayoutDef` and handles `world_bridge.ui_event` (`toast`, `open_container`) without any `res://studio/` imports.
+
+
+## M0–M5 Voxel Studio Architecture Summary
+
+- **M0 (5-Crate Foundation & Arch Guard)**: `voxel-schema`, `voxel-core`, `voxel-mesher`, `voxel-scripting`, `voxel-godot` with strict dependency boundaries enforced by `scripts/arch_guard.py`.
+- **M1 (Project Hub & Schema Inspector)**: `studio_daemon` HTTP API (`/api/v1/projects`), `ProjectHubPanel`, `SchemaFormBuilder`, and `InspectorPanel` for schema-driven editing.
+- **M2 (RID Viewport & Brush Tools)**: `ViewportPanel` with `VoxelWorldBridge` RID chunk rendering, brush box/undo/redo, and hot reload.
+- **M3 (AI Dock & SSE Streaming)**: `StudioApiClient` SSE streaming (`/api/v1/projects/{id}/ai/chat/stream`), snapshots/restore, and `AiDockPanel`.
+- **M4 (Trigger Graph, Rhai & Dynamic Runtime HUD)**: `GraphEditorPanel` with DAG validation, Rhai script validation, and `RuntimeHudAndMenus` dynamic container slots.
+- **M5 (Export & Multiplayer Control Plane)**: `StudioExportDialog` (`game_data` / `pck` export), `services/multiplayer/` Go stdlib-only lobby/node registry/signed join tickets, and `godot/runtime/multiplayer_client.gd`.

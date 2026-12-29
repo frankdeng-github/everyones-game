@@ -422,6 +422,44 @@ def _tool_project_validate() -> dict[str, Any]:
     }
 
 
+def _tool_project_export(args: dict[str, Any]) -> dict[str, Any]:
+    root = _require_project_root()
+    out_dir = str(args.get("out_dir") or "").strip()
+    if not out_dir or not os.path.isabs(out_dir):
+        return {"ok": False, "error": "out_dir must be a non-empty absolute path"}
+    mode = str(args.get("mode") or "game_data").strip()
+    if mode not in ("game_data", "pck"):
+        return {"ok": False, "error": "mode must be 'game_data' or 'pck'"}
+    platform = str(args.get("platform") or "linux-x86_64").strip()
+    smoke_test = bool(args.get("smoke_test", False))
+
+    script_path = REPO_ROOT / "scripts" / "export_project.py"
+    cmd = [
+        sys.executable,
+        str(script_path),
+        "--project",
+        str(root),
+        "--out-dir",
+        out_dir,
+        "--mode",
+        mode,
+        "--platform",
+        platform,
+    ]
+    if smoke_test:
+        cmd.append("--smoke-test")
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=180)
+    return {
+        "ok": proc.returncode == 0,
+        "returncode": proc.returncode,
+        "out_dir": out_dir,
+        "mode": mode,
+        "platform": platform,
+        "stdout": proc.stdout.strip(),
+        "stderr": proc.stderr.strip(),
+    }
+
+
 def _tool_project_upsert_json(subdir: str, id_field: str, args: dict[str, Any]) -> dict[str, Any]:
     root = _require_project_root()
     entry_id = str(args.get(id_field) or "").strip()
@@ -526,6 +564,20 @@ PROJECT_TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "project_get_manifest", "description": "Read <project>/project.json manifest.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "project_get_schemas", "description": "Export JSON schemas from voxel-schema-cli.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "project_validate", "description": "Validate the sandboxed project with voxel-schema-cli.", "inputSchema": {"type": "object", "properties": {}}},
+    {
+        "name": "project_export",
+        "description": "Export the sandboxed project via scripts/export_project.py.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "out_dir": {"type": "string", "description": "Absolute output directory path."},
+                "mode": {"type": "string", "enum": ["game_data", "pck"]},
+                "platform": {"type": "string"},
+                "smoke_test": {"type": "boolean"},
+            },
+            "required": ["out_dir"],
+        },
+    },
     {"name": "project_upsert_block", "description": "Atomically write <project>/blocks/<key>.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}, "data": {"type": "object"}}, "required": ["key"]}},
     {"name": "project_upsert_container", "description": "Atomically write <project>/containers/<id>.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "data": {"type": "object"}}, "required": ["id"]}},
     {"name": "project_upsert_trigger_graph", "description": "Atomically write <project>/graphs/<key>.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}, "data": {"type": "object"}}, "required": ["key"]}},
@@ -689,6 +741,8 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _tool_project_get_schemas()
     if name == "project_validate":
         return _tool_project_validate()
+    if name == "project_export":
+        return _tool_project_export(args)
     if name == "project_upsert_block":
         return _tool_project_upsert_json("blocks", "key", args)
     if name == "project_upsert_container":
