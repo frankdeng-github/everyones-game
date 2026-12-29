@@ -172,6 +172,9 @@ export function initArt() {
 
   el("btn-art-refresh")?.addEventListener("click", loadArtGaps);
 
+  const formatErr = (data, status) =>
+    data?.error?.message || (typeof data?.error === "string" ? data.error : "") || status;
+
   el("btn-art-enqueue")?.addEventListener("click", async () => {
     const items = getSelectedArtItems();
     if (items.length === 0) {
@@ -185,7 +188,7 @@ export function initArt() {
         body: JSON.stringify({ items }),
       });
       const data = await res.json().catch(() => ({}));
-      showToast(res.ok ? `已推送 ${items.length} 项到 CreateArt 伴随队列` : `推送失败：${data.error || res.status}`);
+      showToast(res.ok ? `已推送 ${items.length} 项到 CreateArt 伴随队列` : `推送失败：${formatErr(data, res.status)}`);
     } catch (err) {
       showToast(`推送异常：${err.message}`);
     }
@@ -195,7 +198,7 @@ export function initArt() {
     try {
       const res = await fetch("/api/v1/workbench/art/sync", { method: "POST" });
       const data = await res.json().catch(() => ({}));
-      showToast(res.ok ? `已拉取入库 ${data.synced ?? ""} 项` : `拉取失败：${data.error || res.status}`);
+      showToast(res.ok ? `已拉取入库 ${(data.synced || []).length} 项` : `拉取失败：${formatErr(data, res.status)}`);
       await loadArtGaps();
       await hooks.loadCatalog();
     } catch (err) {
@@ -216,7 +219,7 @@ export function initArt() {
         body: JSON.stringify({ item: items[0], items }),
       });
       const data = await res.json().catch(() => ({}));
-      showToast(res.ok ? `网关直出完成：${items[0].key}` : `网关直出失败：${data.error || res.status}`);
+      showToast(res.ok ? `网关直出完成：${items[0].key}` : `网关直出失败：${formatErr(data, res.status)}`);
       await loadArtGaps();
       await hooks.loadCatalog();
     } catch (err) {
@@ -228,7 +231,7 @@ export function initArt() {
     try {
       const res = await fetch("/api/v1/workbench/godot/reimport", { method: "POST" });
       const data = await res.json().catch(() => ({}));
-      showToast(res.ok ? "已通知 Godot 重导素材" : `重导失败：${data.error || res.status}`);
+      showToast(res.ok ? "已通知 Godot 重导素材" : `重导失败：${formatErr(data, res.status)}`);
     } catch (err) {
       showToast(`重导异常：${err.message}`);
     }

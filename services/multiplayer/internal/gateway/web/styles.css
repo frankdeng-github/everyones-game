@@ -129,6 +129,12 @@ body {
   padding: 8px 14px;
   font-size: 13px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  max-width: min(520px, calc(100vw - 40px));
+  max-height: 40vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
 }
 
 .workspace {

@@ -174,7 +174,7 @@ func (s *Service) handleEntityConceptGenerate(w http.ResponseWriter, r *http.Req
 	if strings.TrimSpace(req.Model) != "" {
 		args = append(args, "--model", strings.TrimSpace(req.Model))
 	}
-	s.runCreateArtBridge(w, r, args...)
+	s.runCreateArtBridgeWithTimeout(w, r, 160*time.Second, args...)
 }
 
 func (s *Service) handleEntityConceptSync(w http.ResponseWriter, r *http.Request) {

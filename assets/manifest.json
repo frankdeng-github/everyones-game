@@ -376,5 +376,16 @@
       ],
       "source": "local_voxel_blender"
     }
+  ],
+  "concepts": [
+    {
+      "name": "concept_hero",
+      "path": "assets/concepts/entities/hero.png",
+      "size": [
+        512,
+        512
+      ],
+      "source": "create_art"
+    }
   ]
 }

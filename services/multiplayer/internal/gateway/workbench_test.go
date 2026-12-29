@@ -780,3 +780,71 @@ func TestWorkbench3DCharacterStudioEndpoints(t *testing.T) {
 	}
 	_ = respVisOk.Body.Close()
 }
+
+func TestWorkbenchWebUIScopedTabsEBOAndToastWrap(t *testing.T) {
+	appJS, err := fs.ReadFile(workbenchFS, "web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	appStr := string(appJS)
+	if strings.Contains(appStr, `querySelectorAll('[role="tab"]')`) || strings.Contains(appStr, `querySelectorAll('[role="tabpanel"]')`) {
+		t.Fatalf("web/app.js must scope top-level tab/panel queries to .studio-pane")
+	}
+	if !strings.Contains(appStr, `.studio-pane > .tablist > [role="tab"]`) || !strings.Contains(appStr, `.studio-pane > [role="tabpanel"]`) {
+		t.Fatalf("web/app.js missing scoped .studio-pane tab/panel selectors")
+	}
+
+	viewerJS, err := fs.ReadFile(workbenchFS, "web/js/viewer3d.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(viewerJS), `return { vao, buffers, ebo,`) {
+		t.Fatalf("web/js/viewer3d.js must return ebo on primitive object for indexed GLB rendering")
+	}
+
+	stylesCSS, err := fs.ReadFile(workbenchFS, "web/styles.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cssStr := string(stylesCSS)
+	if !strings.Contains(cssStr, "max-width:") || !strings.Contains(cssStr, "overflow-wrap:") {
+		t.Fatalf("web/styles.css .toast must define max-width and overflow-wrap")
+	}
+}
+
+func TestWorkbenchBridgeUnwrapsJSONError(t *testing.T) {
+	root := t.TempDir()
+	scriptDir := filepath.Join(root, "tools", "assets")
+	if err := os.MkdirAll(scriptDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeBridge := "#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps({'ok': False, 'error': 'gateway failed: 需要登录'}, ensure_ascii=False))\nsys.exit(1)\n"
+	if err := os.WriteFile(filepath.Join(scriptDir, "create_art_bridge.py"), []byte(fakeBridge), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(config.Config{WorkbenchRoot: root}, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Post(ts.URL+"/api/v1/workbench/art/generate", "application/json", strings.NewReader(`{"item":{"key":"a","prompt":"p"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d", resp.StatusCode)
+	}
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.Message != "gateway failed: 需要登录" {
+		t.Fatalf("expected unwrapped error message, got %q", body.Error.Message)
+	}
+}

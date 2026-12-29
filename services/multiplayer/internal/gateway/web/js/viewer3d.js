@@ -482,11 +482,11 @@ export class VoxelViewer3D {
           buffers.push(ebo);
           gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
           gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-          idxType = idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+          idxType = idx instanceof Uint32Array ? gl.UNSIGNED_INT : idx instanceof Uint8Array ? gl.UNSIGNED_BYTE : gl.UNSIGNED_SHORT;
           count = idx.length;
         }
         gl.bindVertexArray(null);
-        return { vao, buffers, idxType, count, material: materials[prim.material] || { baseColor: [0.85, 0.85, 0.85, 1], emissive: [0, 0, 0], tex: null } };
+        return { vao, buffers, ebo, idxType, count, material: materials[prim.material] || { baseColor: [0.85, 0.85, 0.85, 1], emissive: [0, 0, 0], tex: null } };
       });
       return { primitives };
     });
