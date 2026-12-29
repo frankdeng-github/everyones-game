@@ -2,6 +2,7 @@ package workbenchai
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -83,5 +84,66 @@ func TestConcurrentChatStreamConflict409(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 Conflict for busy session, got %d", resp.StatusCode)
+	}
+}
+
+func TestBuildAgySettingsWorkspaceWriteAllowsProjectMCP(t *testing.T) {
+	workdir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"permissions":{"deny":["command(git push origin)"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmdWW, _ := buildAICommand(context.Background(), "antigravity", "agy", workdir, "workspace-write", "", cfgPath, "", "sys", "hi")
+	var settingsWW string
+	for i := 0; i < len(cmdWW.Args)-1; i++ {
+		if cmdWW.Args[i] == "--settings" {
+			settingsWW = cmdWW.Args[i+1]
+			break
+		}
+	}
+	if settingsWW == "" {
+		t.Fatalf("expected --settings in workspace-write agy args: %v", cmdWW.Args)
+	}
+	var parsedWW struct {
+		Permissions struct {
+			Allow []string `json:"allow"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal([]byte(settingsWW), &parsedWW); err != nil {
+		t.Fatalf("invalid --settings JSON: %v", err)
+	}
+	joinedAllow := strings.Join(parsedWW.Permissions.Allow, "\n")
+	if !strings.Contains(joinedAllow, "mcp(everyones-game/*)") || !strings.Contains(joinedAllow, "mcp(gamref/*)") || !strings.Contains(joinedAllow, "write_file("+filepath.Clean(workdir)+")") {
+		t.Fatalf("expected mcp(everyones-game/*), mcp(gamref/*), and write_file(workdir) in allow, got %v", parsedWW.Permissions.Allow)
+	}
+	joinedDeny := strings.Join(parsedWW.Permissions.Deny, "\n")
+	if !strings.Contains(joinedDeny, "command(git push origin)") || strings.Contains(joinedDeny, "write_file(*)") {
+		t.Fatalf("expected preserved user deny rule without write_file(*), got %v", parsedWW.Permissions.Deny)
+	}
+
+	cmdRO, _ := buildAICommand(context.Background(), "antigravity", "agy", workdir, "read-only", "", cfgPath, "", "sys", "hi")
+	var settingsRO string
+	for i := 0; i < len(cmdRO.Args)-1; i++ {
+		if cmdRO.Args[i] == "--settings" {
+			settingsRO = cmdRO.Args[i+1]
+			break
+		}
+	}
+	var parsedRO struct {
+		Permissions struct {
+			Allow []string `json:"allow"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal([]byte(settingsRO), &parsedRO); err != nil {
+		t.Fatalf("invalid read-only --settings JSON: %v", err)
+	}
+	if !strings.Contains(strings.Join(parsedRO.Permissions.Deny, "\n"), "write_file(*)") {
+		t.Fatalf("expected write_file(*) in read-only deny, got %v", parsedRO.Permissions.Deny)
+	}
+	if !strings.Contains(strings.Join(parsedRO.Permissions.Allow, "\n"), "mcp(everyones-game/entity_get_3d_status)") || !strings.Contains(strings.Join(parsedRO.Permissions.Allow, "\n"), "mcp(gamref/*)") {
+		t.Fatalf("expected read-only MCP tools including gamref/* in allow, got %v", parsedRO.Permissions.Allow)
 	}
 }
