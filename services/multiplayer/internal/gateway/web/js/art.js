@@ -3,15 +3,18 @@ import { state, hooks, el, showToast } from "./state.js";
 let artGaps = [];
 let artFilter = "all";
 
+const formatErr = (data, status) =>
+  data?.error?.message || (typeof data?.error === "string" ? data.error : "") || status;
+
 async function launchTarget(target, resetSave = false) {
   try {
     const res = await fetch("/api/v1/workbench/launch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target, reset_save: resetSave, map_key: state.catalog.active_map }),
+      body: JSON.stringify({ target, reset_save: resetSave, map: state.catalog.active_map }),
     });
-    const data = await res.json();
-    showToast(data.message || (res.ok ? "正在启动..." : "启动失败"));
+    const data = await res.json().catch(() => ({}));
+    showToast(res.ok ? (data.message || "正在启动...") : `启动失败：${formatErr(data, res.status)}`);
   } catch (err) {
     showToast("启动请求失败：" + err.message);
   }
@@ -171,9 +174,6 @@ export function initArt() {
   });
 
   el("btn-art-refresh")?.addEventListener("click", loadArtGaps);
-
-  const formatErr = (data, status) =>
-    data?.error?.message || (typeof data?.error === "string" ? data.error : "") || status;
 
   el("btn-art-enqueue")?.addEventListener("click", async () => {
     const items = getSelectedArtItems();

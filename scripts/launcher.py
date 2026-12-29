@@ -174,6 +174,11 @@ def stop_pid_file(pid_file: Path, wait_seconds: float = 5.0) -> bool:
 
 def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tuple[bool, int | None]:
     """Ensure Go control plane is running on addr with workbench enabled; returns (started_by_us, pid)."""
+    health = get_backend_health(addr)
+    if health is not None and env.get("EG_REUSE_BACKEND") == "1" and health.get("workbench_enabled") is True:
+        _log(f"Reusing active workbench backend at {addr} (EG_REUSE_BACKEND=1)")
+        return False, None
+
     mp_dir = ROOT / "services" / "multiplayer"
     stale = rebuild and needs_rebuild(
         BACKEND_BIN,
@@ -181,7 +186,6 @@ def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tupl
         (".go", ".html", ".js", ".css", ".svg"),
         ("go.mod", "go.sum"),
     )
-    health = get_backend_health(addr)
     if health is not None and not stale and health.get("workbench_enabled") is True:
         _log(f"Reusing healthy workbench backend at {addr}")
         return False, None
@@ -355,6 +359,11 @@ def _launch_godot(
 
         rc = proc.wait()
         return rc
+    except Exception as exc:
+        _log(f"Launch failed: {exc}")
+        if "Backend failed health check" not in str(exc):
+            notify("Everyone's Game 启动失败", str(exc), urgency="critical")
+        raise
     finally:
         FRONTEND_PID.unlink(missing_ok=True)
         if started_backend and not keep_backend:
