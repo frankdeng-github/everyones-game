@@ -834,6 +834,50 @@ func TestWorkbenchWebUIScopedTabsEBOAndToastWrap(t *testing.T) {
 	}
 }
 
+func TestWorkbenchAIChatMapContextAndMarkdown(t *testing.T) {
+	aiBytes, err := fs.ReadFile(workbenchFS, "web/js/ai.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aiStr := string(aiBytes)
+	if !strings.Contains(aiStr, "m?.gen?.sea_level") {
+		t.Fatalf("web/js/ai.js must read sea_level from m?.gen?.sea_level")
+	}
+	if strings.Contains(aiStr, "sea_level=${m.sea_level}") {
+		t.Fatalf("web/js/ai.js must not read top-level m.sea_level directly")
+	}
+	if !strings.Contains(aiStr, "prefixTemplate") {
+		t.Fatalf("web/js/ai.js must guard against submitting unedited prefixTemplate")
+	}
+	if !strings.Contains(aiStr, "export function renderSafeMarkdown") {
+		t.Fatalf("web/js/ai.js must export renderSafeMarkdown")
+	}
+	for _, cls := range []string{"msg-file-ref", "msg-link", "msg-hr", "msg-h", "msg-ol"} {
+		if !strings.Contains(aiStr, cls) {
+			t.Fatalf("web/js/ai.js missing markdown class %q", cls)
+		}
+	}
+
+	stateBytes, err := fs.ReadFile(workbenchFS, "web/js/state.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stateBytes), "prefixTemplate") {
+		t.Fatalf("web/js/state.js must track prefixTemplate on injectAIPrompt/sendPromptToAI")
+	}
+
+	cssBytes, err := fs.ReadFile(workbenchFS, "web/styles.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cssStr := string(cssBytes)
+	for _, sel := range []string{".msg-h", ".msg-hr", ".msg-ol", ".msg-link", ".msg-file-ref"} {
+		if !strings.Contains(cssStr, sel) {
+			t.Fatalf("web/styles.css missing markdown style %q", sel)
+		}
+	}
+}
+
 func TestWorkbenchBridgeUnwrapsJSONError(t *testing.T) {
 	root := t.TempDir()
 	scriptDir := filepath.Join(root, "tools", "assets")
