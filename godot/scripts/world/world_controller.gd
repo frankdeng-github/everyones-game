@@ -220,7 +220,7 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 func _on_sim_error(message: String) -> void:
 	push_warning("[OurWorldSim] " + message)
 
-func _on_project_reloaded() -> void:
+func _on_project_reloaded(_layers: PackedStringArray = PackedStringArray()) -> void:
 	if _terrain_material == null:
 		return
 	var tex_array := _build_texture_array()

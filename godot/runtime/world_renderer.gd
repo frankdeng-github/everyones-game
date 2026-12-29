@@ -55,13 +55,13 @@ func _init_world() -> void:
 
 	var project_json := _project_dir.path_join("project.json")
 	if FileAccess.file_exists(project_json) and world_bridge.has_method("init_project"):
-		world_bridge.init_project(_project_dir, abs_save)
+		world_bridge.init_project(ProjectSettings.globalize_path("res://../data"), _project_dir, abs_save)
 	elif world_bridge.has_method("init_world_with_preset"):
 		world_bridge.init_world_with_preset(_project_dir, default_preset, abs_save)
 	elif world_bridge.has_method("init_world"):
 		world_bridge.init_world(_project_dir, 42)
 
-func _on_project_reloaded() -> void:
+func _on_project_reloaded(_layers: PackedStringArray = PackedStringArray()) -> void:
 	_rebuild_terrain_material()
 
 func _rebuild_terrain_material() -> void:
