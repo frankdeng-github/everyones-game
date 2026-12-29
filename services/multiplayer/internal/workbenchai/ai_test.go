@@ -1,0 +1,87 @@
+package workbenchai
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestBuildAICommandMCPConfig(t *testing.T) {
+	workdir := t.TempDir()
+	mcpPath := filepath.Join(workdir, ".mcp.json")
+	if err := os.WriteFile(mcpPath, []byte(`{"mcpServers":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd, _ := buildAICommand(context.Background(), "claude", "claude", workdir, "workspace-write", "", "", "", "sys", "hello")
+	foundMCP := false
+	for i := 0; i < len(cmd.Args)-1; i++ {
+		if cmd.Args[i] == "--mcp-config" && cmd.Args[i+1] == mcpPath {
+			foundMCP = true
+			break
+		}
+	}
+	if !foundMCP {
+		t.Fatalf("expected --mcp-config %s in args: %v", mcpPath, cmd.Args)
+	}
+	for _, env := range cmd.Env {
+		if env == "STUDIO_EXTERNAL_MCP_DISABLED=1" {
+			t.Fatalf("did not expect STUDIO_EXTERNAL_MCP_DISABLED=1 in env")
+		}
+	}
+}
+
+func TestParseAgyModelsOutput(t *testing.T) {
+	raw := "\nFetching available models...\ngemini-4-neon-high\tGemini Neon (High)\nclaude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n"
+	models := parseAgyModelsOutput(raw)
+	if len(models) != 2 {
+		t.Fatalf("expected 2 models, got %d: %+v", len(models), models)
+	}
+	if models[0].ID != "gemini-4-neon-high" || models[0].Label != "Gemini Neon (High)" {
+		t.Fatalf("unexpected first model: %+v", models[0])
+	}
+	if models[1].ID != "claude-opus-5-5-medium" || models[1].Label != "Claude Opus 5.5 (Medium)" {
+		t.Fatalf("unexpected second model: %+v", models[1])
+	}
+}
+
+func TestBuildAICommandProfilesAndMCP(t *testing.T) {
+	workdir := t.TempDir()
+	cmdAgy, _ := buildAICommand(context.Background(), "antigravity", "agy", workdir, "full-access", "gemini-4-neon-high", "", "conv-1", "sys", "hi")
+	joinedAgy := strings.Join(cmdAgy.Args, " ")
+	if !strings.Contains(joinedAgy, "--dangerously-skip-permissions") || !strings.Contains(joinedAgy, "--resume conv-1") || !strings.Contains(joinedAgy, "--model gemini-4-neon-high") {
+		t.Fatalf("unexpected agy args: %v", cmdAgy.Args)
+	}
+
+	cmdCodex, stdinCodex := buildAICommand(context.Background(), "codex", "codex", workdir, "read-only", "o3", "/tmp/codex-home", "", "sys", "hi")
+	joinedCodex := strings.Join(cmdCodex.Args, " ")
+	if !strings.Contains(joinedCodex, "-s read-only") || !strings.Contains(joinedCodex, "-m o3") || !strings.Contains(stdinCodex, "sys") {
+		t.Fatalf("unexpected codex args/stdin: %v / %q", cmdCodex.Args, stdinCodex)
+	}
+}
+
+func TestConcurrentChatStreamConflict409(t *testing.T) {
+	svc := NewService(t.TempDir())
+	svc.mu.Lock()
+	svc.sessions["wb-busy"] = &aiSession{ID: "wb-busy", Running: true}
+	svc.mu.Unlock()
+
+	mux := http.NewServeMux()
+	root := t.TempDir()
+	svc.RegisterRoutes(mux, func(http.ResponseWriter, *http.Request, bool) bool { return true }, func() string { return root })
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	resp, err := http.Post(ts.URL+"/api/v1/workbench/chat/stream", "application/json", strings.NewReader(`{"session_id":"wb-busy","prompt":"hi"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict for busy session, got %d", resp.StatusCode)
+	}
+}

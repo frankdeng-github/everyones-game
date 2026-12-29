@@ -17,6 +17,7 @@ import (
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/config"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/protocol"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/registry"
+	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/workbench"
 )
 
 const maxBodyBytes = 64 << 10 // 64 KiB
@@ -27,7 +28,6 @@ type Server struct {
 	tokens       *auth.TokenService
 	logger       *slog.Logger
 	mux          *http.ServeMux
-	ai           *workbenchAIService
 	usedNoncesMu sync.Mutex
 	usedNonces   map[string]time.Time
 }
@@ -42,7 +42,6 @@ func NewServer(cfg config.Config, store *registry.Store, tokens *auth.TokenServi
 		tokens:     tokens,
 		logger:     logger,
 		mux:        http.NewServeMux(),
-		ai:         newWorkbenchAIService(cfg.StateDir),
 		usedNonces: make(map[string]time.Time),
 	}
 	s.registerRoutes()
@@ -69,7 +68,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/rooms/{id}", s.handleCloseRoom)
 
 	s.mux.HandleFunc("POST /api/v1/tickets/verify", s.handleVerifyTicket)
-	s.registerWorkbenchRoutes()
+	workbench.New(s.cfg.WorkbenchRoot, s.cfg.StateDir, workbenchFS, s.logger).RegisterRoutes(s.mux)
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {

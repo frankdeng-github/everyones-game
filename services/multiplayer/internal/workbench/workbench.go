@@ -1,14 +1,14 @@
-package gateway
+package workbench
 
 import (
 	"bytes"
 	"context"
-	"embed"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image/png"
 	"io"
+	"log/slog"
 	"io/fs"
 	"net"
 	"net/http"
@@ -20,10 +20,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/workbenchai"
 )
 
-//go:embed web
-var workbenchFS embed.FS
 
 var (
 	validBlockAssetRe = regexp.MustCompile(`^[a-z0-9_]+\.png$`)
@@ -54,46 +54,39 @@ type workbenchRecipe struct {
 	Output workbenchRecipeIO   `json:"output"`
 }
 
-func (s *Server) registerWorkbenchRoutes() {
-	s.mux.HandleFunc("GET /{$}", s.handleWorkbenchIndex)
-	s.mux.HandleFunc("GET /favicon.ico", s.handleWorkbenchFavicon)
-	s.mux.HandleFunc("GET /static/{file...}", s.handleWorkbenchStatic)
-	s.mux.HandleFunc("GET /assets/blocks/{file}", s.handleBlockAsset)
-	s.mux.HandleFunc("GET /assets/sprites/{file}", s.handleSpriteAsset)
-	s.mux.HandleFunc("GET /assets/icons/items/{file}", s.handleItemIconAsset)
+func (s *Service) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /{$}", s.handleWorkbenchIndex)
+	mux.HandleFunc("GET /favicon.ico", s.handleWorkbenchFavicon)
+	mux.HandleFunc("GET /static/{file...}", s.handleWorkbenchStatic)
+	mux.HandleFunc("GET /assets/blocks/{file}", s.handleBlockAsset)
+	mux.HandleFunc("GET /assets/sprites/{file}", s.handleSpriteAsset)
+	mux.HandleFunc("GET /assets/icons/items/{file}", s.handleItemIconAsset)
 
-	s.mux.HandleFunc("GET /api/v1/workbench/catalog", s.handleGetCatalog)
-	s.mux.HandleFunc("PUT /api/v1/workbench/blocks", s.handlePutBlocks)
-	s.mux.HandleFunc("PUT /api/v1/workbench/recipes", s.handlePutRecipes)
-	s.mux.HandleFunc("PUT /api/v1/workbench/items", s.handlePutItems)
-	s.mux.HandleFunc("PUT /api/v1/workbench/entities", s.handlePutEntities)
-	s.mux.HandleFunc("PUT /api/v1/workbench/biomes", s.handlePutBiomes)
-	s.mux.HandleFunc("PUT /api/v1/workbench/maps/{key}", s.handlePutMap)
-	s.mux.HandleFunc("DELETE /api/v1/workbench/maps/{key}", s.handleDeleteMap)
-	s.mux.HandleFunc("PUT /api/v1/workbench/active-map", s.handlePutActiveMap)
-	s.mux.HandleFunc("PUT /api/v1/workbench/structures/{key}", s.handlePutStructure)
-	s.mux.HandleFunc("DELETE /api/v1/workbench/structures/{key}", s.handleDeleteStructure)
-	s.mux.HandleFunc("POST /api/v1/workbench/sprites/{name}", s.handlePostSprite)
-	s.mux.HandleFunc("GET /api/v1/workbench/art/gaps", s.handleArtGaps)
-	s.mux.HandleFunc("POST /api/v1/workbench/art/enqueue", s.handleArtEnqueue)
-	s.mux.HandleFunc("POST /api/v1/workbench/art/sync", s.handleArtSync)
-	s.mux.HandleFunc("POST /api/v1/workbench/art/generate", s.handleArtGenerate)
-	s.mux.HandleFunc("GET /api/v1/workbench/godot/status", s.handleGodotStatus)
-	s.mux.HandleFunc("POST /api/v1/workbench/godot/reimport", s.handleGodotReimport)
-	s.mux.HandleFunc("POST /api/v1/workbench/map-preview", s.handleMapPreview)
-	s.mux.HandleFunc("POST /api/v1/workbench/launch", s.handleLaunchWorkbench)
-
-	s.mux.HandleFunc("GET /api/v1/workbench/runtimes", s.handleGetRuntimes)
-	s.mux.HandleFunc("PUT /api/v1/workbench/runtimes/{id}", s.handlePutRuntime)
-	s.mux.HandleFunc("GET /api/v1/workbench/sessions", s.handleGetSessions)
-	s.mux.HandleFunc("DELETE /api/v1/workbench/sessions/{id}", s.handleDeleteSession)
-	s.mux.HandleFunc("POST /api/v1/workbench/chat/stream", s.handleChatStream)
-	s.mux.HandleFunc("POST /api/v1/workbench/chat/abort", s.handleChatAbort)
-	s.mux.HandleFunc("POST /api/v1/workbench/verify", s.handleRunVerify)
+	mux.HandleFunc("GET /api/v1/workbench/catalog", s.handleGetCatalog)
+	mux.HandleFunc("PUT /api/v1/workbench/blocks", s.handlePutBlocks)
+	mux.HandleFunc("PUT /api/v1/workbench/recipes", s.handlePutRecipes)
+	mux.HandleFunc("PUT /api/v1/workbench/items", s.handlePutItems)
+	mux.HandleFunc("PUT /api/v1/workbench/entities", s.handlePutEntities)
+	mux.HandleFunc("PUT /api/v1/workbench/biomes", s.handlePutBiomes)
+	mux.HandleFunc("PUT /api/v1/workbench/maps/{key}", s.handlePutMap)
+	mux.HandleFunc("DELETE /api/v1/workbench/maps/{key}", s.handleDeleteMap)
+	mux.HandleFunc("PUT /api/v1/workbench/active-map", s.handlePutActiveMap)
+	mux.HandleFunc("PUT /api/v1/workbench/structures/{key}", s.handlePutStructure)
+	mux.HandleFunc("DELETE /api/v1/workbench/structures/{key}", s.handleDeleteStructure)
+	mux.HandleFunc("POST /api/v1/workbench/sprites/{name}", s.handlePostSprite)
+	mux.HandleFunc("GET /api/v1/workbench/art/gaps", s.handleArtGaps)
+	mux.HandleFunc("POST /api/v1/workbench/art/enqueue", s.handleArtEnqueue)
+	mux.HandleFunc("POST /api/v1/workbench/art/sync", s.handleArtSync)
+	mux.HandleFunc("POST /api/v1/workbench/art/generate", s.handleArtGenerate)
+	mux.HandleFunc("GET /api/v1/workbench/godot/status", s.handleGodotStatus)
+	mux.HandleFunc("POST /api/v1/workbench/godot/reimport", s.handleGodotReimport)
+	mux.HandleFunc("POST /api/v1/workbench/map-preview", s.handleMapPreview)
+	mux.HandleFunc("POST /api/v1/workbench/launch", s.handleLaunchWorkbench)
+	s.ai.RegisterRoutes(mux, s.requireWorkbenchLocal, func() string { return s.root })
 }
 
-func (s *Server) handleWorkbenchIndex(w http.ResponseWriter, _ *http.Request) {
-	data, err := fs.ReadFile(workbenchFS, "web/index.html")
+func (s *Service) handleWorkbenchIndex(w http.ResponseWriter, _ *http.Request) {
+	data, err := fs.ReadFile(s.webFS, "web/index.html")
 	if err != nil {
 		http.NotFound(w, nil)
 		return
@@ -103,8 +96,8 @@ func (s *Server) handleWorkbenchIndex(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *Server) handleWorkbenchFavicon(w http.ResponseWriter, _ *http.Request) {
-	data, err := fs.ReadFile(workbenchFS, "web/favicon.svg")
+func (s *Service) handleWorkbenchFavicon(w http.ResponseWriter, _ *http.Request) {
+	data, err := fs.ReadFile(s.webFS, "web/favicon.svg")
 	if err != nil {
 		http.NotFound(w, nil)
 		return
@@ -114,7 +107,7 @@ func (s *Server) handleWorkbenchFavicon(w http.ResponseWriter, _ *http.Request) 
 	_, _ = w.Write(data)
 }
 
-func (s *Server) handleWorkbenchStatic(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleWorkbenchStatic(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PathValue("file"))
 	if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") {
 		http.NotFound(w, r)
@@ -142,7 +135,7 @@ func (s *Server) handleWorkbenchStatic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := fs.ReadFile(workbenchFS, "web/"+name)
+	data, err := fs.ReadFile(s.webFS, "web/"+name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -152,8 +145,8 @@ func (s *Server) handleWorkbenchStatic(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *Server) requireWorkbenchLocal(w http.ResponseWriter, r *http.Request, checkOrigin bool) bool {
-	if s.cfg.WorkbenchRoot == "" {
+func (s *Service) requireWorkbenchLocal(w http.ResponseWriter, r *http.Request, checkOrigin bool) bool {
+	if s.root == "" {
 		writeError(w, http.StatusNotFound, "workbench_disabled", "EG_WORKBENCH_ROOT is not configured")
 		return false
 	}
@@ -184,7 +177,7 @@ func isLoopbackRequest(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func (s *Server) handleBlockAsset(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleBlockAsset(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, false) {
 		return
 	}
@@ -193,7 +186,7 @@ func (s *Server) handleBlockAsset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid block texture filename")
 		return
 	}
-	target := filepath.Join(s.cfg.WorkbenchRoot, "assets", "textures", "blocks", name)
+	target := filepath.Join(s.root, "assets", "textures", "blocks", name)
 	data, err := os.ReadFile(target)
 	if err != nil {
 		http.NotFound(w, r)
@@ -204,16 +197,16 @@ func (s *Server) handleBlockAsset(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *Server) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, false) {
 		return
 	}
-	blocksRaw, err := os.ReadFile(filepath.Join(s.cfg.WorkbenchRoot, "data", "blocks.json"))
+	blocksRaw, err := os.ReadFile(filepath.Join(s.root, "data", "blocks.json"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read_blocks_failed", err.Error())
 		return
 	}
-	recipesRaw, err := os.ReadFile(filepath.Join(s.cfg.WorkbenchRoot, "data", "recipes.json"))
+	recipesRaw, err := os.ReadFile(filepath.Join(s.root, "data", "recipes.json"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read_recipes_failed", err.Error())
 		return
@@ -229,16 +222,16 @@ func (s *Server) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, gdextErr := os.Stat(filepath.Join(s.cfg.WorkbenchRoot, "rust", "target", "debug", "libvoxel_gdext.so"))
-	_, godotErr := os.Stat(filepath.Join(s.cfg.WorkbenchRoot, "godot", "project.godot"))
+	_, gdextErr := os.Stat(filepath.Join(s.root, "rust", "target", "debug", "libvoxel_gdext.so"))
+	_, godotErr := os.Stat(filepath.Join(s.root, "godot", "project.godot"))
 	_, previewReady := s.findMapPreviewBinary()
 
 	activeMap := s.readActiveMap()
-	items := readOptionalJSONArray(filepath.Join(s.cfg.WorkbenchRoot, "data", "items.json"))
-	entities := readOptionalJSONArray(filepath.Join(s.cfg.WorkbenchRoot, "data", "entities.json"))
-	biomes := readOptionalJSONArray(filepath.Join(s.cfg.WorkbenchRoot, "data", "biomes.json"))
-	maps := readOptionalJSONDir(filepath.Join(s.cfg.WorkbenchRoot, "data", "maps"))
-	structures := readOptionalJSONDir(filepath.Join(s.cfg.WorkbenchRoot, "data", "structures"))
+	items := readOptionalJSONArray(filepath.Join(s.root, "data", "items.json"))
+	entities := readOptionalJSONArray(filepath.Join(s.root, "data", "entities.json"))
+	biomes := readOptionalJSONArray(filepath.Join(s.root, "data", "biomes.json"))
+	maps := readOptionalJSONDir(filepath.Join(s.root, "data", "maps"))
+	structures := readOptionalJSONDir(filepath.Join(s.root, "data", "structures"))
 	sprites := s.readManifestArray("sprites")
 	icons := s.readManifestArray("icons")
 	artSummary := map[string]any{
@@ -250,7 +243,7 @@ func (s *Server) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 	godotBridge := probeGodotBridge()
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"workbench_root": s.cfg.WorkbenchRoot,
+		"workbench_root": s.root,
 		"gdext_ready":    gdextErr == nil,
 		"godot_ready":    godotErr == nil,
 		"preview_ready":  previewReady,
@@ -270,7 +263,7 @@ func (s *Server) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handlePutBlocks(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handlePutBlocks(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -309,14 +302,14 @@ func (s *Server) handlePutBlocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := writeAtomicJSON(filepath.Join(s.cfg.WorkbenchRoot, "data", "blocks.json"), blocks); err != nil {
+	if err := writeAtomicJSON(filepath.Join(s.root, "data", "blocks.json"), blocks); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_blocks_failed", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(blocks)})
 }
 
-func (s *Server) handlePutRecipes(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handlePutRecipes(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -345,14 +338,14 @@ func (s *Server) handlePutRecipes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := writeAtomicJSON(filepath.Join(s.cfg.WorkbenchRoot, "data", "recipes.json"), recipes); err != nil {
+	if err := writeAtomicJSON(filepath.Join(s.root, "data", "recipes.json"), recipes); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_recipes_failed", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(recipes)})
 }
 
-func (s *Server) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -380,7 +373,7 @@ func (s *Server) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	args := []string{filepath.Join(s.cfg.WorkbenchRoot, "scripts", "launcher.py"), subcmd, "--keep-backend"}
+	args := []string{filepath.Join(s.root, "scripts", "launcher.py"), subcmd, "--keep-backend"}
 	if mapKey := strings.TrimSpace(req.Map); mapKey != "" {
 		if !validSlugRe.MatchString(mapKey) {
 			writeError(w, http.StatusBadRequest, "invalid_map", "map key must match ^[a-z0-9_]+$")
@@ -393,7 +386,7 @@ func (s *Server) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cmd := exec.Command("/usr/bin/python3", args...)
-	cmd.Dir = s.cfg.WorkbenchRoot
+	cmd.Dir = s.root
 	if err := cmd.Start(); err != nil {
 		writeError(w, http.StatusInternalServerError, "launch_failed", err.Error())
 		return
@@ -494,8 +487,8 @@ func readOptionalJSONDir(dir string) []any {
 	return out
 }
 
-func (s *Server) readActiveMap() string {
-	raw, err := os.ReadFile(filepath.Join(s.cfg.WorkbenchRoot, "data", "workbench.json"))
+func (s *Service) readActiveMap() string {
+	raw, err := os.ReadFile(filepath.Join(s.root, "data", "workbench.json"))
 	if err != nil {
 		return ""
 	}
@@ -508,8 +501,8 @@ func (s *Server) readActiveMap() string {
 	return strings.TrimSpace(wb.ActiveMap)
 }
 
-func (s *Server) readManifestArray(field string) []any {
-	raw, err := os.ReadFile(filepath.Join(s.cfg.WorkbenchRoot, "assets", "manifest.json"))
+func (s *Service) readManifestArray(field string) []any {
+	raw, err := os.ReadFile(filepath.Join(s.root, "assets", "manifest.json"))
 	if err != nil {
 		return []any{}
 	}
@@ -573,10 +566,10 @@ func probeGodotBridge() map[string]any {
 	return res
 }
 
-func (s *Server) findMapPreviewBinary() (string, bool) {
+func (s *Service) findMapPreviewBinary() (string, bool) {
 	candidates := []string{
-		filepath.Join(s.cfg.WorkbenchRoot, "rust", "target", "debug", "voxel-map-preview"),
-		filepath.Join(s.cfg.WorkbenchRoot, "rust", "target", "release", "voxel-map-preview"),
+		filepath.Join(s.root, "rust", "target", "debug", "voxel-map-preview"),
+		filepath.Join(s.root, "rust", "target", "release", "voxel-map-preview"),
 	}
 	for _, c := range candidates {
 		if info, err := os.Stat(c); err == nil && !info.IsDir() {
@@ -603,7 +596,7 @@ func validateKeyedRecords(records []map[string]any, kind string) (map[string]str
 	return seen, "", ""
 }
 
-func (s *Server) handlePutItems(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handlePutItems(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -616,14 +609,14 @@ func (s *Server) handlePutItems(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, code, msg)
 		return
 	}
-	if err := writeAtomicJSON(filepath.Join(s.cfg.WorkbenchRoot, "data", "items.json"), items); err != nil {
+	if err := writeAtomicJSON(filepath.Join(s.root, "data", "items.json"), items); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_items_failed", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(items)})
 }
 
-func (s *Server) handlePutEntities(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handlePutEntities(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -641,14 +634,14 @@ func (s *Server) handlePutEntities(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing_player", "entities.json must keep key='player'")
 		return
 	}
-	if err := writeAtomicJSON(filepath.Join(s.cfg.WorkbenchRoot, "data", "entities.json"), entities); err != nil {
+	if err := writeAtomicJSON(filepath.Join(s.root, "data", "entities.json"), entities); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_entities_failed", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(entities)})
 }
 
-func (s *Server) handlePutBiomes(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handlePutBiomes(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -665,14 +658,14 @@ func (s *Server) handlePutBiomes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, code, msg)
 		return
 	}
-	if err := writeAtomicJSON(filepath.Join(s.cfg.WorkbenchRoot, "data", "biomes.json"), biomes); err != nil {
+	if err := writeAtomicJSON(filepath.Join(s.root, "data", "biomes.json"), biomes); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_biomes_failed", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(biomes)})
 }
 
-func (s *Server) handlePutMap(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handlePutMap(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -692,7 +685,7 @@ func (s *Server) handlePutMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	preset["key"] = key
-	target := filepath.Join(s.cfg.WorkbenchRoot, "data", "maps", key+".json")
+	target := filepath.Join(s.root, "data", "maps", key+".json")
 	if err := writeAtomicJSON(target, preset); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_map_failed", err.Error())
 		return
@@ -700,7 +693,7 @@ func (s *Server) handlePutMap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key": key})
 }
 
-func (s *Server) handleDeleteMap(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleDeleteMap(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -713,7 +706,7 @@ func (s *Server) handleDeleteMap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cannot_delete_active_map", "cannot delete the active map")
 		return
 	}
-	mapsDir := filepath.Join(s.cfg.WorkbenchRoot, "data", "maps")
+	mapsDir := filepath.Join(s.root, "data", "maps")
 	entries, err := os.ReadDir(mapsDir)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "map_not_found", "maps directory not found")
@@ -741,7 +734,7 @@ func (s *Server) handleDeleteMap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": key})
 }
 
-func (s *Server) handlePutActiveMap(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handlePutActiveMap(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -757,12 +750,12 @@ func (s *Server) handlePutActiveMap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_map_key", "active_map must match ^[a-z0-9_]+$")
 		return
 	}
-	mapPath := filepath.Join(s.cfg.WorkbenchRoot, "data", "maps", key+".json")
+	mapPath := filepath.Join(s.root, "data", "maps", key+".json")
 	if _, err := os.Stat(mapPath); err != nil {
 		writeError(w, http.StatusNotFound, "map_not_found", "map not found: "+key)
 		return
 	}
-	wbPath := filepath.Join(s.cfg.WorkbenchRoot, "data", "workbench.json")
+	wbPath := filepath.Join(s.root, "data", "workbench.json")
 	if err := writeAtomicJSON(wbPath, map[string]string{"active_map": key}); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_active_map_failed", err.Error())
 		return
@@ -770,7 +763,7 @@ func (s *Server) handlePutActiveMap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "active_map": key})
 }
 
-func (s *Server) handlePutStructure(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handlePutStructure(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -797,7 +790,7 @@ func (s *Server) handlePutStructure(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	st["key"] = key
-	target := filepath.Join(s.cfg.WorkbenchRoot, "data", "structures", key+".json")
+	target := filepath.Join(s.root, "data", "structures", key+".json")
 	if err := writeAtomicJSON(target, st); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_structure_failed", err.Error())
 		return
@@ -805,7 +798,7 @@ func (s *Server) handlePutStructure(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key": key})
 }
 
-func (s *Server) handleDeleteStructure(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleDeleteStructure(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -814,7 +807,7 @@ func (s *Server) handleDeleteStructure(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_structure_key", "structure key must match ^[a-z0-9_]+$")
 		return
 	}
-	target := filepath.Join(s.cfg.WorkbenchRoot, "data", "structures", key+".json")
+	target := filepath.Join(s.root, "data", "structures", key+".json")
 	if _, err := os.Stat(target); os.IsNotExist(err) {
 		writeError(w, http.StatusNotFound, "structure_not_found", "structure not found: "+key)
 		return
@@ -826,7 +819,7 @@ func (s *Server) handleDeleteStructure(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": key})
 }
 
-func (s *Server) handleSpriteAsset(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleSpriteAsset(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, false) {
 		return
 	}
@@ -835,7 +828,7 @@ func (s *Server) handleSpriteAsset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid sprite filename")
 		return
 	}
-	target := filepath.Join(s.cfg.WorkbenchRoot, "assets", "sprites", name)
+	target := filepath.Join(s.root, "assets", "sprites", name)
 	data, err := os.ReadFile(target)
 	if err != nil {
 		http.NotFound(w, r)
@@ -857,7 +850,7 @@ func isValidSpriteDimensions(w, h int) bool {
 	return isPow2(w) && isPow2(h) && w <= 128 && h <= 128
 }
 
-func (s *Server) handlePostSprite(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handlePostSprite(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -910,7 +903,7 @@ func (s *Server) handlePostSprite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	spriteRelPath := "assets/sprites/" + name + ".png"
-	spriteAbsPath := filepath.Join(s.cfg.WorkbenchRoot, spriteRelPath)
+	spriteAbsPath := filepath.Join(s.root, spriteRelPath)
 	if err := writeAtomicBytes(spriteAbsPath, rawPNG); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_sprite_failed", err.Error())
 		return
@@ -929,7 +922,7 @@ func (s *Server) handlePostSprite(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleItemIconAsset(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleItemIconAsset(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, false) {
 		return
 	}
@@ -938,7 +931,7 @@ func (s *Server) handleItemIconAsset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid icon filename")
 		return
 	}
-	target := filepath.Join(s.cfg.WorkbenchRoot, "assets", "icons", "items", name)
+	target := filepath.Join(s.root, "assets", "icons", "items", name)
 	data, err := os.ReadFile(target)
 	if err != nil {
 		http.NotFound(w, r)
@@ -949,8 +942,8 @@ func (s *Server) handleItemIconAsset(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *Server) runCreateArtBridge(w http.ResponseWriter, r *http.Request, args ...string) {
-	scriptPath := filepath.Join(s.cfg.WorkbenchRoot, "tools", "assets", "create_art_bridge.py")
+func (s *Service) runCreateArtBridge(w http.ResponseWriter, r *http.Request, args ...string) {
+	scriptPath := filepath.Join(s.root, "tools", "assets", "create_art_bridge.py")
 	if info, err := os.Stat(scriptPath); err != nil || info.IsDir() {
 		writeError(w, http.StatusServiceUnavailable, "bridge_unavailable", "tools/assets/create_art_bridge.py not found")
 		return
@@ -961,7 +954,7 @@ func (s *Server) runCreateArtBridge(w http.ResponseWriter, r *http.Request, args
 
 	cmdArgs := append([]string{scriptPath}, args...)
 	cmd := exec.CommandContext(ctx, "python3", cmdArgs...)
-	cmd.Dir = s.cfg.WorkbenchRoot
+	cmd.Dir = s.root
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "create_art_bridge_failed", strings.TrimSpace(string(out)))
@@ -978,14 +971,14 @@ func (s *Server) runCreateArtBridge(w http.ResponseWriter, r *http.Request, args
 	})
 }
 
-func (s *Server) handleArtGaps(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleArtGaps(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, false) {
 		return
 	}
-	s.runCreateArtBridge(w, r, "scan", "--root", s.cfg.WorkbenchRoot)
+	s.runCreateArtBridge(w, r, "scan", "--root", s.root)
 }
 
-func (s *Server) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -1033,7 +1026,7 @@ func (s *Server) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 			addKey(item.ID)
 		}
 	}
-	args := []string{"enqueue", "--root", s.cfg.WorkbenchRoot}
+	args := []string{"enqueue", "--root", s.root}
 	if len(keys) > 0 {
 		args = append(args, "--asset-ids", strings.Join(keys, ","))
 	}
@@ -1046,7 +1039,7 @@ func (s *Server) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 	s.runCreateArtBridge(w, r, args...)
 }
 
-func (s *Server) handleArtSync(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleArtSync(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -1067,7 +1060,7 @@ func (s *Server) handleArtSync(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	args := []string{"sync", "--root", s.cfg.WorkbenchRoot}
+	args := []string{"sync", "--root", s.root}
 	if jobID := strings.TrimSpace(req.JobID); jobID != "" {
 		args = append(args, "--job-id", jobID)
 	}
@@ -1077,7 +1070,7 @@ func (s *Server) handleArtSync(w http.ResponseWriter, r *http.Request) {
 	s.runCreateArtBridge(w, r, args...)
 }
 
-func (s *Server) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -1121,7 +1114,7 @@ func (s *Server) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "missing asset_id or item.key")
 		return
 	}
-	args := []string{"generate", "--root", s.cfg.WorkbenchRoot, "--asset-id", key}
+	args := []string{"generate", "--root", s.root, "--asset-id", key}
 	if prompt != "" {
 		args = append(args, "--prompt", prompt)
 	}
@@ -1131,19 +1124,19 @@ func (s *Server) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
 	s.runCreateArtBridge(w, r, args...)
 }
 
-func (s *Server) handleGodotStatus(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleGodotStatus(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, false) {
 		return
 	}
 	status := probeGodotBridge()
-	_, gdextErr := os.Stat(filepath.Join(s.cfg.WorkbenchRoot, "rust", "target", "debug", "libvoxel_gdext.so"))
-	_, godotErr := os.Stat(filepath.Join(s.cfg.WorkbenchRoot, "godot", "project.godot"))
+	_, gdextErr := os.Stat(filepath.Join(s.root, "rust", "target", "debug", "libvoxel_gdext.so"))
+	_, godotErr := os.Stat(filepath.Join(s.root, "godot", "project.godot"))
 	status["gdext_ready"] = gdextErr == nil
 	status["godot_ready"] = godotErr == nil
 	writeJSON(w, http.StatusOK, status)
 }
 
-func (s *Server) handleGodotReimport(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleGodotReimport(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -1177,15 +1170,15 @@ func (s *Server) handleGodotReimport(w http.ResponseWriter, r *http.Request) {
 		ctx,
 		"flatpak",
 		"run",
-		"--filesystem="+s.cfg.WorkbenchRoot,
+		"--filesystem="+s.root,
 		"org.godotengine.Godot",
 		"--headless",
 		"--path",
-		filepath.Join(s.cfg.WorkbenchRoot, "godot"),
+		filepath.Join(s.root, "godot"),
 		"--import",
 		"--quit",
 	)
-	cmd.Dir = s.cfg.WorkbenchRoot
+	cmd.Dir = s.root
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "godot_reimport_failed", strings.TrimSpace(string(out))+"\n"+err.Error())
@@ -1205,8 +1198,8 @@ type manifestSpriteEntry struct {
 	Source string `json:"source,omitempty"`
 }
 
-func (s *Server) upsertManifestSprite(name, relPath string, w, h int) error {
-	manifestPath := filepath.Join(s.cfg.WorkbenchRoot, "assets", "manifest.json")
+func (s *Service) upsertManifestSprite(name, relPath string, w, h int) error {
+	manifestPath := filepath.Join(s.root, "assets", "manifest.json")
 	manifest := map[string]any{
 		"textures": []any{},
 		"sprites":  []manifestSpriteEntry{},
@@ -1250,7 +1243,7 @@ func (s *Server) upsertManifestSprite(name, relPath string, w, h int) error {
 	return writeAtomicJSON(manifestPath, manifest)
 }
 
-func (s *Server) handleMapPreview(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleMapPreview(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
@@ -1289,7 +1282,7 @@ func (s *Server) handleMapPreview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	args := []string{"--data-dir", filepath.Join(s.cfg.WorkbenchRoot, "data")}
+	args := []string{"--data-dir", filepath.Join(s.root, "data")}
 	if strings.TrimSpace(req.MapKey) != "" {
 		args = append(args, "--map", strings.TrimSpace(req.MapKey))
 	}
@@ -1313,7 +1306,7 @@ func (s *Server) handleMapPreview(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, binPath, args...)
-	cmd.Dir = s.cfg.WorkbenchRoot
+	cmd.Dir = s.root
 	if len(stdinData) > 0 {
 		cmd.Stdin = bytes.NewReader(stdinData)
 	}
@@ -1333,4 +1326,42 @@ func (s *Server) handleMapPreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(stdout.Bytes())
+}
+
+type Service struct {
+	root     string
+	stateDir string
+	webFS    fs.FS
+	logger   *slog.Logger
+	ai       *workbenchai.Service
+}
+
+func New(root, stateDir string, webFS fs.FS, logger *slog.Logger) *Service {
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return &Service{
+		root:     root,
+		stateDir: stateDir,
+		webFS:    webFS,
+		logger:   logger,
+		ai:       workbenchai.NewService(stateDir),
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{"error": map[string]any{"code": code, "message": message}})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
 }
