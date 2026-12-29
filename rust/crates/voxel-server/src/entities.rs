@@ -797,9 +797,16 @@ impl EntityManager {
         registry: &GameDataRegistry,
         preset: Option<&WorldPresetDef>,
     ) -> Option<HitEntityResult> {
+        if !origin.iter().all(|v| v.is_finite())
+            || !dir.iter().all(|v| v.is_finite())
+            || !max_dist.is_finite()
+            || !damage.is_finite()
+        {
+            return None;
+        }
         let clamped_dist = max_dist.clamp(0.1, 5.5);
         let dir_len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
-        if dir_len < 1e-5 {
+        if !dir_len.is_finite() || dir_len < 1e-5 {
             return None;
         }
         let ndir = [dir[0] / dir_len, dir[1] / dir_len, dir[2] / dir_len];

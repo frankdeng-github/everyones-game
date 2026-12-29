@@ -1,9 +1,6 @@
 extends Node3D
 class_name WorldController
 
-signal world_ready
-signal telemetry_updated(chunk_count: int, vertex_count: int, tick_count: int)
-
 const CHUNK_SIZE: int = 16
 
 @export var world_seed: int = 42
@@ -23,13 +20,13 @@ var _terrain_material: ShaderMaterial
 var _companions: Dictionary = {} # int -> CompanionVisual
 var _entities: Dictionary = {} # int -> EntityVisual
 var _entity_snapshots: Array = []
-var _tick_count: int = 0
 
 func _ready() -> void:
-	_setup_material()
 	_setup_world_node()
+	_setup_material()
+	if world_node != null and world_node.has_method("set_chunk_material") and _terrain_material != null:
+		world_node.set_chunk_material(_terrain_material)
 	call_deferred("_sync_initial_snapshot")
-	world_ready.emit()
 
 func _setup_material() -> void:
 	_terrain_material = ShaderMaterial.new()
@@ -42,7 +39,11 @@ func _build_texture_array() -> Texture2DArray:
 	var images: Array[Image] = []
 	var layer_paths: Array[String] = []
 
-	if FileAccess.file_exists(manifest_path):
+	if world_node != null and world_node.has_method("get_texture_layers"):
+		var layers: PackedStringArray = world_node.get_texture_layers()
+		for l in layers:
+			layer_paths.append("res://../assets/textures/blocks/" + l + ".png")
+	elif FileAccess.file_exists(manifest_path):
 		var f := FileAccess.open(manifest_path, FileAccess.READ)
 		if f != null:
 			var parsed = JSON.parse_string(f.get_as_text())
@@ -50,11 +51,6 @@ func _build_texture_array() -> Texture2DArray:
 				for entry in parsed["textures"]:
 					if typeof(entry) == TYPE_DICTIONARY and entry.has("path"):
 						layer_paths.append("res://../" + str(entry["path"]))
-
-	if layer_paths.is_empty() and world_node != null and world_node.has_method("get_texture_layers"):
-		var layers: PackedStringArray = world_node.get_texture_layers()
-		for l in layers:
-			layer_paths.append("res://../assets/textures/blocks/" + l + ".png")
 
 	for p in layer_paths:
 		var img: Image = null
@@ -123,8 +119,6 @@ func _setup_world_node() -> void:
 		world_node.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 	if world_node.has_signal("sim_error"):
 		world_node.connect("sim_error", Callable(self, "_on_sim_error"))
-	if world_node.has_method("set_chunk_material") and _terrain_material != null:
-		world_node.set_chunk_material(_terrain_material)
 
 	var active_preset := _resolve_active_preset()
 	var env_save := OS.get_environment("EVERYONES_GAME_SAVE_DIR").strip_edges()
@@ -148,11 +142,6 @@ func _setup_world_node() -> void:
 func _sync_initial_snapshot() -> void:
 	if world_node != null and world_node.has_method("get_snapshot_json"):
 		_on_snapshot_updated(world_node.get_snapshot_json())
-
-func _process(_delta: float) -> void:
-	if world_node != null:
-		_tick_count += 1
-		telemetry_updated.emit(get_chunk_count(), get_total_vertices(), _tick_count)
 
 func _on_snapshot_updated(snapshot_json: String) -> void:
 	var parsed = JSON.parse_string(snapshot_json)
@@ -239,9 +228,3 @@ func get_total_vertices() -> int:
 
 func get_beacon_light_count() -> int:
 	return _beacon_lights.size()
-
-func get_entity_visual_count() -> int:
-	return _entities.size()
-
-func get_entity_snapshot_list() -> Array:
-	return _entity_snapshots

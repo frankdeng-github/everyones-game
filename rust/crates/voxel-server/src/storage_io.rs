@@ -157,28 +157,24 @@ fn storage_loop(
             }
             StorageCommand::SaveChunksBatch { dim, chunks } => {
                 let mut encoded = Vec::with_capacity(chunks.len());
-                let mut encode_err = None;
                 for (cpos, voxels) in chunks {
                     match ChunkPayloadV2::encode_from_ids(&voxels, &registry, None, None) {
                         Ok(payload) => encoded.push((cpos.x, cpos.y, cpos.z, payload)),
                         Err(e) => {
-                            encode_err = Some(e.to_string());
-                            break;
+                            let _ = res_tx.send(StorageResult::Error {
+                                pos: Some(DimChunkPos::new(dim.clone(), cpos)),
+                                message: e.to_string(),
+                            });
                         }
                     }
                 }
-                if let Some(msg) = encode_err {
-                    let _ = res_tx.send(StorageResult::Error {
-                        pos: None,
-                        message: msg,
-                    });
-                    continue;
-                }
-                if let Err(e) = store.write_chunks_batch(dim.resource_id(), &encoded) {
-                    let _ = res_tx.send(StorageResult::Error {
-                        pos: None,
-                        message: e.to_string(),
-                    });
+                if !encoded.is_empty() {
+                    if let Err(e) = store.write_chunks_batch(dim.resource_id(), &encoded) {
+                        let _ = res_tx.send(StorageResult::Error {
+                            pos: None,
+                            message: e.to_string(),
+                        });
+                    }
                 }
             }
             StorageCommand::SaveWorldMeta(meta) => {

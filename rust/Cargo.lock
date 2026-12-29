@@ -297,6 +297,7 @@ name = "voxel-server"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "voxel-data",
  "voxel-protocol",
  "voxel-world",

@@ -171,3 +171,46 @@ class TestInstallMcpConfig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_upsert_named_file_rejects_path_traversal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mcp, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(mcp, "DATA_DIR", tmp_path / "data")
+    res = mcp.dispatch_tool("eg_upsert_map", {"key": "../escape", "data": {"name": "bad"}})
+    assert res["ok"] is False
+    assert not (tmp_path / "escape.json").exists()
+
+    ok_res = mcp.dispatch_tool("eg_upsert_map", {"id": "starter_town", "data": {"id": "starter_town", "name": "Town"}})
+    assert ok_res["ok"] is True
+    saved = json.loads((tmp_path / "data" / "maps" / "starter_town.json").read_text(encoding="utf-8"))
+    assert saved["key"] == "starter_town"
+    assert "id" not in saved
+
+
+def test_upsert_catalog_entry_rust_key_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True)
+    (data_dir / "items.json").write_text("[]\n", encoding="utf-8")
+    (data_dir / "blocks.json").write_text('[{"id": 1, "key": "dirt"}]\n', encoding="utf-8")
+    monkeypatch.setattr(mcp, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(mcp, "DATA_DIR", data_dir)
+
+    mcp.dispatch_tool("eg_upsert_item", {"id": "ruby", "name": "Ruby"})
+    items = json.loads((data_dir / "items.json").read_text(encoding="utf-8"))
+    assert items[0]["key"] == "ruby"
+    assert "id" not in items[0]
+
+    mcp.dispatch_tool("eg_upsert_block", {"id": "ruby_block", "name": "Ruby Block"})
+    blocks = json.loads((data_dir / "blocks.json").read_text(encoding="utf-8"))
+    assert blocks[1]["key"] == "ruby_block"
+    assert isinstance(blocks[1]["id"], int) and blocks[1]["id"] == 2
+
+
+def test_read_message_case_insensitive_headers() -> None:
+    import io
+
+    body = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+    raw = b"Content-Type: application/json\r\ncontent-length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+    msg, framing = mcp._read_message(io.BytesIO(raw))
+    assert framing == "content-length"
+    assert msg == {"jsonrpc": "2.0", "id": 1, "method": "ping"}

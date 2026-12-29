@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/auth"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/config"
@@ -676,6 +677,132 @@ func TestWorkbenchSessionPersistenceAndDelete(t *testing.T) {
 		t.Fatalf("DELETE session failed: %v, %v", err, delResp)
 	}
 	_ = delResp.Body.Close()
+}
+
+func TestTruncateRunesUTF8(t *testing.T) {
+	s := strings.Repeat("中", 150)
+	got := truncateRunes(s, 140)
+	if !utf8.ValidString(got) {
+		t.Fatalf("expected valid UTF-8, got invalid")
+	}
+	if utf8.RuneCountInString(got) != 140 {
+		t.Fatalf("expected 140 runes, got %d", utf8.RuneCountInString(got))
+	}
+}
+
+func TestCorruptManifestRefusal(t *testing.T) {
+	root := t.TempDir()
+	manifestPath := filepath.Join(root, "assets", "manifest.json")
+	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, []byte("{corrupt json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: t.TempDir()}, nil, nil, nil)
+	if err := srv.upsertManifestSprite("hero", "assets/sprites/hero.png", 16, 16); err == nil {
+		t.Fatalf("expected error on corrupt manifest.json, got nil")
+	}
+	raw, _ := os.ReadFile(manifestPath)
+	if string(raw) != "{corrupt json" {
+		t.Fatalf("corrupt manifest.json should not be overwritten, got %q", string(raw))
+	}
+}
+
+func TestHandleMapPreviewInvalidMapKey(t *testing.T) {
+	root := t.TempDir()
+	binPath := filepath.Join(root, "rust", "target", "release", "voxel-map-preview")
+	if err := os.MkdirAll(filepath.Dir(binPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: t.TempDir()}, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Post(ts.URL+"/api/v1/workbench/map-preview", "application/json", strings.NewReader(`{"map_key":"../bad"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid map_key, got %d", resp.StatusCode)
+	}
+}
+
+func TestConcurrentChatStreamConflict409(t *testing.T) {
+	srv := NewServer(config.Config{WorkbenchRoot: t.TempDir(), StateDir: t.TempDir()}, nil, nil, nil)
+	srv.ai.mu.Lock()
+	srv.ai.sessions["wb-busy"] = &aiSession{ID: "wb-busy", Running: true}
+	srv.ai.mu.Unlock()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Post(ts.URL+"/api/v1/workbench/chat/stream", "application/json", strings.NewReader(`{"session_id":"wb-busy","prompt":"hi"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict for busy session, got %d", resp.StatusCode)
+	}
+}
+
+func TestArtBridgeCLIArgs(t *testing.T) {
+	root := t.TempDir()
+	scriptPath := filepath.Join(root, "tools", "assets", "create_art_bridge.py")
+	if err := os.MkdirAll(filepath.Dir(scriptPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps({'args': sys.argv[1:]}))\n"
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: t.TempDir()}, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. gaps -> scan --root <root>
+	resp, err := http.Get(ts.URL + "/api/v1/workbench/art/gaps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Args []string `json:"args"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	_ = resp.Body.Close()
+	if len(out.Args) < 3 || out.Args[0] != "scan" || out.Args[1] != "--root" || out.Args[2] != root {
+		t.Fatalf("unexpected scan args: %+v", out.Args)
+	}
+
+	// 2. enqueue -> enqueue --root <root> --asset-ids a,b
+	resp2, err := http.Post(ts.URL+"/api/v1/workbench/art/enqueue", "application/json", strings.NewReader(`{"items":[{"key":"a"},{"key":"b"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Args = nil
+	_ = json.NewDecoder(resp2.Body).Decode(&out)
+	_ = resp2.Body.Close()
+	if len(out.Args) < 5 || out.Args[0] != "enqueue" || out.Args[3] != "--asset-ids" || out.Args[4] != "a,b" {
+		t.Fatalf("unexpected enqueue args: %+v", out.Args)
+	}
+
+	// 3. generate -> generate --root <root> --asset-id a --prompt p
+	resp3, err := http.Post(ts.URL+"/api/v1/workbench/art/generate", "application/json", strings.NewReader(`{"item":{"key":"a","prompt":"p"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Args = nil
+	_ = json.NewDecoder(resp3.Body).Decode(&out)
+	_ = resp3.Body.Close()
+	if len(out.Args) < 7 || out.Args[0] != "generate" || out.Args[3] != "--asset-id" || out.Args[4] != "a" || out.Args[5] != "--prompt" || out.Args[6] != "p" {
+		t.Fatalf("unexpected generate args: %+v", out.Args)
+	}
 }
 
 func TestWorkbenchEmbeddedAppJSAIContract(t *testing.T) {

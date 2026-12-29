@@ -78,18 +78,45 @@ impl ChunkData {
     }
 
     pub fn from_dense(pos: ChunkPos, voxels: &[u16]) -> Self {
-        let mut chunk = Self::new(pos);
-        if voxels.len() == CHUNK_VOLUME {
-            for (i, &v) in voxels.iter().enumerate() {
-                if v != 0 {
-                    let x = i % CHUNK_SIZE;
-                    let z = (i / CHUNK_SIZE) % CHUNK_SIZE;
-                    let y = i / (CHUNK_SIZE * CHUNK_SIZE);
-                    chunk.set(x, y, z, v);
-                }
+        if voxels.len() != CHUNK_VOLUME {
+            return Self::new(pos);
+        }
+        let first = voxels[0];
+        let mut palette = Vec::with_capacity(16);
+        palette.push(first);
+        let mut indices = Box::new([0u8; CHUNK_VOLUME]);
+        for (i, &v) in voxels.iter().enumerate() {
+            if v == first {
+                continue;
+            }
+            if let Some(pidx) = palette.iter().position(|&b| b == v) {
+                indices[i] = pidx as u8;
+            } else if palette.len() < 256 {
+                let pidx = palette.len() as u8;
+                palette.push(v);
+                indices[i] = pidx;
+            } else {
+                let dense: Box<[BlockId; CHUNK_VOLUME]> =
+                    voxels.to_vec().into_boxed_slice().try_into().unwrap();
+                return Self {
+                    pos,
+                    storage: ChunkStorage::Dense16 { voxels: dense },
+                    light: None,
+                    state_meta: None,
+                };
             }
         }
-        chunk
+        let storage = if palette.len() == 1 {
+            ChunkStorage::Uniform(first)
+        } else {
+            ChunkStorage::Indexed8 { palette, indices }
+        };
+        Self {
+            pos,
+            storage,
+            light: None,
+            state_meta: None,
+        }
     }
 
     #[inline]

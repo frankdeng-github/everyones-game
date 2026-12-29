@@ -172,7 +172,7 @@ def test_sync_downloads_postprocesses_and_updates_manifest(tmp_path: Path, monke
     finally:
         server.shutdown()
 
-    coal_path = repo / "assets" / "icons" / "coal.png"
+    coal_path = repo / "assets" / "icons" / "items" / "coal.png"
     assert coal_path.is_file()
     with Image.open(coal_path) as img:
         assert img.size == (16, 16)
@@ -194,8 +194,8 @@ def test_generate_single_posts_to_gemini_and_updates_manifest(tmp_path: Path, mo
         server.shutdown()
 
     assert res["ok"] is True
-    assert res["target_path"] == "assets/icons/goblin_fang.png"
-    assert (repo / "assets" / "icons" / "goblin_fang.png").is_file()
+    assert res["target_path"] == "assets/icons/items/goblin_fang.png"
+    assert (repo / "assets" / "icons" / "items" / "goblin_fang.png").is_file()
 
 
 def test_sync_assets_preserves_icons_and_source(tmp_path: Path) -> None:
@@ -219,3 +219,29 @@ def test_sync_assets_preserves_icons_and_source(tmp_path: Path) -> None:
     manifest = sync_assets.sync_assets(src, repo, use_pixelfixer=False)
     assert manifest["textures"][0]["source"] == "starter"
     assert manifest["icons"][0]["source"] == "create_art"
+
+
+def test_scan_assets_includes_key_prompt_and_gaps(tmp_path: Path) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    res = create_art_bridge.scan_assets(repo)
+    assert res["ok"] is True
+    assert res["gaps"] == res["items"]
+    assert len(res["items"]) > 0
+    for item in res["items"]:
+        assert item["key"] == item["id"]
+        assert isinstance(item["prompt"], str) and len(item["prompt"]) > 0
+        if item["section"] == "icons":
+            assert item["target_path"].startswith("assets/icons/items/")
+
+
+def test_sync_rejects_invalid_candidate_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+    state = _MockCreateArtState()
+    state.jobs[0]["tasks"][0]["candidates"] = [{"version": "../evil", "approved": True}]
+    server, url = _start_mock_server(state)
+    try:
+        with pytest.raises(ValueError, match="Invalid candidate version"):
+            create_art_bridge.sync_from_create_art(repo, url, job_id="job-1")
+    finally:
+        server.shutdown()

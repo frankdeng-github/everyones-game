@@ -96,6 +96,9 @@ impl CommandDispatcher {
                 let z = parts[3]
                     .parse::<f32>()
                     .map_err(|_| format!("Invalid z coordinate: {}", parts[3]))?;
+                if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                    return Err("Coordinates must be finite numbers".to_string());
+                }
                 Ok(ParsedCommand::Tp { x, y, z })
             }
             "give" => {
@@ -227,6 +230,9 @@ impl CommandDispatcher {
                     let z = parts[4]
                         .parse::<f32>()
                         .map_err(|_| format!("Invalid z: {}", parts[4]))?;
+                    if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                        return Err("Coordinates must be finite numbers".to_string());
+                    }
                     Some([x, y, z])
                 } else {
                     None

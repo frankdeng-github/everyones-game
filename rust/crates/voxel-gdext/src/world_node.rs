@@ -61,9 +61,6 @@ impl INode3D for OurWorld {
 #[godot_api]
 impl OurWorld {
     #[signal]
-    fn chunk_dirty(cx: i32, cy: i32, cz: i32);
-
-    #[signal]
     fn snapshot_updated(snapshot_json: GString);
 
     #[signal]
@@ -233,11 +230,6 @@ impl OurWorld {
     }
 
     #[func]
-    pub fn get_chunk_mesh_dict(&self, _cx: i32, _cy: i32, _cz: i32) -> VarDictionary {
-        VarDictionary::new()
-    }
-
-    #[func]
     pub fn get_chunk_count(&self) -> i32 {
         self.chunk_nodes.len() as i32
     }
@@ -349,28 +341,14 @@ impl OurWorld {
             Ok(reg) => {
                 let arc_reg = Arc::new(reg);
                 let (client_tx, server_tx) = LocalTransport::pair();
-                let srv = if let Some(preset) = preset_key {
-                    IntegratedServer::new_with_preset(
-                        seed,
-                        Arc::clone(&arc_reg),
-                        Some(PathBuf::from(data_dir)),
-                        Some(preset),
-                        save_dir,
-                        Box::new(server_tx),
-                    )
-                } else {
-                    match save_dir {
-                        Some(dir) => IntegratedServer::new_with_storage(
-                            seed,
-                            Arc::clone(&arc_reg),
-                            dir,
-                            Box::new(server_tx),
-                        ),
-                        None => {
-                            IntegratedServer::new(seed, Arc::clone(&arc_reg), Box::new(server_tx))
-                        }
-                    }
-                };
+                let srv = IntegratedServer::new_with_preset(
+                    seed,
+                    Arc::clone(&arc_reg),
+                    Some(PathBuf::from(data_dir)),
+                    preset_key,
+                    save_dir,
+                    Box::new(server_tx),
+                );
                 let cli = ClientWorld::new(arc_reg, Box::new(client_tx));
                 self.server = Some(srv);
                 self.client = Some(cli);
@@ -387,18 +365,34 @@ impl OurWorld {
     }
 
     fn poll_client_and_upload(&mut self, max_count: usize) {
-        let (unloaded, ready, snap_opt, cmd_outputs, errors) = {
+        let (active_dim, unloaded, ready, snap_opt, cmd_outputs, errors) = {
             let Some(cli) = self.client.as_mut() else {
                 return;
             };
             cli.poll();
+            let active_dim = cli.active_dimension().clone();
             let unloaded = cli.drain_unloaded_chunks();
             let ready = cli.drain_ready_meshes(max_count);
             let snap_opt = cli.take_snapshot_if_dirty();
             let cmd_outputs = cli.drain_command_outputs();
             let errors = cli.drain_errors();
-            (unloaded, ready, snap_opt, cmd_outputs, errors)
+            (active_dim, unloaded, ready, snap_opt, cmd_outputs, errors)
         };
+
+        let stale_dims: Vec<_> = self
+            .chunk_nodes
+            .keys()
+            .filter(|dpos| dpos.dim != active_dim)
+            .cloned()
+            .collect();
+        for dpos in stale_dims {
+            if let Some(mut old_node) = self.chunk_nodes.remove(&dpos) {
+                old_node.queue_free();
+            }
+            if let Some(old_verts) = self.chunk_verts.remove(&dpos) {
+                self.total_vertices -= old_verts;
+            }
+        }
 
         for dpos in unloaded {
             if let Some(mut old_node) = self.chunk_nodes.remove(&dpos) {

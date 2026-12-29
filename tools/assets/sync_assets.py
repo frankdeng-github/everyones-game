@@ -7,7 +7,9 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from typing import Any
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,11 +28,50 @@ def find_pixelfixer(root: Path) -> Path | None:
             return p
     for rel in (
         root.parent / "CreateGame" / "studio" / "tools" / "pixelfixer" / "target" / "release" / "pixelfixer",
-        Path("/home/frank/Frank-vault/01-Projects/CreateGame/studio/tools/pixelfixer/target/release/pixelfixer"),
     ):
         if rel.is_file():
             return rel
     return None
+
+
+def atomic_write_bytes(target: Path, data: bytes) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, target)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+def load_manifest(root: Path) -> dict[str, list[dict[str, Any]]]:
+    manifest_path = root / "assets" / "manifest.json"
+    manifest: dict[str, list[dict[str, Any]]] = {"textures": [], "sprites": [], "icons": [], "audio": []}
+    if manifest_path.is_file():
+        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for key in ("textures", "sprites", "icons", "audio"):
+            if isinstance(loaded.get(key), list):
+                manifest[key] = loaded[key]
+    return manifest
+
+
+def save_manifest(root: Path, manifest: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+    manifest_path = root / "assets" / "manifest.json"
+    out: dict[str, list[dict[str, Any]]] = {
+        "textures": sorted(manifest.get("textures", []), key=lambda x: x["name"]),
+        "sprites": sorted(manifest.get("sprites", []), key=lambda x: x["name"]),
+    }
+    if manifest.get("icons"):
+        out["icons"] = sorted(manifest["icons"], key=lambda x: x["name"])
+    if manifest.get("audio"):
+        out["audio"] = sorted(manifest["audio"], key=lambda x: x["name"])
+    atomic_write_bytes(manifest_path, (json.dumps(out, indent=2) + "\n").encode("utf-8"))
+    return out
 
 
 def validate_image_size(kind: str, w: int, h: int) -> bool:
@@ -46,21 +87,15 @@ def sync_assets(source_dir: Path, root: Path, use_pixelfixer: bool = True) -> di
     assets_dir = root / "assets"
     tex_dir = assets_dir / "textures" / "blocks"
     sprite_dir = assets_dir / "sprites"
-    icon_dir = assets_dir / "icons"
+    icon_dir = assets_dir / "icons" / "items"
     audio_dir = assets_dir / "audio"
-    manifest_path = assets_dir / "manifest.json"
 
     tex_dir.mkdir(parents=True, exist_ok=True)
     sprite_dir.mkdir(parents=True, exist_ok=True)
     icon_dir.mkdir(parents=True, exist_ok=True)
     audio_dir.mkdir(parents=True, exist_ok=True)
 
-    manifest: dict[str, list[dict]] = {"textures": [], "sprites": [], "icons": [], "audio": []}
-    if manifest_path.is_file():
-        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for key in ("textures", "sprites", "icons", "audio"):
-            if key in loaded and isinstance(loaded[key], list):
-                manifest[key] = loaded[key]
+    manifest = load_manifest(root)
 
     by_name = {
         key: {item["name"]: item for item in manifest[key]}
@@ -87,27 +122,35 @@ def sync_assets(source_dir: Path, root: Path, use_pixelfixer: bool = True) -> di
                 kind = "textures"
                 dest_dir = tex_dir
             dest = dest_dir / f"{name}.png"
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{name}.", suffix=".png", dir=str(dest_dir))
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            try:
+                if pixelfixer is not None:
+                    res = subprocess.run(
+                        [str(pixelfixer), "process", str(src), str(tmp_path), "fast"],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    if res.returncode != 0:
+                        shutil.copy2(src, tmp_path)
+                else:
+                    shutil.copy2(src, tmp_path)
 
-            if pixelfixer is not None:
-                res = subprocess.run(
-                    [str(pixelfixer), "process", str(src), str(dest), "fast"],
-                    capture_output=True,
-                    text=True,
-                )
-                if res.returncode != 0:
-                    shutil.copy2(src, dest)
-            else:
-                shutil.copy2(src, dest)
+                with Image.open(tmp_path) as img:
+                    w, h = img.size
 
-            with Image.open(dest) as img:
-                w, h = img.size
+                if not validate_image_size(kind, w, h):
+                    raise ValueError(
+                        f"Invalid {kind} dimensions for {src.name}: {w}x{h} "
+                        f"(expected 16x16 or power-of-two, or 16x24 for sprites)"
+                    )
 
-            if not validate_image_size(kind, w, h):
-                dest.unlink(missing_ok=True)
-                raise ValueError(
-                    f"Invalid {kind} dimensions for {src.name}: {w}x{h} "
-                    f"(expected 16x16 or power-of-two, or 16x24 for sprites)"
-                )
+                os.replace(tmp_path, dest)
+            finally:
+                if tmp_path.exists():
+                    tmp_path.unlink(missing_ok=True)
 
             rel_path = dest.relative_to(root).as_posix()
             entry = {"name": name, "path": rel_path, "size": [w, h]}
@@ -122,17 +165,15 @@ def sync_assets(source_dir: Path, root: Path, use_pixelfixer: bool = True) -> di
             rel_path = dest.relative_to(root).as_posix()
             by_name["audio"][name] = {"name": name, "path": rel_path, "format": ext.lstrip(".")}
 
-    out_manifest = {
-        "textures": sorted(by_name["textures"].values(), key=lambda x: x["name"]),
-        "sprites": sorted(by_name["sprites"].values(), key=lambda x: x["name"]),
-    }
-    if by_name["icons"]:
-        out_manifest["icons"] = sorted(by_name["icons"].values(), key=lambda x: x["name"])
-    if by_name["audio"]:
-        out_manifest["audio"] = sorted(by_name["audio"].values(), key=lambda x: x["name"])
-
-    manifest_path.write_text(json.dumps(out_manifest, indent=2) + "\n", encoding="utf-8")
-    return out_manifest
+    return save_manifest(
+        root,
+        {
+            "textures": list(by_name["textures"].values()),
+            "sprites": list(by_name["sprites"].values()),
+            "icons": list(by_name["icons"].values()),
+            "audio": list(by_name["audio"].values()),
+        },
+    )
 
 
 def main() -> int:

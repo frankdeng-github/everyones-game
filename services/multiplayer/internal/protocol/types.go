@@ -96,6 +96,7 @@ type JoinTicketResponse struct {
 type VerifyTicketRequest struct {
 	JoinToken      string `json:"join_token"`
 	ExpectedRoomID string `json:"expected_room_id,omitempty"`
+	ExpectedNodeID string `json:"expected_node_id,omitempty"`
 }
 
 type VerifyTicketResponse struct {

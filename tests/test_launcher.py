@@ -51,7 +51,7 @@ def test_build_desktop_entry_has_required_fields_and_actions(tmp_path: Path) -> 
     icon = tmp_path / "icon.png"
     content = install_desktop_entry.build_desktop_entry(tmp_path, icon)
     assert "[Desktop Entry]" in content
-    assert f"Exec=/usr/bin/python3 {tmp_path}/scripts/launcher.py workbench" in content
+    assert f'Exec="/usr/bin/python3" "{tmp_path}/scripts/launcher.py" workbench' in content
     assert f"Icon={icon}" in content
     assert "Terminal=false" in content
     assert "Actions=workbench;editor;play;stop;" in content
@@ -157,3 +157,60 @@ def test_cli_start_and_editor_forward_map_and_reset_save(monkeypatch) -> None:
             "reset_save": False,
         },
     ]
+
+
+def test_cmd_workbench_respects_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import fcntl
+    import argparse
+
+    lock_file = tmp_path / "startup.lock"
+    monkeypatch.setattr(launcher, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(launcher, "LOCK_FILE", lock_file)
+    monkeypatch.setattr(launcher, "notify", lambda *_a, **_kw: None)
+
+    called = False
+
+    def _fail_if_called(*_a: object, **_kw: object) -> None:
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(launcher, "ensure_backend", _fail_if_called)
+
+    fh = lock_file.open("w", encoding="utf-8")
+    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        rc = launcher.cmd_workbench(argparse.Namespace(addr="127.0.0.1:18080", no_build=True))
+        assert rc == 0
+        assert called is False
+    finally:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        fh.close()
+
+
+def test_install_mcp_config_handles_null_json_and_toml_comments(tmp_path: Path) -> None:
+    import json
+    import tomllib
+    import install_mcp_config
+
+    json_cfg = tmp_path / "mcp_config.json"
+    json_cfg.write_text('{"mcpServers": null}\n', encoding="utf-8")
+    install_mcp_config.upsert_json_mcp_config(json_cfg)
+    loaded_json = json.loads(json_cfg.read_text(encoding="utf-8"))
+    assert isinstance(loaded_json["mcpServers"], dict)
+    assert "everyones-game" in loaded_json["mcpServers"]
+
+    toml_cfg = tmp_path / "config.toml"
+    toml_cfg.write_text(
+        '[mcp_servers.everyones-game] # trailing comment\n'
+        'command = "old"\n'
+        '[mcp_servers.everyones-game.env]\n'
+        'FOO = "bar"\n'
+        '[other_section]\n'
+        'x = 1\n',
+        encoding="utf-8",
+    )
+    install_mcp_config.upsert_codex_toml_config(toml_cfg)
+    parsed = tomllib.loads(toml_cfg.read_text(encoding="utf-8"))
+    assert parsed["mcp_servers"]["everyones-game"]["command"] == "python3"
+    assert "env" not in parsed["mcp_servers"]["everyones-game"]
+    assert parsed["other_section"]["x"] == 1

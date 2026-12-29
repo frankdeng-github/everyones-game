@@ -125,3 +125,31 @@ def test_m1_entities_maps_structures_cross_refs() -> None:
 
     wb = json.loads((ROOT / "data" / "workbench.json").read_text(encoding="utf-8"))
     assert wb["active_map"] in map_keys
+
+
+def test_sync_assets_non_destructive_on_invalid_png_and_item_icon_path(tmp_path: Path) -> None:
+    from PIL import Image
+
+    repo = tmp_path / "repo"
+    tex_dir = repo / "assets" / "textures" / "blocks"
+    tex_dir.mkdir(parents=True)
+    valid_dest = tex_dir / "stone.png"
+    Image.new("RGBA", (16, 16), (100, 100, 100, 255)).save(valid_dest)
+    original_bytes = valid_dest.read_bytes()
+
+    src_bad = tmp_path / "src_bad"
+    src_bad.mkdir()
+    Image.new("RGBA", (15, 15), (255, 0, 0, 255)).save(src_bad / "stone.png")
+
+    with pytest.raises(ValueError, match="Invalid textures dimensions"):
+        sync_assets.sync_assets(src_bad, repo, use_pixelfixer=False)
+
+    assert valid_dest.is_file()
+    assert valid_dest.read_bytes() == original_bytes
+
+    src_icon = tmp_path / "src_icon" / "icons"
+    src_icon.mkdir(parents=True)
+    Image.new("RGBA", (16, 16), (0, 255, 0, 255)).save(src_icon / "coal.png")
+    manifest = sync_assets.sync_assets(tmp_path / "src_icon", repo, use_pixelfixer=False)
+    assert manifest["icons"][0]["path"] == "assets/icons/items/coal.png"
+    assert (repo / "assets" / "icons" / "items" / "coal.png").is_file()

@@ -6,11 +6,9 @@ extends RefCounted
 const BG_SURFACE := Color(0.957, 0.937, 0.902, 0.94)        # #F4EFE6
 const BG_HUD_PILL := Color(0.169, 0.141, 0.114, 0.84)       # #2B241D
 const BG_SLOT := Color(0.231, 0.192, 0.153, 0.92)           # #3B3127
-const BG_SLOT_HOVER := Color(0.302, 0.251, 0.200, 0.95)     # #4D4033
 const BG_CARD := Color(0.980, 0.969, 0.949, 0.96)           # #FAF7F2
 
 const ACCENT_TERRACOTTA := Color(0.784, 0.353, 0.196, 1.0)  # #C85A32
-const ACCENT_TERRACOTTA_HOVER := Color(0.843, 0.412, 0.247, 1.0)
 const ACCENT_SAGE := Color(0.357, 0.478, 0.369, 1.0)        # #5B7A5E
 const ACCENT_AMBER := Color(0.831, 0.608, 0.220, 1.0)       # #D49B38
 

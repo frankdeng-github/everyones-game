@@ -10,6 +10,8 @@ use crate::structure::plan_structure_blocks;
 
 const SEA_LEVEL: i32 = 0;
 
+pub const BIOME_NOISE_SEED_OFFSET: u64 = 0x1234_5678_9ABC_DEF0;
+
 pub struct TerrainGenerator;
 
 impl TerrainGenerator {
@@ -51,7 +53,7 @@ pub fn generate_chunk(pos: ChunkPos, seed: u64, registry: &GameDataRegistry) -> 
     let coal_ore = registry.block_id("coal_ore").unwrap_or(10);
 
     let height_noise = GradientNoise::new(seed);
-    let biome_noise = GradientNoise::new(seed.wrapping_add(0x1234_5678_9ABC_DEF0));
+    let biome_noise = GradientNoise::new(seed.wrapping_add(BIOME_NOISE_SEED_OFFSET));
     let cave_noise = GradientNoise::new(seed.wrapping_add(0xDEAD_BEEF_CAFE_BABE));
     let ore_noise = GradientNoise::new(seed.wrapping_add(0x0F0F_0F0F_F0F0_F0F0));
 
@@ -371,7 +373,7 @@ fn generate_chunk_preset_impl(
     let coal_ore = registry.block_id("coal_ore").unwrap_or(10);
 
     let height_noise = GradientNoise::new(seed);
-    let biome_noise = GradientNoise::new(seed.wrapping_add(0x1234_5678_9ABC_DEF0));
+    let biome_noise = GradientNoise::new(seed.wrapping_add(BIOME_NOISE_SEED_OFFSET));
     let cave_noise = GradientNoise::new(seed.wrapping_add(0xDEAD_BEEF_CAFE_BABE));
     let ore_noise = GradientNoise::new(seed.wrapping_add(0x0F0F_0F0F_F0F0_F0F0));
 
@@ -597,6 +599,13 @@ fn generate_chunk_preset_impl(
         let Some(structure) = registry.structure_by_id(key) else {
             continue;
         };
+        let sx0 = marker.x;
+        let sz0 = marker.z;
+        let sx1 = sx0 + structure.size[0] as i32 - 1;
+        let sz1 = sz0 + structure.size[2] as i32 - 1;
+        if sx1 < chunk_min_x || sx0 > chunk_max_x || sz1 < chunk_min_z || sz0 > chunk_max_z {
+            continue;
+        }
         let origin_y = marker.y_override.unwrap_or_else(|| {
             sample_column(
                 marker.x,
@@ -609,6 +618,11 @@ fn generate_chunk_preset_impl(
             .height
                 + 1
         });
+        let sy0 = origin_y - 3;
+        let sy1 = origin_y + structure.size[1] as i32 - 1;
+        if sy1 < chunk_min_y || sy0 > chunk_max_y {
+            continue;
+        }
         stamp_structure_into_chunk(
             &mut chunk,
             structure,

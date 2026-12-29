@@ -343,6 +343,103 @@ func _init() -> void:
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
+	if hud._player == null:
+		printerr("[HEADLESS_VERIFY] FAIL: hud._player is null")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if hud._hotbar_slots.size() != 9 or hud._hotbar_icons[0].texture == null:
+		printerr("[HEADLESS_VERIFY] FAIL: hotbar did not render slots/textures")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# C / Esc modal transitions
+	var player2 := root_node2.get_node_or_null("PlayerRig")
+	player2.craft_toggled.emit()
+	if not hud._workbench_open:
+		printerr("[HEADLESS_VERIFY] FAIL: craft_toggled did not open workbench")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	var esc_ev := InputEventKey.new()
+	esc_ev.keycode = KEY_ESCAPE
+	esc_ev.pressed = true
+	hud._unhandled_input(esc_ev)
+	if hud._workbench_open:
+		printerr("[HEADLESS_VERIFY] FAIL: Esc did not close workbench")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	hud._unhandled_input(esc_ev)
+	if not hud._menu_open:
+		printerr("[HEADLESS_VERIFY] FAIL: Esc did not open menu when no modal open")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	hud._unhandled_input(esc_ev)
+	if hud._menu_open:
+		printerr("[HEADLESS_VERIFY] FAIL: Esc did not close menu")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# Dialogue dismiss does not auto-reopen on next snapshot
+	var dlg_snap := JSON.stringify({
+		"active_dialogue": {"entity_id": 77, "speaker": "村长", "lines": ["欢迎来到阳光林地"]}
+	})
+	hud._on_snapshot_updated(dlg_snap)
+	if not hud._dialogue_open:
+		printerr("[HEADLESS_VERIFY] FAIL: dialogue did not open")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	hud._unhandled_input(esc_ev)
+	if hud._dialogue_open:
+		printerr("[HEADLESS_VERIFY] FAIL: Esc did not dismiss dialogue")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	hud._on_snapshot_updated(dlg_snap)
+	if hud._dialogue_open:
+		printerr("[HEADLESS_VERIFY] FAIL: dialogue auto-reopened after dismiss")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# CombatEvent kind == "player_respawned" triggers teleport
+	player2.global_position = Vector3(50.0, 30.0, 50.0)
+	var respawn_snap := JSON.stringify({
+		"player_pos": [12.0, 22.0, 14.0],
+		"recent_combat_events": [{"kind": "player_respawned"}]
+	})
+	player2._on_snapshot_updated(respawn_snap)
+	if player2.global_position.distance_to(Vector3(12.0, 22.0, 14.0)) > 0.1:
+		printerr("[HEADLESS_VERIFY] FAIL: player_respawned did not teleport player: %s" % str(player2.global_position))
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
 	hud.open_workbench()
 	hud.open_menu()
 	hud.close_all_modals()

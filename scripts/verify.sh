@@ -4,15 +4,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-python3 scripts/arch_guard.py
-
-if python3 -m pytest --version >/dev/null 2>&1; then
-  python3 -m pytest -q tests/
-else
-  uv run --with pytest --with pillow pytest -q tests/
-fi
-
 if [[ "${1:-}" == "--full" ]]; then
+  python3 scripts/arch_guard.py
+
+  if python3 -m pytest --version >/dev/null 2>&1; then
+    python3 -m pytest -q tests/
+  else
+    uv run --with pytest --with pillow pytest -q tests/
+  fi
+
   cargo fmt --manifest-path rust/Cargo.toml --all -- --check
   cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
   cargo test --manifest-path rust/Cargo.toml --workspace
@@ -24,6 +24,5 @@ if [[ "${1:-}" == "--full" ]]; then
     (cd services/multiplayer && go vet ./... && go test -race -count=1 ./...)
   fi
 else
-  cargo test --manifest-path rust/Cargo.toml -p voxel-data
-  cargo check --manifest-path rust/Cargo.toml --workspace
+  python3 scripts/verify.py --fast
 fi

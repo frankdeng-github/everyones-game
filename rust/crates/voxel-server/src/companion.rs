@@ -50,6 +50,7 @@ pub struct DeterministicGatherBrain {
     pub carried_count: u16,
     pub move_speed: f32,
     pub harvest_timer: f32,
+    pub scan_cooldown: f32,
     pub paused: bool,
 }
 
@@ -67,6 +68,7 @@ impl DeterministicGatherBrain {
             carried_count: 0,
             move_speed: 3.5,
             harvest_timer: 0.0,
+            scan_cooldown: 0.0,
             paused: false,
         }
     }
@@ -151,9 +153,13 @@ impl CompanionBrain for DeterministicGatherBrain {
                 self.state = CompanionFsmState::ScanResource;
             }
             CompanionFsmState::ScanResource => {
-                if let Some(target) = self.scan_nearest_resource(world) {
+                if self.scan_cooldown > 0.0 {
+                    self.scan_cooldown = (self.scan_cooldown - dt).max(0.0);
+                } else if let Some(target) = self.scan_nearest_resource(world) {
                     self.target_block = Some(target);
                     self.state = CompanionFsmState::MoveToTarget;
+                } else {
+                    self.scan_cooldown = 1.0;
                 }
             }
             CompanionFsmState::MoveToTarget => {

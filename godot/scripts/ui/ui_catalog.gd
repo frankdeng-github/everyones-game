@@ -39,6 +39,8 @@ const RECIPE_TITLES: Dictionary = {
 static var _texture_cache: Dictionary = {}
 static var _items_loaded: bool = false
 static var _items_by_key: Dictionary = {}
+static var _blocks_loaded: bool = false
+static var _blocks_by_key: Dictionary = {}
 static var _recipes_loaded: bool = false
 static var _recipes_list: Array = []
 
@@ -99,15 +101,42 @@ static func recipe_title(recipe_id: String, output_item: String) -> String:
 		return RECIPE_TITLES[recipe_id]
 	return display_name(output_item)
 
+static func _ensure_blocks_loaded() -> void:
+	if _blocks_loaded:
+		return
+	_blocks_loaded = true
+	for path in ["res://../data/blocks.json", "data/blocks.json"]:
+		if FileAccess.file_exists(path):
+			var f := FileAccess.open(path, FileAccess.READ)
+			if f != null:
+				var parsed = JSON.parse_string(f.get_as_text())
+				if typeof(parsed) == TYPE_ARRAY:
+					for entry in parsed:
+						if typeof(entry) == TYPE_DICTIONARY and entry.has("key"):
+							_blocks_by_key[str(entry["key"])] = entry
+				break
+
 static func get_item_texture(item_id: String) -> Texture2D:
+	if item_id.is_empty():
+		return null
 	if _texture_cache.has(item_id):
 		return _texture_cache[item_id]
-	var candidates := [
+	var candidates: Array[String] = [
 		"res://../assets/icons/items/%s.png" % item_id,
 		"assets/icons/items/%s.png" % item_id,
-		"res://../assets/textures/blocks/%s.png" % item_id,
-		"assets/textures/blocks/%s.png" % item_id,
 	]
+	_ensure_blocks_loaded()
+	if _blocks_by_key.has(item_id):
+		var block_meta: Dictionary = _blocks_by_key[item_id]
+		var textures = block_meta.get("textures", {})
+		if typeof(textures) == TYPE_DICTIONARY:
+			for face in ["top", "side"]:
+				var tex_name := str(textures.get(face, ""))
+				if not tex_name.is_empty():
+					candidates.append("res://../assets/textures/blocks/%s.png" % tex_name)
+					candidates.append("assets/textures/blocks/%s.png" % tex_name)
+	candidates.append("res://../assets/textures/blocks/%s.png" % item_id)
+	candidates.append("assets/textures/blocks/%s.png" % item_id)
 	for path in candidates:
 		if FileAccess.file_exists(path):
 			var img := Image.load_from_file(path)

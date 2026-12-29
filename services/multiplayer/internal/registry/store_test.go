@@ -91,6 +91,17 @@ func TestNodeSchedulingCapacityAndSweep(t *testing.T) {
 	if len(evicted) != 2 || len(offlined) != 1 {
 		t.Fatalf("unexpected sweep result: evicted=%v offlined=%v", evicted, offlined)
 	}
+
+	// Prune offline nodes and rooms older than 2*ttl
+	now = now.Add(35 * time.Second)
+	store.SweepStaleNodes(15 * time.Second)
+	store.mu.RLock()
+	remainingNodes := len(store.nodes)
+	remainingRooms := len(store.rooms)
+	store.mu.RUnlock()
+	if remainingNodes != 0 || remainingRooms != 0 {
+		t.Fatalf("expected offline nodes and rooms to be pruned, got nodes=%d rooms=%d", remainingNodes, remainingRooms)
+	}
 }
 
 func TestStoreConcurrentAccessRace(t *testing.T) {

@@ -51,35 +51,50 @@ fn select_biome_index(
 
     let use_filter = !preset.enabled_biomes.is_empty();
     let mut total_weight = 0.0f64;
-    let mut candidates: Vec<(usize, f64)> = Vec::with_capacity(biome_count);
+    let mut candidate_count = 0usize;
+    let mut last_idx = 0usize;
 
     for (idx, biome) in registry.biomes.iter().enumerate() {
         if use_filter && !preset.enabled_biomes.iter().any(|k| k == &biome.key) {
             continue;
         }
-        let w = (biome.weight as f64).max(0.0);
-        total_weight += w;
-        candidates.push((idx, w));
+        total_weight += (biome.weight as f64).max(0.0);
+        candidate_count += 1;
+        last_idx = idx;
     }
 
-    if candidates.is_empty() {
+    if candidate_count == 0 {
         return (b_norm * biome_count as f64) as usize;
     }
 
     if total_weight <= 0.0 {
-        let pick = (b_norm * candidates.len() as f64) as usize;
-        return candidates[pick.min(candidates.len() - 1)].0;
+        let pick = ((b_norm * candidate_count as f64) as usize).min(candidate_count - 1);
+        let mut seen = 0usize;
+        for (idx, biome) in registry.biomes.iter().enumerate() {
+            if use_filter && !preset.enabled_biomes.iter().any(|k| k == &biome.key) {
+                continue;
+            }
+            if seen == pick {
+                return idx;
+            }
+            seen += 1;
+        }
+        return last_idx;
     }
 
     let mut target = b_norm * total_weight;
-    for (idx, w) in &candidates {
-        if target < *w {
-            return *idx;
+    for (idx, biome) in registry.biomes.iter().enumerate() {
+        if use_filter && !preset.enabled_biomes.iter().any(|k| k == &biome.key) {
+            continue;
         }
-        target -= *w;
+        let w = (biome.weight as f64).max(0.0);
+        if target < w {
+            return idx;
+        }
+        target -= w;
     }
 
-    candidates.last().map(|(idx, _)| *idx).unwrap_or(0)
+    last_idx
 }
 
 pub fn sample_column(
@@ -188,7 +203,7 @@ pub fn generate_map_preview(
     let origin_z = center_z - half_span;
 
     let height_noise = GradientNoise::new(seed);
-    let biome_noise = GradientNoise::new(seed.wrapping_add(0x1234_5678_9ABC_DEF0));
+    let biome_noise = GradientNoise::new(seed.wrapping_add(crate::BIOME_NOISE_SEED_OFFSET));
 
     let total_cells = (size as usize) * (size as usize);
     let mut cells = Vec::with_capacity(total_cells);

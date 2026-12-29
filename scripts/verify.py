@@ -157,23 +157,13 @@ def run_fast(env: dict[str, str]) -> int:
     return run_steps(steps, env)
 
 
-def run_ui(env: dict[str, str]) -> int:
-    return 0
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="Repository verification runner")
     ap.add_argument("--fast", action="store_true", help="Run fast checks")
-    ap.add_argument("--ui", action="store_true", help="Run UI/E2E checks")
-    ap.add_argument("--all", action="store_true", help="Run fast and UI checks")
-    args = ap.parse_args()
-    if not any((args.fast, args.ui, args.all)):
-        args.fast = True
+    ap.parse_args()
 
     env = make_env()
-    if (args.fast or args.all) and run_fast(env) != 0:
-        return 1
-    if (args.ui or args.all) and run_ui(env) != 0:
+    if run_fast(env) != 0:
         return 1
     return 0
 
