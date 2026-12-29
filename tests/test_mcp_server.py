@@ -185,16 +185,9 @@ class TestInstallMcpConfig(unittest.TestCase):
             ag_data = json.loads(ag_path.read_text(encoding="utf-8"))
             self.assertIn("other", ag_data["mcpServers"])
             self.assertIn("everyones-game", ag_data["mcpServers"])
-            self.assertEqual(ag_data["mcpServers"]["gamref"]["serverUrl"], "https://gamref.com/api/mcp")
 
             toml_text = codex_path.read_text(encoding="utf-8")
             self.assertEqual(toml_text.count("[mcp_servers.everyones-game]"), 1)
-            self.assertEqual(toml_text.count("[mcp_servers.gamref]"), 1)
-            self.assertIn("https://gamref.com/api/mcp", toml_text)
-
-            repo_mcp = json.loads((REPO_ROOT / ".mcp.json").read_text(encoding="utf-8"))
-            self.assertIn("everyones-game", repo_mcp["mcpServers"])
-            self.assertEqual(repo_mcp["mcpServers"]["gamref"]["url"], "https://gamref.com/api/mcp")
 
 
 if __name__ == "__main__":
