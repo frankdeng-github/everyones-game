@@ -48,9 +48,6 @@ func apply_state(pos: Vector3, mode: String) -> void:
 	if not moved:
 		global_position = _base_pos
 
-func trigger_harvest_pulse() -> void:
-	_pulse_timer = 0.4
-
 func _process(delta: float) -> void:
 	_time += delta
 	var bob := sin(_time * bob_speed) * bob_amplitude
