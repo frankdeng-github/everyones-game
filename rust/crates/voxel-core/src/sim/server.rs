@@ -292,6 +292,56 @@ impl IntegratedServer {
             .map(|c| c.as_ref())
     }
 
+    pub fn read_block_at(&self, pos: WorldVoxelPos) -> u16 {
+        let (cpos, local) = world_to_chunk_and_local(pos);
+        self.dimensions
+            .get(&self.active_dimension)
+            .and_then(|dw| dw.chunks.get(&cpos))
+            .map(|chunk| chunk.get(local.x as usize, local.y as usize, local.z as usize))
+            .unwrap_or(0)
+    }
+
+    pub fn apply_voxel_edits(&mut self, ops: &[(WorldVoxelPos, u16)]) -> Vec<crate::VoxelEditOp> {
+        let dim = self.active_dimension.clone();
+        let dw = self.dimensions.entry(dim.clone()).or_default();
+        let mut applied = Vec::new();
+        for &(pos, new_block) in ops {
+            let (cpos, local) = world_to_chunk_and_local(pos);
+            let arc_chunk = dw
+                .chunks
+                .entry(cpos)
+                .or_insert_with(|| Arc::new(ChunkData::new(cpos)));
+            let old_block = arc_chunk.get(local.x as usize, local.y as usize, local.z as usize);
+            if old_block == new_block {
+                continue;
+            }
+            let chunk_mut = Arc::make_mut(arc_chunk);
+            chunk_mut.set(
+                local.x as usize,
+                local.y as usize,
+                local.z as usize,
+                new_block,
+            );
+            dw.dirty_storage.insert(cpos);
+            self.transport.send(ServerPacket::BlockDelta {
+                pos: DimChunkPos::new(dim.clone(), cpos),
+                local,
+                block_id: new_block,
+            });
+            applied.push(crate::VoxelEditOp {
+                pos,
+                old_block,
+                new_block,
+            });
+        }
+        applied
+    }
+
+    pub fn reload_registry(&mut self, new_registry: Arc<GameDataRegistry>) {
+        self.registry = new_registry;
+        self.snapshot_dirty = true;
+    }
+
     pub fn insert_chunk_for_test(&mut self, pos: DimChunkPos, chunk: ChunkData) {
         let arc_chunk = Arc::new(chunk);
         self.pending_gen.remove(&pos);

@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use voxel_core::{
-    raycast_voxel, world_to_chunk_and_local, ChunkData, ChunkPos, DimChunkPos, DimensionId,
-    RaycastHit, WorldVoxelPos,
+    raycast_voxel, sweep_aabb, world_to_chunk_and_local, Aabb, ChunkData, ChunkPos, DimChunkPos,
+    DimensionId, RaycastHit, SweepResult, WorldVoxelPos,
 };
 use voxel_core::{ClientPacket, ClientTransport, ServerPacket, SimCommand, WorldSnapshot};
 use voxel_schema::GameDataRegistry;
@@ -64,6 +64,58 @@ impl ClientWorld {
 
     pub fn cached_chunk_count(&self) -> usize {
         self.chunks.len()
+    }
+
+    pub fn sweep_player_aabb(
+        &self,
+        foot_pos: [f32; 3],
+        width: f32,
+        height: f32,
+        delta: [f32; 3],
+    ) -> SweepResult {
+        let aabb = Aabb::from_foot_center(foot_pos[0], foot_pos[1], foot_pos[2], width, height);
+        let foot_voxel = WorldVoxelPos::new(
+            foot_pos[0].floor() as i32,
+            foot_pos[1].floor() as i32,
+            foot_pos[2].floor() as i32,
+        );
+        let (foot_chunk, _) = world_to_chunk_and_local(foot_voxel);
+        let foot_dpos = DimChunkPos::new(self.active_dimension.clone(), foot_chunk);
+        if !self.chunks.contains_key(&foot_dpos) {
+            return SweepResult {
+                min: aabb.min,
+                delta_applied: [0.0, 0.0, 0.0],
+                collided_x: false,
+                collided_y: true,
+                collided_z: false,
+                on_ground: true,
+            };
+        }
+
+        sweep_aabb(aabb, delta, |wx, wy, wz| {
+            let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(wx, wy, wz));
+            let dpos = DimChunkPos::new(self.active_dimension.clone(), cpos);
+            let Some(chunk) = self.chunks.get(&dpos) else {
+                return false;
+            };
+            let id = chunk.get(local.x as usize, local.y as usize, local.z as usize);
+            self.registry.block(id).is_some_and(|b| b.solid)
+        })
+    }
+
+    pub fn reload_registry(&mut self, new_registry: Arc<GameDataRegistry>) {
+        self.registry = Arc::clone(&new_registry);
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 4))
+            .unwrap_or(2);
+        self.mesh_pool = MeshPool::new(new_registry, workers);
+        self.pending_mesh.clear();
+        self.ready_meshes.clear();
+        for pos in self.chunks.keys() {
+            if pos.dim == self.active_dimension {
+                self.dirty_chunks.insert(pos.clone());
+            }
+        }
     }
 
     pub fn poll(&mut self) {

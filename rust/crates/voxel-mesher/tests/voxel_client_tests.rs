@@ -151,3 +151,88 @@ fn bench_chunk_gen_and_greedy_mesh_under_2ms() {
     );
     assert!(mean_ms <= 2.0, "Expected mean_ms <= 2.0, got {mean_ms:.3}");
 }
+
+#[test]
+fn sweep_player_aabb_handles_floor_wall_and_unloaded_void_safety() {
+    let reg = Arc::new(load_registry());
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut cw = ClientWorld::new(Arc::clone(&reg), Box::new(client_tx));
+
+    // Unloaded chunk: void protection must freeze player on_ground=true with zero delta.
+    let void_res = cw.sweep_player_aabb([2.5, 2.0, 2.5], 0.6, 1.8, [0.5, -1.0, 0.0]);
+    assert_eq!(void_res.delta_applied, [0.0, 0.0, 0.0]);
+    assert!(void_res.collided_y);
+    assert!(void_res.on_ground);
+
+    // Load chunk with a stone floor at y=0 and a wall at x=4, y=1..=2, z=2.
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let stone = reg.block_id("stone").unwrap();
+    for x in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
+            chunk.set(x, 0, z, stone);
+        }
+    }
+    chunk.set(4, 1, 2, stone);
+    chunk.set(4, 2, 2, stone);
+    server_tx.send(ServerPacket::ChunkLoaded {
+        pos: dpos,
+        chunk: Arc::new(chunk),
+    });
+    cw.poll();
+
+    // Falling onto y=0 floor stops on ground.
+    let floor_res = cw.sweep_player_aabb([2.5, 1.0, 2.5], 0.6, 1.8, [0.0, -0.5, 0.0]);
+    assert!(floor_res.collided_y);
+    assert!(floor_res.on_ground);
+    assert_eq!(floor_res.delta_applied[1], 0.0);
+
+    // Moving +X into wall at x=4 stops X.
+    let wall_res = cw.sweep_player_aabb([3.6, 1.0, 2.5], 0.6, 1.8, [0.5, 0.0, 0.0]);
+    assert!(wall_res.collided_x);
+    assert_eq!(wall_res.delta_applied[0], 0.0);
+}
+
+#[test]
+fn reload_registry_rebuilds_mesh_pool_and_remeshes_cached_chunks() {
+    let reg = Arc::new(load_registry());
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut cw = ClientWorld::new(Arc::clone(&reg), Box::new(client_tx));
+
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    chunk.set(8, 8, 8, reg.block_id("stone").unwrap());
+    server_tx.send(ServerPacket::ChunkLoaded {
+        pos: dpos,
+        chunk: Arc::new(chunk),
+    });
+    cw.poll();
+
+    // Drain initial mesh
+    let mut meshes = Vec::new();
+    for _ in 0..50 {
+        cw.poll();
+        meshes.extend(cw.drain_ready_meshes(8));
+        if !meshes.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!meshes.is_empty(), "expected initial mesh");
+
+    // Reload registry and verify cached chunk is re-meshed
+    cw.reload_registry(Arc::new(load_registry()));
+    let mut remeshed = Vec::new();
+    for _ in 0..50 {
+        cw.poll();
+        remeshed.extend(cw.drain_ready_meshes(8));
+        if !remeshed.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !remeshed.is_empty(),
+        "expected re-mesh after reload_registry"
+    );
+}
