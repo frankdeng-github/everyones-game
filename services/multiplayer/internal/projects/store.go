@@ -55,7 +55,8 @@ type Service struct {
 	schemaCache []byte
 
 	// Optional override for testing CLI invocations.
-	cliRunner func(ctx context.Context, args ...string) (stdout []byte, stderr []byte, exitCode int, err error)
+	cliRunner    func(ctx context.Context, args ...string) (stdout []byte, stderr []byte, exitCode int, err error)
+	exportRunner func(ctx context.Context, args ...string) (stdout []byte, stderr []byte, exitCode int, err error)
 }
 
 // NewService creates a projects Service, loading persisted projects and auto-discovering sample_project.
@@ -120,6 +121,8 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/projects/{id}/manifest", s.handleGetManifest)
 	mux.HandleFunc("GET /api/v1/projects/{id}/schemas", s.handleGetSchemas)
 	mux.HandleFunc("POST /api/v1/projects/{id}/validate", s.handleValidateProject)
+	mux.HandleFunc("GET /api/v1/projects/export/templates", s.handleGetExportTemplates)
+	mux.HandleFunc("POST /api/v1/projects/{id}/export", s.handleExportProject)
 	mux.HandleFunc("GET /api/v1/projects/{id}/snapshots", s.handleListSnapshots)
 	mux.HandleFunc("POST /api/v1/projects/{id}/snapshots", s.handleCreateSnapshot)
 	mux.HandleFunc("POST /api/v1/projects/{id}/snapshots/{snap_id}/restore", s.handleRestoreSnapshot)
