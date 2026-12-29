@@ -15,8 +15,11 @@ var _selected_slot: int = 0
 func _ready() -> void:
 	_build_ui()
 	var world_bridge := get_node_or_null(world_bridge_path)
-	if world_bridge != null and world_bridge.has_signal("snapshot_updated"):
-		world_bridge.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
+	if world_bridge != null:
+		if world_bridge.has_signal("snapshot_updated"):
+			world_bridge.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
+		if world_bridge.has_signal("ui_event"):
+			world_bridge.connect("ui_event", Callable(self, "_on_ui_event"))
 	var player := get_node_or_null("../RuntimePlayerController")
 	if player != null and player.has_signal("hotbar_selected"):
 		player.connect("hotbar_selected", Callable(self, "set_selected_slot"))
@@ -98,9 +101,64 @@ func open_container_grid(items: Array) -> void:
 		_container_grid.add_child(lbl)
 	_container_panel.visible = true
 
+func open_container_from_schema(container_json: String) -> bool:
+	if _container_panel == null or _container_grid == null:
+		return false
+	var parsed: Variant = JSON.parse_string(container_json)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return false
+	var data: Dictionary = parsed
+	var cols: int = max(1, int(data.get("cols", 3)))
+	var rows: int = max(1, int(data.get("rows", 1)))
+	for c in _container_grid.get_children():
+		_container_grid.remove_child(c)
+		c.queue_free()
+	_container_grid.columns = cols
+
+	var slots_val: Variant = data.get("slots", [])
+	var slots_arr: Array = slots_val if typeof(slots_val) == TYPE_ARRAY else []
+	var total_slots: int = slots_arr.size() if not slots_arr.is_empty() else (cols * rows)
+	for i in range(total_slots):
+		var slot_panel := PanelContainer.new()
+		slot_panel.custom_minimum_size = Vector2(64, 48)
+		var lbl := Label.new()
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		if i < slots_arr.size() and typeof(slots_arr[i]) == TYPE_DICTIONARY:
+			var slot_dict: Dictionary = slots_arr[i]
+			var item_id: String = str(slot_dict.get("item_id", ""))
+			var count: int = int(slot_dict.get("count", 0))
+			var slot_label: String = str(slot_dict.get("label", "Slot %d" % i))
+			lbl.text = "%s x%d" % [item_id, count] if not item_id.is_empty() and count > 0 else slot_label
+		else:
+			lbl.text = "Slot %d" % i
+		slot_panel.add_child(lbl)
+		_container_grid.add_child(slot_panel)
+
+	_container_panel.visible = true
+	return true
+
+
 func close_container_grid() -> void:
 	if _container_panel != null:
 		_container_panel.visible = false
+
+
+func _on_ui_event(event_json: String) -> void:
+	var parsed: Variant = JSON.parse_string(event_json)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	var ev: Dictionary = parsed
+	var ev_type: String = str(ev.get("type", ""))
+	if ev_type == "toast":
+		show_toast(str(ev.get("message", "")))
+	elif ev_type == "open_container":
+		if ev.has("container_json"):
+			open_container_from_schema(str(ev["container_json"]))
+		elif ev.has("container") and typeof(ev["container"]) == TYPE_DICTIONARY:
+			open_container_from_schema(JSON.stringify(ev["container"]))
+		else:
+			open_container_from_schema(event_json)
 
 func _on_snapshot_updated(snapshot_json: String) -> void:
 	var parsed = JSON.parse_string(snapshot_json)

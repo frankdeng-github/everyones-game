@@ -52,3 +52,6 @@
 - `m3-studio-viewport` (`feat/m3-studio-viewport`): `godot/studio/viewport/*`.
 - `m3-studio-ai-dock` (`feat/m3-studio-ai-dock`): `godot/studio/ai_dock/*`.
 - `m3-studio-shell-tests` (`feat/m3-studio-shell-tests`): `godot/studio/main_window.{tscn,gd}`, `godot/scripts/verify_studio_headless.gd`, `scripts/launcher.py`, `tests/test_launcher.py`, `docs/{ARCHITECTURE.md,CONTRACT_OWNERSHIP.md,FEATURE_MAP.md}`.
+
+## M4 Phase 1 Parallel Ownership (Trigger Graph, Rhai Editor & Dynamic Container HUD)
+- `m4-studio-graph-hud` (`feat/m4-studio-graph-hud`): `godot/studio/graph_editor/**`, `godot/studio/main_window.{tscn,gd}`, `godot/runtime/hud_and_menus.gd`, `godot/scripts/verify_studio_headless.gd`, `docs/{ARCHITECTURE.md,CONTRACT_OWNERSHIP.md,FEATURE_MAP.md}`.

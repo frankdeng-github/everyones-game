@@ -73,3 +73,9 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 - **Editor Bridge & Schema-Driven Inspector**: `EditorToolBridge` exposes `export_schemas_json()` (all 10 `voxel-schema` types) and `SchemaFormBuilder` builds/round-trips JSON forms without `OS.execute`.
 - **RID Studio Viewport & AI SSE Dock**: `ViewportPanel` uses RID-only chunk rendering (`get_chunk_node_count() == 0`) with box brush + undo/redo; `AiDockPanel` + `StudioApiClient` stream SSE updates for sector generation.
 - **Launcher & Headless E2E**: `python3 scripts/launcher.py studio` starts the Go backend and opens `res://studio/main_window.tscn`; `godot/scripts/verify_studio_headless.gd` verifies the Studio shell, schemas, RID viewport, and SSE parsing headlessly.
+
+---
+
+## 6. M4 Trigger Graph, Rhai Scripting & Dynamic Container HUD
+- **Graph & Rhai Editor (`godot/studio/graph_editor/graph_editor_panel.gd`)**: Docks in `main_window.tscn` (`CenterTabs`: `3D 视口` | `触发器与脚本`), providing native `GraphEdit`/`GraphNode` editing for `TriggerGraphDef` JSON, split `CodeEdit` for Rhai scripts, and live validation via `VoxelWorldBridge.validate_trigger_graph_json` / `validate_rhai_script`.
+- **Dynamic Runtime Container HUD (`godot/runtime/hud_and_menus.gd`)**: `RuntimeHudAndMenus.open_container_from_schema(container_json)` dynamically builds `cols × rows` container slots from `ContainerManager.snapshot_json` / `ContainerLayoutDef` and handles `world_bridge.ui_event` (`toast`, `open_container`) without any `res://studio/` imports.
