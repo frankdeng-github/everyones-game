@@ -231,8 +231,8 @@ function renderRuntimeModalCards() {
   });
 }
 
-function appendInlineFormatted(parent, text) {
-  const re = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+function appendInlineFormatted(parent, text, depth = 0) {
+  const re = /(`[^`\n]+`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*)/g;
   let lastIdx = 0;
   let m;
   while ((m = re.exec(text)) !== null) {
@@ -245,9 +245,49 @@ function appendInlineFormatted(parent, text) {
       code.className = "msg-code-inline";
       code.textContent = tok.slice(1, -1);
       parent.appendChild(code);
-    } else if (tok.startsWith("**")) {
+    } else if (m[2] !== undefined && m[3] !== undefined) {
+      const cleanLabel = m[2].replace(/^`([^`]+)`$/, "$1");
+      const rawUrl = m[3];
+      if (/^https?:\/\//i.test(rawUrl)) {
+        let parsed = null;
+        try {
+          parsed = new URL(rawUrl);
+        } catch {
+          parsed = null;
+        }
+        if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+          const a = document.createElement("a");
+          a.className = "msg-link";
+          a.href = parsed.href;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = cleanLabel;
+          parent.appendChild(a);
+        } else {
+          parent.appendChild(document.createTextNode(cleanLabel));
+        }
+      } else if (/^file:\/\//i.test(rawUrl)) {
+        let displayPath = rawUrl.replace(/^file:\/\//i, "");
+        try {
+          displayPath = decodeURIComponent(displayPath);
+        } catch {
+          // keep raw stripped path
+        }
+        const ref = document.createElement("code");
+        ref.className = "msg-file-ref";
+        ref.title = displayPath;
+        ref.textContent = cleanLabel;
+        parent.appendChild(ref);
+      } else {
+        parent.appendChild(document.createTextNode(cleanLabel));
+      }
+    } else if (m[4] !== undefined) {
       const strong = document.createElement("strong");
-      strong.textContent = tok.slice(2, -2);
+      if (depth < 2) {
+        appendInlineFormatted(strong, m[4], depth + 1);
+      } else {
+        strong.textContent = m[4];
+      }
       parent.appendChild(strong);
     }
     lastIdx = re.lastIndex;
@@ -257,7 +297,7 @@ function appendInlineFormatted(parent, text) {
   }
 }
 
-function renderSafeMarkdown(container, text) {
+export function renderSafeMarkdown(container, text) {
   container.textContent = "";
   const normalized = String(text || "").replace(/\r\n/g, "\n");
   if (!normalized) return;
@@ -273,26 +313,81 @@ function renderSafeMarkdown(container, text) {
       return;
     }
     const lines = part.split("\n");
-    let ul = null;
+    let listStack = [];
     lines.forEach((line) => {
-      const bullet = line.match(/^\s*[-*]\s+(.+)$/);
-      if (bullet) {
-        if (!ul) {
-          ul = document.createElement("ul");
-          ul.className = "msg-ul";
-          container.appendChild(ul);
+      if (!line.trim()) {
+        listStack = [];
+        return;
+      }
+      if (/^\s*(?:[-*_]\s*){3,}$/.test(line)) {
+        listStack = [];
+        const hr = document.createElement("hr");
+        hr.className = "msg-hr";
+        container.appendChild(hr);
+        return;
+      }
+      const hMatch = line.match(/^\s*(#{1,6})\s+(.+)$/);
+      if (hMatch) {
+        listStack = [];
+        const level = hMatch[1].length;
+        const tag = level <= 2 ? "h3" : level === 3 ? "h4" : "h5";
+        const h = document.createElement(tag);
+        h.className = `msg-h msg-h${level}`;
+        appendInlineFormatted(h, hMatch[2].trim());
+        container.appendChild(h);
+        return;
+      }
+      const bqMatch = line.match(/^\s*>\s?(.*)$/);
+      if (bqMatch) {
+        listStack = [];
+        const bq = document.createElement("blockquote");
+        bq.className = "msg-quote";
+        appendInlineFormatted(bq, bqMatch[1]);
+        container.appendChild(bq);
+        return;
+      }
+      const expanded = line.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length));
+      const ulMatch = expanded.match(/^( *)[-*+]\s+(.+)$/);
+      const olMatch = !ulMatch ? expanded.match(/^( *)(\d+)\.\s+(.+)$/) : null;
+      if (ulMatch || olMatch) {
+        const tag = ulMatch ? "ul" : "ol";
+        const indent = (ulMatch ? ulMatch[1] : olMatch[1]).length;
+        const content = ulMatch ? ulMatch[2] : olMatch[3];
+        const startNum = olMatch ? parseInt(olMatch[2], 10) : 1;
+
+        while (listStack.length > 0 && listStack[listStack.length - 1].indent > indent) {
+          listStack.pop();
+        }
+        if (listStack.length > 0) {
+          const top = listStack[listStack.length - 1];
+          if (top.indent === indent && top.tag !== tag) {
+            listStack.pop();
+          }
+        }
+        if (listStack.length === 0 || listStack[listStack.length - 1].indent < indent) {
+          const listEl = document.createElement(tag);
+          listEl.className = tag === "ul" ? "msg-ul" : "msg-ol";
+          if (tag === "ol" && startNum !== 1) {
+            listEl.start = startNum;
+          }
+          if (listStack.length > 0) {
+            const parentList = listStack[listStack.length - 1].el;
+            (parentList.lastElementChild || parentList).appendChild(listEl);
+          } else {
+            container.appendChild(listEl);
+          }
+          listStack.push({ tag, indent, el: listEl });
         }
         const li = document.createElement("li");
-        appendInlineFormatted(li, bullet[1]);
-        ul.appendChild(li);
-      } else {
-        ul = null;
-        if (!line.trim()) return;
-        const p = document.createElement("p");
-        p.className = "msg-p";
-        appendInlineFormatted(p, line);
-        container.appendChild(p);
+        appendInlineFormatted(li, content);
+        listStack[listStack.length - 1].el.appendChild(li);
+        return;
       }
+      listStack = [];
+      const p = document.createElement("p");
+      p.className = "msg-p";
+      appendInlineFormatted(p, line);
+      container.appendChild(p);
     });
   });
 }
@@ -650,6 +745,15 @@ export function initAI() {
     e.preventDefault();
     const prompt = el("chat-input").value.trim();
     if (!prompt) return;
+    const chatInput = el("chat-input");
+    if (chatInput.dataset.prefixTemplate && prompt === chatInput.dataset.prefixTemplate) {
+      delete chatInput.dataset.prefixTemplate;
+      chatInput.focus();
+      chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
+      showToast("请先在冒号后补充具体修改要求（再次发送将直接询问 AI）");
+      return;
+    }
+    delete chatInput.dataset.prefixTemplate;
     const runtime = el("select-runtime").value;
     const permission = el("select-permission").value;
     const model = el("input-model") ? el("input-model").value.trim() : "";
@@ -721,7 +825,9 @@ export function initAI() {
   });
   el("btn-ask-ai-map")?.addEventListener("click", () => {
     const m = state.catalog.maps.find((mp) => mp.key === state.currentMapKey) || state.catalog.maps[0] || null;
-    const ctx = m ? `${m.name}(${m.key}, seed=${m.seed}, sea_level=${m.sea_level})` : "当前地图预设";
+    const seaLevel = m?.gen?.sea_level ?? m?.sea_level ?? 0;
+    const seed = m?.seed ?? 42;
+    const ctx = m ? `${m.name}(${m.key}, seed=${seed}, sea_level=${seaLevel})` : "当前地图预设";
     injectAIPrompt(`针对地图预设 ${ctx}，请帮我调整地形参数、出生点或怪物营哨标记：`);
   });
 }

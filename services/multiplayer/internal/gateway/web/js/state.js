@@ -87,7 +87,9 @@ function ensureEditablePermission() {
 
 export function sendPromptToAI(prompt) {
   const switched = ensureEditablePermission();
-  el("chat-input").value = prompt;
+  const input = el("chat-input");
+  delete input.dataset.prefixTemplate;
+  input.value = prompt;
   if (switched) showToast("已自动切换为「工作区编辑」");
   el("chat-form").requestSubmit();
 }
@@ -96,11 +98,26 @@ export function injectAIPrompt(prompt) {
   const input = el("chat-input");
   if (!input) return;
   const switched = ensureEditablePermission();
+  const isPrefix = /[:：]\s*$/.test(prompt);
   input.value = prompt;
+  if (isPrefix) {
+    input.dataset.prefixTemplate = prompt.trim();
+  } else {
+    delete input.dataset.prefixTemplate;
+  }
   input.focus();
-  showToast(
-    switched
-      ? "已自动切换为「工作区编辑」并填入 AI 提示词，按 Enter 发送或继续编辑"
-      : "已填入 AI 提示词，按 Enter 发送或继续编辑"
-  );
+  input.setSelectionRange(prompt.length, prompt.length);
+  if (isPrefix) {
+    showToast(
+      switched
+        ? "已自动切换为「工作区编辑」并填入提示词前缀，请在冒号后补充具体修改要求再发送"
+        : "已填入提示词前缀，请在冒号后补充具体修改要求再发送"
+    );
+  } else {
+    showToast(
+      switched
+        ? "已自动切换为「工作区编辑」并填入 AI 提示词，可直接按 Enter 发送或继续编辑"
+        : "已填入 AI 提示词，可直接按 Enter 发送或继续编辑"
+    );
+  }
 }
