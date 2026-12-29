@@ -45,3 +45,10 @@
 
 ## M2 Phase 1 Parallel Ownership (Runtime Shell, RID Rendering & Rust AABB)
 - `m2-runtime-ui` (`feat/m2-runtime-ui`): `godot/runtime/*`, `godot/scripts/player/player_controller.gd`, `godot/scripts/world/world_controller.gd`, `godot/scripts/verify_headless.gd`, `docs/{ARCHITECTURE.md,CONTRACT_OWNERSHIP.md,FEATURE_MAP.md}`.
+
+## M3 Phase 1 Parallel Ownership (Godot Native Studio Workbench & AI Dock)
+- `m3-rust-editor-bridge` (`feat/m3-rust-editor-bridge`): `rust/crates/voxel-godot/src/editor_bridge.rs`, `rust/crates/voxel-godot/src/lib.rs`, `rust/crates/voxel-schema/*`.
+- `m3-studio-project-schema` (`feat/m3-studio-project-schema`): `godot/studio/project_hub/*`, `godot/studio/inspector/*`, `godot/studio/net/*`.
+- `m3-studio-viewport` (`feat/m3-studio-viewport`): `godot/studio/viewport/*`.
+- `m3-studio-ai-dock` (`feat/m3-studio-ai-dock`): `godot/studio/ai_dock/*`.
+- `m3-studio-shell-tests` (`feat/m3-studio-shell-tests`): `godot/studio/main_window.{tscn,gd}`, `godot/scripts/verify_studio_headless.gd`, `scripts/launcher.py`, `tests/test_launcher.py`, `docs/{ARCHITECTURE.md,CONTRACT_OWNERSHIP.md,FEATURE_MAP.md}`.
