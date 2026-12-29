@@ -66,6 +66,8 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/v1/workbench/catalog", s.handleGetCatalog)
 	mux.HandleFunc("PUT /api/v1/workbench/blocks", s.handlePutBlocks)
+	mux.HandleFunc("POST /api/v1/workbench/blocks/textures/{name}", s.handlePostBlockTexture)
+	mux.HandleFunc("PUT /api/v1/workbench/blocks/textures/{name}", s.handlePostBlockTexture)
 	mux.HandleFunc("PUT /api/v1/workbench/recipes", s.handlePutRecipes)
 	mux.HandleFunc("PUT /api/v1/workbench/items", s.handlePutItems)
 	mux.HandleFunc("PUT /api/v1/workbench/entities", s.handlePutEntities)
@@ -205,6 +207,7 @@ func (s *Service) handleBlockAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }
@@ -327,6 +330,109 @@ func (s *Service) handlePutBlocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(blocks)})
+}
+
+func (s *Service) handlePostBlockTexture(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	if !validSlugRe.MatchString(name) || name == "air" {
+		writeError(w, http.StatusBadRequest, "bad_texture_name", "texture name must match ^[a-z0-9_]+$ and not be 'air'")
+		return
+	}
+
+	const maxTexBytes = 8 * 1024 * 1024
+	r.Body = http.MaxBytesReader(w, r.Body, maxTexBytes)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "texture payload exceeds 8 MiB")
+		return
+	}
+
+	var rawImg []byte
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.HasPrefix(ct, "image/") || strings.HasPrefix(ct, "application/octet-stream") {
+		rawImg = body
+	} else {
+		var payload struct {
+			ImageBase64 string `json:"image_base64"`
+			PNGBase64   string `json:"png_base64"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_texture_payload", "expected image/* body or JSON {image_base64}")
+			return
+		}
+		b64 := strings.TrimSpace(payload.ImageBase64)
+		if b64 == "" {
+			b64 = strings.TrimSpace(payload.PNGBase64)
+		}
+		if b64 == "" {
+			writeError(w, http.StatusBadRequest, "invalid_texture_payload", "expected image/* body or JSON {image_base64}")
+			return
+		}
+		if idx := strings.Index(b64, ","); idx != -1 && strings.HasPrefix(b64[:idx], "data:image/") {
+			b64 = b64[idx+1:]
+		}
+		rawImg, err = base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_base64", err.Error())
+			return
+		}
+	}
+	if len(rawImg) == 0 {
+		writeError(w, http.StatusBadRequest, "invalid_texture_payload", "empty texture payload")
+		return
+	}
+
+	bridgePath := filepath.Join(s.root, "tools", "assets", "create_art_bridge.py")
+	if info, statErr := os.Stat(bridgePath); statErr == nil && !info.IsDir() {
+		ext := ".png"
+		if strings.Contains(ct, "webp") {
+			ext = ".webp"
+		} else if strings.Contains(ct, "jpeg") || strings.Contains(ct, "jpg") {
+			ext = ".jpg"
+		}
+		tmpFile, tmpErr := os.CreateTemp("", "eg_block_tex_*"+ext)
+		if tmpErr != nil {
+			writeError(w, http.StatusInternalServerError, "temp_failed", tmpErr.Error())
+			return
+		}
+		tmpName := tmpFile.Name()
+		_, _ = tmpFile.Write(rawImg)
+		_ = tmpFile.Close()
+		defer os.Remove(tmpName)
+
+		s.runCreateArtBridge(w, r, "import-texture", "--root", s.root, "--name", name, "--input", tmpName)
+		return
+	}
+
+	cfg, err := png.DecodeConfig(bytes.NewReader(rawImg))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_image", "invalid PNG image: "+err.Error())
+		return
+	}
+	relPath := "assets/textures/blocks/" + name + ".png"
+	absPath := filepath.Join(s.root, relPath)
+	if err := writeAtomicBytes(absPath, rawImg); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_texture_failed", err.Error())
+		return
+	}
+	if err := s.upsertManifestSectionEntry("textures", name, map[string]any{
+		"name":   name,
+		"path":   relPath,
+		"size":   []int{cfg.Width, cfg.Height},
+		"source": "manual",
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "update_manifest_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":   true,
+		"name": name,
+		"path": relPath,
+		"size": []int{cfg.Width, cfg.Height},
+	})
 }
 
 func (s *Service) handlePutRecipes(w http.ResponseWriter, r *http.Request) {
@@ -862,6 +968,7 @@ func (s *Service) handleSpriteAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }
@@ -965,6 +1072,7 @@ func (s *Service) handleItemIconAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

@@ -106,7 +106,10 @@
       <div role="tabpanel" id="panel-content" aria-labelledby="tab-content" class="tabpanel">
         <div class="section-head">
           <h3>方块目录</h3>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh-catalog">刷新</button>
+          <div class="section-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-blocks-sync-art">拉取 CreateArt 贴图</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh-catalog">刷新</button>
+          </div>
         </div>
         <div tabindex="0" role="region" aria-label="方块列表" class="table-wrapper">
           <table class="data-table">
@@ -558,7 +561,7 @@
   </main>
 
   <!-- Native Modal Dialog: Edit Block -->
-  <dialog id="block-dialog" closedby="any" aria-labelledby="block-dialog-title">
+  <dialog id="block-dialog" closedby="any" aria-labelledby="block-dialog-title" class="dialog-wide">
     <h1 id="block-dialog-title">编辑方块属性</h1>
     <form id="block-form" method="dialog" class="dialog-form">
       <label><span>显示名称</span><input type="text" id="edit-block-name" required></label>
@@ -568,6 +571,12 @@
         <label><input type="checkbox" id="edit-block-solid"> 实体碰撞</label>
         <label><input type="checkbox" id="edit-block-transparent"> 透明材质</label>
       </div>
+      <section class="block-textures-section" id="block-textures-section">
+        <div class="block-textures-head">
+          <span>方块贴图导入（自动像素化为 16×16 PNG，支持 PNG / WebP / JPG）</span>
+        </div>
+        <div id="block-textures-list" class="block-textures-list"></div>
+      </section>
       <div class="dialog-actions">
         <button type="button" class="btn btn-ghost" id="btn-block-cancel">取消</button>
         <button type="submit" class="btn btn-primary">保存</button>

@@ -27,6 +27,7 @@ DEFAULT_CREATE_ART_URL = (
 )
 DEFAULT_MODEL = "gemini-3.1-flash-image-preview"
 _VERSION_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_ASSET_NAME_RE = re.compile(r"^[a-z0-9_]+$")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sync_assets import atomic_write_bytes, find_pixelfixer, load_manifest, save_manifest  # noqa: E402
@@ -622,6 +623,31 @@ def generate_single(
     }
 
 
+def import_block_texture(root: Path, name: str, input_path: Path) -> dict[str, Any]:
+    """Import a local PNG/WebP/JPG image, pixelize to 16x16 PNG, and update manifest.json."""
+    clean_name = name.strip()
+    if not _ASSET_NAME_RE.fullmatch(clean_name) or clean_name == "air":
+        raise ValueError(f"Invalid block texture name: {name!r}")
+    if not input_path.is_file():
+        raise FileNotFoundError(f"Input image not found: {input_path}")
+    raw_bytes = input_path.read_bytes()
+    with Image.open(io.BytesIO(raw_bytes)) as img:
+        img.verify()
+
+    suffix = input_path.suffix.lower() if input_path.suffix else ".png"
+    raw_out = root / "outputs" / "art-raw" / f"{clean_name}_import{suffix}"
+    rel_path = f"assets/textures/blocks/{clean_name}.png"
+    target_path = root / rel_path
+    postprocess_image(raw_bytes, raw_out, target_path, "block_texture", [16, 16], root)
+    _save_manifest_entry(root, "textures", clean_name, rel_path, [16, 16], source="manual")
+    return {
+        "ok": True,
+        "name": clean_name,
+        "path": rel_path,
+        "size": [16, 16],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="CreateArt Gemini bridge for Everyone's Game.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -656,6 +682,12 @@ def main(argv: list[str] | None = None) -> int:
     p_gen.add_argument("--prompt", default=None)
     p_gen.add_argument("--model", default=DEFAULT_MODEL)
 
+    p_imp = sub.add_parser("import-texture")
+    p_imp.add_argument("--root", type=Path, default=ROOT)
+    p_imp.add_argument("--project", type=Path, default=None)
+    p_imp.add_argument("--name", required=True)
+    p_imp.add_argument("--input", type=Path, required=True)
+
     args = parser.parse_args(argv)
     target_root = args.project.resolve() if args.project is not None else args.root
     try:
@@ -673,6 +705,8 @@ def main(argv: list[str] | None = None) -> int:
             result = enqueue_assets(target_root, args.create_art_url, ids, args.include_placeholders, args.job_name, overrides)
         elif args.command == "sync":
             result = sync_from_create_art(target_root, args.create_art_url, args.job_id, args.allow_unapproved)
+        elif args.command == "import-texture":
+            result = import_block_texture(target_root, args.name, args.input)
         else:
             result = generate_single(target_root, args.create_art_url, args.asset_id, args.prompt, args.model)
     except Exception as exc:
