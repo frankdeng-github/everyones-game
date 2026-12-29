@@ -33,14 +33,114 @@ def _hex_to_rgba(hex_color: str) -> tuple[float, float, float, float]:
     return (to_lin(r), to_lin(g), to_lin(b), 1.0)
 
 
+def _resolve_texture_path(texture_root: Path | None, tex_ref: str, textures_map: dict[str, str]) -> Path:
+    ref = textures_map.get(tex_ref, tex_ref).strip()
+    if not ref:
+        raise ValueError("Empty texture reference")
+    rel = Path(ref)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError(f"Unsafe texture path: {ref}")
+    if texture_root is None:
+        raise ValueError(f"Cannot resolve texture '{ref}' without texture_root")
+    root_resolved = texture_root.resolve()
+    candidate = (root_resolved / rel).resolve()
+    if not candidate.is_relative_to(root_resolved):
+        raise ValueError(f"Texture path escapes root: {ref}")
+    if not candidate.is_file():
+        raise FileNotFoundError(f"Texture file not found: {candidate}")
+    return candidate
+
+
+def _get_image_size(img_path: Path) -> tuple[int, int]:
+    img = bpy.data.images.load(str(img_path), check_existing=True)
+    w, h = int(img.size[0]), int(img.size[1])
+    return max(1, w), max(1, h)
+
+
+def _normalize_uv_rect(
+    uv: list[Any] | None,
+    uv_pixels: list[Any] | None,
+    tex_path: Path | None,
+) -> tuple[float, float, float, float]:
+    if uv is not None:
+        if len(uv) != 4:
+            raise ValueError(f"Invalid uv rect: {uv}")
+        return (float(uv[0]), float(uv[1]), float(uv[2]), float(uv[3]))
+    if uv_pixels is not None:
+        if len(uv_pixels) != 4:
+            raise ValueError(f"Invalid uv_pixels rect: {uv_pixels}")
+        if tex_path is None:
+            raise ValueError("uv_pixels requires a texture")
+        w, h = _get_image_size(tex_path)
+        px, py, pw, ph = [float(v) for v in uv_pixels]
+        return (px / w, py / h, (px + pw) / w, (py + ph) / h)
+    return (0.0, 0.0, 1.0, 1.0)
+
+
+def _resolve_box_faces(
+    box: dict[str, Any],
+    textures_map: dict[str, str],
+    texture_root: Path | None,
+) -> list[dict[str, Any]]:
+    c = box.get("center") or [0.0, 0.0, 0.0]
+    s = box.get("size") or [0.2, 0.2, 0.2]
+    cx, cy, cz = float(c[0]), float(c[1]), float(c[2])
+    hx, hy, hz = float(s[0]) * 0.5, float(s[1]) * 0.5, float(s[2]) * 0.5
+    x0, x1 = cx - hx, cx + hx
+    y0, y1 = cy - hy, cy + hy
+    z0, z1 = cz - hz, cz + hz
+
+    canonical_faces = [
+        ("front", [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]),
+        ("back", [(x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0)]),
+        ("right", [(x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1)]),
+        ("left", [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)]),
+        ("top", [(x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0)]),
+        ("bottom", [(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)]),
+    ]
+
+    box_tex = box.get("texture")
+    box_uv = box.get("uv")
+    box_uv_px = box.get("uv_pixels")
+    uv_map = box.get("uv_map") if isinstance(box.get("uv_map"), dict) else {}
+    uv_px_map = box.get("uv_pixels_map") if isinstance(box.get("uv_pixels_map"), dict) else {}
+    face_textures = box.get("textures") if isinstance(box.get("textures"), dict) else {}
+
+    resolved: list[dict[str, Any]] = []
+    for fname, corners in canonical_faces:
+        tex_ref = box_tex
+        f_uv = uv_map.get(fname, box_uv)
+        f_uv_px = uv_px_map.get(fname, box_uv_px)
+
+        spec = face_textures.get(fname, face_textures.get("all"))
+        if isinstance(spec, str):
+            tex_ref = spec
+        elif isinstance(spec, dict):
+            if spec.get("texture"):
+                tex_ref = spec.get("texture")
+            if spec.get("uv") is not None:
+                f_uv = spec.get("uv")
+            if spec.get("uv_pixels") is not None:
+                f_uv_px = spec.get("uv_pixels")
+
+        tex_path: Path | None = None
+        if isinstance(tex_ref, str) and tex_ref.strip():
+            tex_path = _resolve_texture_path(texture_root, tex_ref, textures_map)
+        uv_rect = _normalize_uv_rect(f_uv, f_uv_px, tex_path)
+        resolved.append({"name": fname, "corners": corners, "texture_path": tex_path, "uv": uv_rect})
+    return resolved
+
+
 def _get_or_create_material(
-    cache: dict[tuple[str, float, str, float], bpy.types.Material],
+    cache: dict[tuple[str, float, str, float, str], bpy.types.Material],
     color_hex: str,
     roughness: float = 0.85,
     emission_hex: str = "",
     emission_strength: float = 0.0,
+    texture_path: Path | None = None,
 ) -> bpy.types.Material:
-    key = (color_hex.lower(), round(roughness, 3), emission_hex.lower(), round(emission_strength, 3))
+    tex_key = str(texture_path.resolve()) if texture_path is not None else ""
+    key = (color_hex.lower(), round(roughness, 3), emission_hex.lower(), round(emission_strength, 3), tex_key)
     if key in cache:
         return cache[key]
     mat = bpy.data.materials.new(name=f"VoxelMat_{len(cache)}")
@@ -48,7 +148,14 @@ def _get_or_create_material(
         mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     if bsdf is not None:
-        bsdf.inputs["Base Color"].default_value = _hex_to_rgba(color_hex)
+        if texture_path is not None:
+            tex_node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+            tex_node.image = bpy.data.images.load(str(texture_path), check_existing=True)
+            tex_node.interpolation = "Closest"
+            tex_node.extension = "EXTEND"
+            mat.node_tree.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
+        else:
+            bsdf.inputs["Base Color"].default_value = _hex_to_rgba(color_hex)
         if "Roughness" in bsdf.inputs:
             bsdf.inputs["Roughness"].default_value = roughness
         if "Metallic" in bsdf.inputs:
@@ -115,34 +222,41 @@ def _export_glb(output_path: Path) -> None:
 
 def _add_box_to_mesh(
     bm: Any,
-    center: tuple[float, float, float],
-    size: tuple[float, float, float],
-    mat_idx: int,
+    uv_layer: Any,
+    faces: list[dict[str, Any]],
+    pivot: tuple[float, float, float],
+    mat_indices: list[int],
 ) -> None:
-    import bmesh
-    from mathutils import Matrix
+    px, py, pz = pivot
+    for face_spec, mat_idx in zip(faces, mat_indices):
+        verts = []
+        for vx, vy, vz in face_spec["corners"]:
+            lx, ly, lz = vx - px, vy - py, vz - pz
+            # Blueprint Y-up -> Blender Z-up: (x, y, z) -> (x, -z, y)
+            verts.append(bm.verts.new((lx, -lz, ly)))
+        face = bm.faces.new(verts)
+        face.material_index = mat_idx
+        u0, v0, u1, v1 = face_spec["uv"]
+        loop_uvs = [(u0, 1.0 - v1), (u1, 1.0 - v1), (u1, 1.0 - v0), (u0, 1.0 - v0)]
+        for loop, uv_coord in zip(face.loops, loop_uvs):
+            loop[uv_layer].uv = uv_coord
 
-    # Blueprint uses Y-up (glTF convention). Blender scene is Z-up; glTF exporter with export_yup=True
-    # maps Blender (X, Y, Z) -> glTF (X, Z, -Y), so we map blueprint (x, y, z) -> Blender (x, -z, y).
-    bx, by, bz = center[0], -center[2], center[1]
-    sx, sy, sz = size[0], size[2], size[1]
-    mat = Matrix.Translation((bx, by, bz)) @ Matrix.Diagonal((sx, sy, sz, 1.0))
-    ret = bmesh.ops.create_cube(bm, size=1.0, matrix=mat)
-    for v in ret["verts"]:
-        for f in v.link_faces:
-            f.material_index = mat_idx
 
-
-def cmd_build(blueprint_path: Path, output_path: Path) -> None:
+def cmd_build(blueprint_path: Path, output_path: Path, texture_root: Path | None = None) -> None:
     import bmesh
 
     bp = json.loads(blueprint_path.read_text(encoding="utf-8"))
+    tex_root = texture_root if texture_root is not None else blueprint_path.parent
+    raw_textures = bp.get("textures")
+    textures_map: dict[str, str] = (
+        {str(k): str(v) for k, v in raw_textures.items()} if isinstance(raw_textures, dict) else {}
+    )
     _clear_scene()
 
     root_obj = bpy.data.objects.new("Root", None)
     bpy.context.collection.objects.link(root_obj)
 
-    mat_cache: dict[tuple[str, float, str, float], bpy.types.Material] = {}
+    mat_cache: dict[tuple[str, float, str, float, str], bpy.types.Material] = {}
     parts = bp.get("parts") or []
     created_objs: dict[str, bpy.types.Object] = {"Root": root_obj}
 
@@ -162,23 +276,26 @@ def cmd_build(blueprint_path: Path, output_path: Path) -> None:
         created_objs[name] = obj
 
         bm = bmesh.new()
+        uv_layer = bm.loops.layers.uv.verify()
         part_mats: list[bpy.types.Material] = []
         mat_to_idx: dict[bpy.types.Material, int] = {}
 
         for box in part.get("boxes") or []:
-            c = box.get("center") or [0.0, 0.0, 0.0]
-            s = box.get("size") or [0.2, 0.2, 0.2]
             col = str(box.get("color") or "#CCCCCC")
             rough = float(box.get("roughness", 0.85))
             em_col = str(box.get("emission") or "")
             em_str = float(box.get("emission_strength", 0.0))
-            mat = _get_or_create_material(mat_cache, col, rough, em_col, em_str)
-            if mat not in mat_to_idx:
-                mat_to_idx[mat] = len(part_mats)
-                part_mats.append(mat)
-            # Local offset relative to part pivot
-            lc = (float(c[0]) - px, float(c[1]) - py, float(c[2]) - pz)
-            _add_box_to_mesh(bm, lc, (float(s[0]), float(s[1]), float(s[2])), mat_to_idx[mat])
+            faces = _resolve_box_faces(box, textures_map, tex_root)
+            face_mat_indices: list[int] = []
+            for fspec in faces:
+                mat = _get_or_create_material(
+                    mat_cache, col, rough, em_col, em_str, texture_path=fspec["texture_path"]
+                )
+                if mat not in mat_to_idx:
+                    mat_to_idx[mat] = len(part_mats)
+                    part_mats.append(mat)
+                face_mat_indices.append(mat_to_idx[mat])
+            _add_box_to_mesh(bm, uv_layer, faces, (px, py, pz), face_mat_indices)
 
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         bm.to_mesh(mesh)
@@ -213,6 +330,7 @@ def cmd_normalize(
     target_height: float,
     target_tris: int,
     yaw_deg: float,
+    voxel_size: float = 0.0,
 ) -> None:
     _clear_scene()
     ext = input_path.suffix.lower()
@@ -268,6 +386,14 @@ def cmd_normalize(
     norm_root.location = (-cx * scale, -cy * scale, -cz * scale)
     bpy.context.view_layer.update()
 
+    if voxel_size > 0.0:
+        depth = max(3, min(7, int(round(math.log2(max(1.0, target_height / voxel_size))))))
+        for o in mesh_objs:
+            rem = o.modifiers.new(name="VoxelBlocks", type="REMESH")
+            rem.mode = "BLOCKS"
+            rem.octree_depth = depth
+            rem.use_remove_disconnected = False
+
     if target_tris > 0:
         cur_tris, _, _, _ = _scene_mesh_stats()
         if cur_tris > target_tris:
@@ -306,14 +432,17 @@ def main() -> int:
 
     mode = argv[0]
     if mode == "build":
-        cmd_build(Path(argv[1]), Path(argv[2]))
+        tex_root = Path(argv[3]) if len(argv) > 3 and argv[3] else None
+        cmd_build(Path(argv[1]), Path(argv[2]), texture_root=tex_root)
     elif mode == "normalize":
+        vox_sz = float(argv[6]) if len(argv) > 6 and argv[6] else 0.0
         cmd_normalize(
             Path(argv[1]),
             Path(argv[2]),
             target_height=float(argv[3]),
             target_tris=int(argv[4]),
             yaw_deg=float(argv[5]),
+            voxel_size=vox_sz,
         )
     else:
         raise SystemExit(f"Unknown mode: {mode}")

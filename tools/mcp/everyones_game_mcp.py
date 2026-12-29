@@ -9,6 +9,7 @@ and Godot Editor/Headless bridges.
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import json
 import os
@@ -629,7 +630,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "art_sync_create_art", "description": "Sync completed CreateArt outputs into repo assets via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "art_generate_via_gateway", "description": "Generate an art asset directly via CreateArt gateway in create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "prompt": {"type": "string"}}}},
     {"name": "entity_get_3d_status", "description": "Get 3D character studio status (Blender availability, 3D providers, and entity models/concepts).", "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "entity_generate_3d_voxel", "description": "Generate a voxel/low-poly .glb 3D model for an entity via entity_3d_pipeline.py.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "style": {"type": "string"}, "prompt": {"type": "string"}, "activate": {"type": "boolean", "default": True}}, "required": ["entity_key"]}},
+    {"name": "entity_generate_3d_voxel", "description": "Generate a voxel/low-poly .glb 3D model for an entity via entity_3d_pipeline.py.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "style": {"type": "string"}, "prompt": {"type": "string"}, "blueprint_path": {"type": "string"}, "activate": {"type": "boolean", "default": True}, "no_inspect": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": False}}, "required": ["entity_key"]}},
+    {"name": "entity_inspect_3d_model", "description": "Run deterministic structural defect audit and 4-view orthographic contact-sheet render on a 3D .glb model.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "glb_path": {"type": "string"}, "blueprint_path": {"type": "string"}, "max_tris": {"type": "integer", "default": 3000}, "no_symmetry": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": True}}}},
+    {"name": "entity_upsert_blueprint_and_build", "description": "Atomically write an entity voxel blueprint JSON (supporting pixel textures & UVs), build .glb, and return defect audit + 4-view contact sheet.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "blueprint": {"type": "object"}, "style": {"type": "string"}, "activate": {"type": "boolean", "default": True}, "use_blender": {"type": "boolean", "default": True}, "max_tris": {"type": "integer", "default": 3000}, "include_image": {"type": "boolean", "default": True}}, "required": ["entity_key", "blueprint"]}},
+    {"name": "cc0_search_assets", "description": "Search CC0 3D models and textures across Poly Haven, ambientCG, Kenney, and local CC0 catalogs.", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "kind": {"type": "string", "enum": ["model", "texture", "all"], "default": "model"}, "source": {"type": "string", "enum": ["all", "polyhaven", "ambientcg", "kenney", "local_catalog"], "default": "all"}, "limit": {"type": "integer", "default": 10}}, "required": ["query"]}},
+    {"name": "cc0_import_asset", "description": "Download a CC0 asset, normalize & inspect it (3D) or resize to power-of-two (texture), update manifest.json, and record CC0 attribution.", "inputSchema": {"type": "object", "properties": {"source": {"type": "string", "enum": ["polyhaven", "ambientcg", "kenney", "local_catalog"]}, "asset_id": {"type": "string"}, "kind": {"type": "string", "enum": ["model", "texture"], "default": "model"}, "entity_key": {"type": "string"}, "prop_slug": {"type": "string"}, "texture_slug": {"type": "string"}, "target_height": {"type": "number", "default": 1.6}, "target_tris": {"type": "integer", "default": 2000}, "yaw_deg": {"type": "number", "default": 0.0}, "voxel_size": {"type": "number", "default": 0.0}, "texture_size": {"type": "integer", "default": 16}, "activate": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": True}}, "required": ["source", "asset_id"]}},
     {"name": "godot_get_status", "description": "Get Godot EditorPlugin bridge status (with headless fallback).", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "godot_get_scene_tree", "description": "Get current Godot scene tree (with headless Flatpak fallback).", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "godot_get_runtime_errors", "description": "Get recorded Godot EditorPlugin runtime errors.", "inputSchema": {"type": "object", "properties": {}}},
@@ -701,6 +706,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
         return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
     if name == "entity_generate_3d_voxel":
+        active_root = _active_data_dir()
         cmd = [sys.executable, str(REPO_ROOT / "tools" / "assets" / "entity_3d_pipeline.py"), "generate-voxel", "--root", str(REPO_ROOT), "--entity-key", str(args["entity_key"])]
         if PROJECT_ROOT is not None:
             cmd.extend(["--project", str(PROJECT_ROOT)])
@@ -708,10 +714,114 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             cmd.extend(["--style", str(args["style"])])
         if args.get("prompt"):
             cmd.extend(["--prompt", str(args["prompt"])])
+        if args.get("blueprint_path"):
+            bp_resolved = _resolve_in_project(active_root, str(args["blueprint_path"]))
+            cmd.extend(["--blueprint-json", str(bp_resolved)])
         if args.get("activate", True):
             cmd.append("--activate")
+        if args.get("no_inspect"):
+            cmd.append("--no-inspect")
         proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=90)
+        res = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+        if args.get("include_image") and res.get("sheet_path"):
+            res["_mcp_image_path"] = res["sheet_path"]
+        return res
+    if name == "entity_inspect_3d_model":
+        active_root = _active_data_dir()
+        cmd = [sys.executable, str(REPO_ROOT / "tools" / "assets" / "entity_3d_pipeline.py"), "inspect", "--root", str(REPO_ROOT)]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        if args.get("entity_key"):
+            cmd.extend(["--entity-key", str(args["entity_key"])])
+        if args.get("glb_path"):
+            cmd.extend(["--glb", str(_resolve_in_project(active_root, str(args["glb_path"])))])
+        if args.get("blueprint_path"):
+            cmd.extend(["--blueprint", str(_resolve_in_project(active_root, str(args["blueprint_path"])))])
+        if args.get("max_tris") is not None:
+            cmd.extend(["--max-tris", str(int(args["max_tris"]))])
+        if args.get("no_symmetry"):
+            cmd.append("--no-symmetry")
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
+        res = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+        if args.get("include_image", True) and res.get("sheet_path"):
+            res["_mcp_image_path"] = res["sheet_path"]
+        return res
+    if name == "entity_upsert_blueprint_and_build":
+        active_root = _active_data_dir()
+        ent_key = str(args.get("entity_key") or "").strip()
+        if not re.fullmatch(r"[a-z0-9_]+", ent_key):
+            return {"ok": False, "error": f"Invalid entity_key {ent_key!r}"}
+        bp_obj = args.get("blueprint")
+        if not isinstance(bp_obj, dict):
+            return {"ok": False, "error": "blueprint must be a JSON object"}
+        bp_target = _resolve_in_project(active_root, f"assets/models/entities/{ent_key}.blueprint.json")
+        _write_json_file(bp_target, bp_obj)
+        cmd = [
+            sys.executable, str(REPO_ROOT / "tools" / "assets" / "entity_3d_pipeline.py"),
+            "generate-voxel", "--root", str(REPO_ROOT),
+            "--entity-key", ent_key,
+            "--blueprint-json", str(bp_target),
+        ]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        if args.get("style"):
+            cmd.extend(["--style", str(args["style"])])
+        if args.get("activate", True):
+            cmd.append("--activate")
+        if not args.get("use_blender", True):
+            cmd.append("--no-blender")
+        if args.get("max_tris") is not None:
+            cmd.extend(["--max-tris", str(int(args["max_tris"]))])
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=90)
+        res = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+        if args.get("include_image", True) and res.get("sheet_path"):
+            res["_mcp_image_path"] = res["sheet_path"]
+        return res
+    if name == "cc0_search_assets":
+        cmd = [
+            sys.executable, str(REPO_ROOT / "tools" / "assets" / "cc0_asset_library.py"),
+            "search",
+            "--query", str(args.get("query") or ""),
+            "--kind", str(args.get("kind") or "model"),
+            "--source", str(args.get("source") or "all"),
+            "--limit", str(int(args.get("limit") or 10)),
+        ]
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=45)
         return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+    if name == "cc0_import_asset":
+        cmd = [
+            sys.executable, str(REPO_ROOT / "tools" / "assets" / "cc0_asset_library.py"),
+            "import",
+            "--source", str(args["source"]),
+            "--asset-id", str(args["asset_id"]),
+            "--kind", str(args.get("kind") or "model"),
+            "--root", str(REPO_ROOT),
+        ]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        if args.get("entity_key"):
+            cmd.extend(["--entity-key", str(args["entity_key"])])
+        if args.get("prop_slug"):
+            cmd.extend(["--prop-slug", str(args["prop_slug"])])
+        if args.get("texture_slug"):
+            cmd.extend(["--texture-slug", str(args["texture_slug"])])
+        if args.get("target_height") is not None:
+            cmd.extend(["--target-height", str(float(args["target_height"]))])
+        if args.get("target_tris") is not None:
+            cmd.extend(["--target-tris", str(int(args["target_tris"]))])
+        if args.get("yaw_deg") is not None:
+            cmd.extend(["--yaw-deg", str(float(args["yaw_deg"]))])
+        if args.get("voxel_size") is not None:
+            cmd.extend(["--voxel-size", str(float(args["voxel_size"]))])
+        if args.get("texture_size") is not None:
+            cmd.extend(["--texture-size", str(int(args["texture_size"]))])
+        if args.get("activate"):
+            cmd.append("--activate")
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=120)
+        res = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+        if args.get("include_image", True) and res.get("sheet_path"):
+            res["_mcp_image_path"] = res["sheet_path"]
+        return res
 
     if name == "godot_get_status":
         return _godot_call("status", headless_fallback=True)
@@ -784,17 +894,31 @@ def handle_rpc_request(req: dict[str, Any]) -> dict[str, Any] | None:
     if method == "tools/call":
         tool_name = params.get("name", "")
         tool_args = params.get("arguments") or {}
+        img_path_str: str | None = None
         try:
             payload = dispatch_tool(tool_name, tool_args)
+            if isinstance(payload, dict) and "_mcp_image_path" in payload:
+                img_path_str = str(payload.pop("_mcp_image_path") or "")
             is_error = not bool(payload.get("ok", True))
         except Exception as exc:
             payload = {"ok": False, "error": str(exc)}
             is_error = True
+        content_items: list[dict[str, Any]] = [
+            {"type": "text", "text": json.dumps(payload, ensure_ascii=False)}
+        ]
+        if img_path_str:
+            img_p = Path(img_path_str)
+            if img_p.is_file():
+                content_items.append({
+                    "type": "image",
+                    "data": base64.b64encode(img_p.read_bytes()).decode("ascii"),
+                    "mimeType": "image/png",
+                })
         return {
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                "content": content_items,
                 "isError": is_error,
             },
         }

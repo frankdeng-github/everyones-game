@@ -16,14 +16,18 @@ import install_mcp_config as installer
 
 
 class TestEveryonesGameMcp(unittest.TestCase):
-    def test_tools_list_has_all_22_tools(self) -> None:
+    def test_tools_list_has_all_28_tools(self) -> None:
         resp = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
         self.assertIsNotNone(resp)
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 24)
+        self.assertEqual(len(tools), 28)
         self.assertIn("entity_get_3d_status", names)
         self.assertIn("entity_generate_3d_voxel", names)
+        self.assertIn("entity_inspect_3d_model", names)
+        self.assertIn("entity_upsert_blueprint_and_build", names)
+        self.assertIn("cc0_search_assets", names)
+        self.assertIn("cc0_import_asset", names)
         expected = {
             "eg_get_catalog",
             "eg_upsert_block",
@@ -40,6 +44,10 @@ class TestEveryonesGameMcp(unittest.TestCase):
             "art_generate_via_gateway",
             "entity_get_3d_status",
             "entity_generate_3d_voxel",
+            "entity_inspect_3d_model",
+            "entity_upsert_blueprint_and_build",
+            "cc0_search_assets",
+            "cc0_import_asset",
             "godot_get_status",
             "godot_get_scene_tree",
             "godot_get_runtime_errors",

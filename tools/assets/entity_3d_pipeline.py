@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from providers_3d import ProviderNotConfiguredError, generate_glb_with_provider, get_provider_statuses
 from sync_assets import atomic_write_bytes, load_manifest, save_manifest
+import model_inspector
 
 _SLUG_RE = re.compile(r"^[a-z0-9_]+$")
 
@@ -75,10 +76,11 @@ def upsert_manifest_model(
     triangles: int = 0,
     parts: list[str] | None = None,
     source: str = "local_voxel_blender",
+    extra: dict[str, Any] | None = None,
 ) -> None:
     manifest = load_manifest(root)
     by_name = {item["name"]: item for item in manifest.get("models", []) if "name" in item}
-    by_name[name] = {
+    entry: dict[str, Any] = {
         "name": name,
         "path": rel_path,
         "format": "glb",
@@ -87,6 +89,11 @@ def upsert_manifest_model(
         "parts": parts or [],
         "source": source,
     }
+    if extra:
+        for k, v in extra.items():
+            if v is not None and v != "":
+                entry[k] = v
+    by_name[name] = entry
     manifest["models"] = list(by_name.values())
     save_manifest(root, manifest)
 
@@ -348,24 +355,174 @@ def _box_mesh_data(cx: float, cy: float, cz: float, sx: float, sy: float, sz: fl
     return pos, nrm, idx
 
 
-def build_glb_pure_python(blueprint: dict[str, Any], output_path: Path) -> dict[str, Any]:
-    """Pure-Python binary glTF 2.0 (.glb) writer used when --no-blender is requested or Blender is absent."""
+def _resolve_blueprint_tex_path(texture_root: Path | None, tex_ref: str, textures_map: dict[str, str]) -> Path:
+    ref = textures_map.get(tex_ref, tex_ref).strip()
+    if not ref:
+        raise ValueError("Empty texture reference")
+    rel = Path(ref)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError(f"Unsafe texture path: {ref}")
+    if texture_root is None:
+        raise ValueError(f"Cannot resolve texture '{ref}' without texture_root")
+    root_res = texture_root.resolve()
+    cand = (root_res / rel).resolve()
+    if not cand.is_relative_to(root_res):
+        raise ValueError(f"Texture path escapes root: {ref}")
+    if not cand.is_file():
+        raise FileNotFoundError(f"Texture file not found: {cand}")
+    return cand
+
+
+def _resolve_box_faces_py(
+    box: dict[str, Any],
+    textures_map: dict[str, str],
+    texture_root: Path | None,
+    img_size_cache: dict[Path, tuple[int, int]],
+) -> list[dict[str, Any]]:
+    cx, cy, cz = [float(v) for v in (box.get("center") or [0.0, 0.0, 0.0])]
+    sx, sy, sz = [float(v) for v in (box.get("size") or [0.2, 0.2, 0.2])]
+    hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+    x0, x1 = cx - hx, cx + hx
+    y0, y1 = cy - hy, cy + hy
+    z0, z1 = cz - hz, cz + hz
+
+    canonical_faces = [
+        ("front", (0.0, 0.0, 1.0), [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]),
+        ("back", (0.0, 0.0, -1.0), [(x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0)]),
+        ("right", (1.0, 0.0, 0.0), [(x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1)]),
+        ("left", (-1.0, 0.0, 0.0), [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)]),
+        ("top", (0.0, 1.0, 0.0), [(x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0)]),
+        ("bottom", (0.0, -1.0, 0.0), [(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)]),
+    ]
+
+    box_tex = box.get("texture")
+    box_uv = box.get("uv")
+    box_uv_px = box.get("uv_pixels")
+    uv_map = box.get("uv_map") if isinstance(box.get("uv_map"), dict) else {}
+    uv_px_map = box.get("uv_pixels_map") if isinstance(box.get("uv_pixels_map"), dict) else {}
+    face_textures = box.get("textures") if isinstance(box.get("textures"), dict) else {}
+
+    out: list[dict[str, Any]] = []
+    for fname, normal, corners in canonical_faces:
+        tex_ref = box_tex
+        f_uv = uv_map.get(fname, box_uv)
+        f_uv_px = uv_px_map.get(fname, box_uv_px)
+
+        spec = face_textures.get(fname, face_textures.get("all"))
+        if isinstance(spec, str):
+            tex_ref = spec
+        elif isinstance(spec, dict):
+            if spec.get("texture"):
+                tex_ref = spec.get("texture")
+            if spec.get("uv") is not None:
+                f_uv = spec.get("uv")
+            if spec.get("uv_pixels") is not None:
+                f_uv_px = spec.get("uv_pixels")
+
+        tex_path: Path | None = None
+        if isinstance(tex_ref, str) and tex_ref.strip():
+            tex_path = _resolve_blueprint_tex_path(texture_root, tex_ref, textures_map)
+
+        if f_uv is not None:
+            u0, v0, u1, v1 = [float(v) for v in f_uv]
+        elif f_uv_px is not None:
+            if tex_path is None:
+                raise ValueError("uv_pixels requires a texture")
+            if tex_path not in img_size_cache:
+                with Image.open(tex_path) as im:
+                    img_size_cache[tex_path] = (max(1, im.width), max(1, im.height))
+            iw, ih = img_size_cache[tex_path]
+            px, py, pw, ph = [float(v) for v in f_uv_px]
+            u0, v0, u1, v1 = px / iw, py / ih, (px + pw) / iw, (py + ph) / ih
+        else:
+            u0, v0, u1, v1 = 0.0, 0.0, 1.0, 1.0
+
+        out.append({
+            "name": fname,
+            "normal": normal,
+            "corners": corners,
+            "texture_path": tex_path,
+            "uv": (u0, v0, u1, v1),
+        })
+    return out
+
+
+def build_glb_pure_python(
+    blueprint: dict[str, Any],
+    output_path: Path,
+    texture_root: Path | None = None,
+) -> dict[str, Any]:
+    """Pure-Python binary glTF 2.0 (.glb) writer with pixel-texture UV support."""
     bin_buf = bytearray()
     buffer_views: list[dict[str, Any]] = []
     accessors: list[dict[str, Any]] = []
     materials: list[dict[str, Any]] = []
-    mat_map: dict[str, int] = {}
+    mat_map: dict[tuple[str, float, str, float, str], int] = {}
+    images_gltf: list[dict[str, Any]] = []
+    textures_gltf: list[dict[str, Any]] = []
+    tex_path_to_idx: dict[Path, int] = {}
+    img_size_cache: dict[Path, tuple[int, int]] = {}
     meshes: list[dict[str, Any]] = []
     nodes: list[dict[str, Any]] = [{"name": "Root", "children": []}]
 
-    def _append_bin(raw: bytes, target: int) -> int:
+    raw_textures = blueprint.get("textures")
+    textures_map: dict[str, str] = (
+        {str(k): str(v) for k, v in raw_textures.items()} if isinstance(raw_textures, dict) else {}
+    )
+
+    def _append_bin(raw: bytes, target: int | None) -> int:
         while len(bin_buf) % 4 != 0:
             bin_buf.append(0)
         offset = len(bin_buf)
         bin_buf.extend(raw)
         bv_idx = len(buffer_views)
-        buffer_views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(raw), "target": target})
+        bv: dict[str, Any] = {"buffer": 0, "byteOffset": offset, "byteLength": len(raw)}
+        if target is not None:
+            bv["target"] = target
+        buffer_views.append(bv)
         return bv_idx
+
+    def _get_or_add_texture(tex_path: Path) -> int:
+        res_p = tex_path.resolve()
+        if res_p in tex_path_to_idx:
+            return tex_path_to_idx[res_p]
+        raw_png = res_p.read_bytes()
+        bv_img = _append_bin(raw_png, None)
+        img_idx = len(images_gltf)
+        images_gltf.append({"bufferView": bv_img, "mimeType": "image/png", "name": res_p.stem})
+        tex_idx = len(textures_gltf)
+        textures_gltf.append({"sampler": 0, "source": img_idx})
+        tex_path_to_idx[res_p] = tex_idx
+        return tex_idx
+
+    def _get_or_add_material(
+        col: str,
+        rough: float,
+        em_col: str,
+        em_str: float,
+        tex_path: Path | None,
+    ) -> int:
+        tkey = str(tex_path.resolve()) if tex_path is not None else ""
+        mkey = (col.lower(), round(rough, 3), em_col.lower(), round(em_str, 3), tkey)
+        if mkey in mat_map:
+            return mat_map[mkey]
+        pbr: dict[str, Any] = {
+            "metallicFactor": 0.0,
+            "roughnessFactor": rough,
+        }
+        if tex_path is not None:
+            pbr["baseColorTexture"] = {"index": _get_or_add_texture(tex_path)}
+            pbr["baseColorFactor"] = [1.0, 1.0, 1.0, 1.0]
+        else:
+            pbr["baseColorFactor"] = _hex_to_rgba_float(col)
+        mat_def: dict[str, Any] = {"name": f"Mat_{len(materials)}", "pbrMetallicRoughness": pbr}
+        if em_str > 0.0 and em_col:
+            ef = _hex_to_rgba_float(em_col)
+            mat_def["emissiveFactor"] = [min(1.0, ef[0] * em_str), min(1.0, ef[1] * em_str), min(1.0, ef[2] * em_str)]
+        mat_idx = len(materials)
+        materials.append(mat_def)
+        mat_map[mkey] = mat_idx
+        return mat_idx
 
     total_tris = 0
     total_verts = 0
@@ -378,44 +535,62 @@ def build_glb_pure_python(blueprint: dict[str, Any], output_path: Path) -> dict[
         primitives: list[dict[str, Any]] = []
 
         for box in part.get("boxes") or []:
-            cx, cy, cz = [float(v) for v in (box.get("center") or [0.0, 0.0, 0.0])]
-            sx, sy, sz = [float(v) for v in (box.get("size") or [0.2, 0.2, 0.2])]
             col = str(box.get("color") or "#CCCCCC")
-            if col not in mat_map:
-                mat_map[col] = len(materials)
-                materials.append(
-                    {
-                        "name": f"Mat_{len(materials)}",
-                        "pbrMetallicRoughness": {
-                            "baseColorFactor": _hex_to_rgba_float(col),
-                            "metallicFactor": 0.0,
-                            "roughnessFactor": float(box.get("roughness", 0.85)),
-                        },
-                    }
-                )
-            pos, nrm, idx = _box_mesh_data(cx - px, cy - py, cz - pz, sx, sy, sz)
-            xs, ys, zs = pos[0::3], pos[1::3], pos[2::3]
-            bv_pos = _append_bin(struct.pack(f"<{len(pos)}f", *pos), 34962)
-            bv_nrm = _append_bin(struct.pack(f"<{len(nrm)}f", *nrm), 34962)
-            bv_idx = _append_bin(struct.pack(f"<{len(idx)}H", *idx), 34963)
+            rough = float(box.get("roughness", 0.85))
+            em_col = str(box.get("emission") or "")
+            em_str = float(box.get("emission_strength", 0.0))
+            faces = _resolve_box_faces_py(box, textures_map, texture_root, img_size_cache)
 
-            acc_pos = len(accessors)
-            accessors.append({
-                "bufferView": bv_pos,
-                "componentType": 5126,
-                "count": len(pos) // 3,
-                "type": "VEC3",
-                "min": [min(xs), min(ys), min(zs)],
-                "max": [max(xs), max(ys), max(zs)],
-            })
-            acc_nrm = len(accessors)
-            accessors.append({"bufferView": bv_nrm, "componentType": 5126, "count": len(nrm) // 3, "type": "VEC3"})
-            acc_idx = len(accessors)
-            accessors.append({"bufferView": bv_idx, "componentType": 5123, "count": len(idx), "type": "SCALAR"})
+            # Group faces by material index inside this box
+            by_mat: dict[int, list[dict[str, Any]]] = {}
+            for fspec in faces:
+                mid = _get_or_add_material(col, rough, em_col, em_str, fspec["texture_path"])
+                by_mat.setdefault(mid, []).append(fspec)
 
-            primitives.append({"attributes": {"POSITION": acc_pos, "NORMAL": acc_nrm}, "indices": acc_idx, "material": mat_map[col]})
-            total_verts += len(pos) // 3
-            total_tris += len(idx) // 3
+            for mid, fgroup in by_mat.items():
+                pos: list[float] = []
+                nrm: list[float] = []
+                uvs: list[float] = []
+                idx: list[int] = []
+                for f_i, fspec in enumerate(fgroup):
+                    v0 = f_i * 4
+                    u0, v0_uv, u1, v1_uv = fspec["uv"]
+                    face_uvs = [(u0, v1_uv), (u1, v1_uv), (u1, v0_uv), (u0, v0_uv)]
+                    for (vx, vy, vz), (tu, tv) in zip(fspec["corners"], face_uvs):
+                        pos.extend((vx - px, vy - py, vz - pz))
+                        nrm.extend(fspec["normal"])
+                        uvs.extend((tu, tv))
+                    idx.extend((v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3))
+
+                xs, ys, zs = pos[0::3], pos[1::3], pos[2::3]
+                bv_pos = _append_bin(struct.pack(f"<{len(pos)}f", *pos), 34962)
+                bv_nrm = _append_bin(struct.pack(f"<{len(nrm)}f", *nrm), 34962)
+                bv_uv = _append_bin(struct.pack(f"<{len(uvs)}f", *uvs), 34962)
+                bv_idx = _append_bin(struct.pack(f"<{len(idx)}H", *idx), 34963)
+
+                acc_pos = len(accessors)
+                accessors.append({
+                    "bufferView": bv_pos,
+                    "componentType": 5126,
+                    "count": len(pos) // 3,
+                    "type": "VEC3",
+                    "min": [min(xs), min(ys), min(zs)],
+                    "max": [max(xs), max(ys), max(zs)],
+                })
+                acc_nrm = len(accessors)
+                accessors.append({"bufferView": bv_nrm, "componentType": 5126, "count": len(nrm) // 3, "type": "VEC3"})
+                acc_uv = len(accessors)
+                accessors.append({"bufferView": bv_uv, "componentType": 5126, "count": len(uvs) // 2, "type": "VEC2"})
+                acc_idx = len(accessors)
+                accessors.append({"bufferView": bv_idx, "componentType": 5123, "count": len(idx), "type": "SCALAR"})
+
+                primitives.append({
+                    "attributes": {"POSITION": acc_pos, "NORMAL": acc_nrm, "TEXCOORD_0": acc_uv},
+                    "indices": acc_idx,
+                    "material": mid,
+                })
+                total_verts += len(pos) // 3
+                total_tris += len(idx) // 3
 
         mesh_idx = len(meshes)
         meshes.append({"name": f"{name}_Mesh", "primitives": primitives})
@@ -426,7 +601,7 @@ def build_glb_pure_python(blueprint: dict[str, Any], output_path: Path) -> dict[
     while len(bin_buf) % 4 != 0:
         bin_buf.append(0)
 
-    gltf_json = {
+    gltf_json: dict[str, Any] = {
         "asset": {"version": "2.0", "generator": "everyones-game-entity-3d-pipeline"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
@@ -437,6 +612,10 @@ def build_glb_pure_python(blueprint: dict[str, Any], output_path: Path) -> dict[
         "accessors": accessors,
         "buffers": [{"byteLength": len(bin_buf)}],
     }
+    if textures_gltf:
+        gltf_json["samplers"] = [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}]
+        gltf_json["images"] = images_gltf
+        gltf_json["textures"] = textures_gltf
     json_bytes = json.dumps(gltf_json, separators=(",", ":")).encode("utf-8")
     while len(json_bytes) % 4 != 0:
         json_bytes += b" "
@@ -524,9 +703,12 @@ def generate_voxel_for_entity(
     style: str = "auto",
     prompt: str | None = None,
     blueprint_json: Path | None = None,
+    blueprint_data: dict[str, Any] | None = None,
     use_palette_from_concept: bool = True,
     activate: bool = False,
     use_blender: bool = True,
+    inspect: bool = True,
+    max_tris: int = 3000,
 ) -> dict[str, Any]:
     entities = _load_entities(root)
     ent = _find_entity(entities, entity_key)
@@ -542,7 +724,9 @@ def generate_voxel_for_entity(
     model_abs = root / model_rel
     bp_abs = root / bp_rel
 
-    if blueprint_json and blueprint_json.is_file():
+    if blueprint_data is not None:
+        blueprint = dict(blueprint_data)
+    elif blueprint_json and blueprint_json.is_file():
         blueprint = json.loads(blueprint_json.read_text(encoding="utf-8"))
     else:
         concept_path = root / "assets" / "concepts" / "entities" / f"{slug}.png"
@@ -553,7 +737,6 @@ def generate_voxel_for_entity(
             if src_img:
                 base_bp = build_voxel_blueprint(entity_key, str(ent.get("category", "creature")), float(ent.get("height", 1.6)), style)
                 arch = base_bp["archetype"]
-                # Sample only if image exists
                 pal_override = extract_palette_from_image(
                     src_img,
                     {"head": "#CCCCCC", "torso": "#888888", "legs": "#444444", "accent": "#C85A32", "eye": "#1E2638"},
@@ -571,11 +754,28 @@ def generate_voxel_for_entity(
     atomic_write_bytes(bp_abs, (json.dumps(blueprint, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
     if use_blender and shutil.which("blender"):
-        stats = _run_blender(["build", str(bp_abs), str(model_abs)])
+        stats = _run_blender(["build", str(bp_abs), str(model_abs), str(root)])
         source = "local_voxel_blender"
     else:
-        stats = build_glb_pure_python(blueprint, model_abs)
+        stats = build_glb_pure_python(blueprint, model_abs, texture_root=root)
         source = "local_voxel_python"
+
+    inspection_res: dict[str, Any] | None = None
+    manifest_extra: dict[str, Any] = {}
+    if inspect:
+        exp_w = float(ent["width"]) if ent.get("width") else None
+        exp_h = float(ent["height"]) if ent.get("height") else None
+        inspection_res = model_inspector.inspect_model(
+            model_abs,
+            blueprint_data=blueprint,
+            texture_root=root,
+            title=f"{entity_key} ({slug})",
+            expected_width=exp_w,
+            expected_height=exp_h,
+            max_triangles=max_tris,
+            require_symmetry=blueprint.get("archetype") not in {"slime_cube", "custom"},
+        )
+        manifest_extra["preview_path"] = f"assets/models/entities/{slug}.sheet.png"
 
     upsert_manifest_model(
         root,
@@ -585,6 +785,7 @@ def generate_voxel_for_entity(
         triangles=int(stats.get("triangles", 0)),
         parts=list(stats.get("parts") or []),
         source=source,
+        extra=manifest_extra or None,
     )
 
     if activate or prompt is not None:
@@ -595,7 +796,7 @@ def generate_voxel_for_entity(
             ent["art_prompt"] = prompt.strip()
         _save_entities(root, entities)
 
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "entity_key": entity_key,
         "model_slug": slug,
@@ -604,6 +805,15 @@ def generate_voxel_for_entity(
         "source": source,
         **stats,
     }
+    if inspection_res is not None:
+        out["sheet_path"] = inspection_res["sheet_path"]
+        out["report_path"] = inspection_res["report_path"]
+        out["inspection"] = {
+            "passed": inspection_res["passed"],
+            "counts": inspection_res["counts"],
+            "defects": inspection_res["defects"],
+        }
+    return out
 
 
 def normalize_model_for_entity(
@@ -614,8 +824,11 @@ def normalize_model_for_entity(
     target_height: float | None = None,
     target_tris: int = 3000,
     yaw_deg: float = 0.0,
+    voxel_size: float = 0.0,
     source: str = "manual_glb",
     activate: bool = False,
+    inspect: bool = True,
+    manifest_extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     entities = _load_entities(root)
     ent = _find_entity(entities, entity_key)
@@ -627,13 +840,31 @@ def normalize_model_for_entity(
     model_abs = root / model_rel
 
     if shutil.which("blender"):
-        stats = _run_blender(["normalize", str(input_path), str(model_abs), str(h), str(int(target_tris)), str(float(yaw_deg))])
+        stats = _run_blender([
+            "normalize", str(input_path), str(model_abs),
+            str(h), str(int(target_tris)), str(float(yaw_deg)), str(float(voxel_size)),
+        ])
     else:
         raw = input_path.read_bytes()
         if raw[:4] != b"glTF":
             raise RuntimeError("Blender not found and input is not a .glb file")
         atomic_write_bytes(model_abs, raw)
         stats = {"ok": True, "triangles": 0, "parts": [], "file_size_bytes": len(raw)}
+
+    extra = dict(manifest_extra or {})
+    inspection_res: dict[str, Any] | None = None
+    if inspect:
+        exp_w = float(ent["width"]) if ent.get("width") else None
+        inspection_res = model_inspector.inspect_model(
+            model_abs,
+            texture_root=root,
+            title=f"{entity_key} ({slug})",
+            expected_width=exp_w,
+            expected_height=h,
+            max_triangles=target_tris,
+            require_symmetry=False,
+        )
+        extra["preview_path"] = f"assets/models/entities/{slug}.sheet.png"
 
     upsert_manifest_model(
         root,
@@ -643,13 +874,129 @@ def normalize_model_for_entity(
         triangles=int(stats.get("triangles", 0)),
         parts=list(stats.get("parts") or []),
         source=source,
+        extra=extra or None,
     )
     if activate:
         ent["visual_type"] = "model_3d"
         ent["model"] = slug
         _save_entities(root, entities)
 
-    return {"ok": True, "entity_key": entity_key, "model_slug": slug, "model_path": model_rel, **stats}
+    out: dict[str, Any] = {"ok": True, "entity_key": entity_key, "model_slug": slug, "model_path": model_rel, **stats}
+    if inspection_res is not None:
+        out["sheet_path"] = inspection_res["sheet_path"]
+        out["report_path"] = inspection_res["report_path"]
+        out["inspection"] = {
+            "passed": inspection_res["passed"],
+            "counts": inspection_res["counts"],
+            "defects": inspection_res["defects"],
+        }
+    return out
+
+
+def normalize_prop_model(
+    root: Path,
+    prop_slug: str,
+    input_path: Path,
+    *,
+    target_height: float = 1.0,
+    target_tris: int = 2000,
+    yaw_deg: float = 0.0,
+    voxel_size: float = 0.0,
+    source: str = "manual_glb",
+    inspect: bool = True,
+    manifest_extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if not _SLUG_RE.match(prop_slug):
+        raise ValueError(f"Invalid prop slug: {prop_slug}")
+    model_rel = f"assets/models/props/{prop_slug}.glb"
+    model_abs = root / model_rel
+
+    if shutil.which("blender"):
+        stats = _run_blender([
+            "normalize", str(input_path), str(model_abs),
+            str(float(target_height)), str(int(target_tris)), str(float(yaw_deg)), str(float(voxel_size)),
+        ])
+    else:
+        raw = input_path.read_bytes()
+        if raw[:4] != b"glTF":
+            raise RuntimeError("Blender not found and input is not a .glb file")
+        atomic_write_bytes(model_abs, raw)
+        stats = {"ok": True, "triangles": 0, "parts": [], "file_size_bytes": len(raw)}
+
+    extra = dict(manifest_extra or {})
+    inspection_res: dict[str, Any] | None = None
+    if inspect:
+        inspection_res = model_inspector.inspect_model(
+            model_abs,
+            texture_root=root,
+            title=f"prop:{prop_slug}",
+            expected_height=target_height,
+            max_triangles=target_tris,
+            require_symmetry=False,
+        )
+        extra["preview_path"] = f"assets/models/props/{prop_slug}.sheet.png"
+
+    upsert_manifest_model(
+        root,
+        name=prop_slug,
+        rel_path=model_rel,
+        style="prop_3d",
+        triangles=int(stats.get("triangles", 0)),
+        parts=list(stats.get("parts") or []),
+        source=source,
+        extra=extra or None,
+    )
+    out: dict[str, Any] = {"ok": True, "prop_slug": prop_slug, "model_path": model_rel, **stats}
+    if inspection_res is not None:
+        out["sheet_path"] = inspection_res["sheet_path"]
+        out["report_path"] = inspection_res["report_path"]
+        out["inspection"] = {
+            "passed": inspection_res["passed"],
+            "counts": inspection_res["counts"],
+            "defects": inspection_res["defects"],
+        }
+    return out
+
+
+def inspect_entity_model(
+    root: Path,
+    *,
+    entity_key: str | None = None,
+    glb_path: Path | None = None,
+    blueprint_path: Path | None = None,
+    max_tris: int = 3000,
+    require_symmetry: bool = True,
+) -> dict[str, Any]:
+    exp_w: float | None = None
+    exp_h: float | None = None
+    title = ""
+    if entity_key:
+        entities = _load_entities(root)
+        ent = _find_entity(entities, entity_key)
+        if ent is None:
+            raise ValueError(f"Unknown entity_key: {entity_key}")
+        slug = _entity_model_slug(ent)
+        if glb_path is None:
+            glb_path = root / "assets" / "models" / "entities" / f"{slug}.glb"
+        if blueprint_path is None:
+            cand_bp = root / "assets" / "models" / "entities" / f"{slug}.blueprint.json"
+            if cand_bp.is_file():
+                blueprint_path = cand_bp
+        exp_w = float(ent["width"]) if ent.get("width") else None
+        exp_h = float(ent["height"]) if ent.get("height") else None
+        title = f"{entity_key} ({slug})"
+    if glb_path is None or not glb_path.is_file():
+        raise FileNotFoundError(f"Model .glb not found: {glb_path}")
+    return model_inspector.inspect_model(
+        glb_path,
+        blueprint_path=blueprint_path,
+        texture_root=root,
+        title=title or glb_path.stem,
+        expected_width=exp_w,
+        expected_height=exp_h,
+        max_triangles=max_tris,
+        require_symmetry=require_symmetry,
+    )
 
 
 def generate_with_external_provider(
@@ -723,6 +1070,8 @@ def main(argv: list[str] | None = None) -> int:
     p_vox.add_argument("--use-palette-from-concept", action="store_true")
     p_vox.add_argument("--activate", action="store_true")
     p_vox.add_argument("--no-blender", action="store_true")
+    p_vox.add_argument("--no-inspect", action="store_true")
+    p_vox.add_argument("--max-tris", type=int, default=3000)
 
     p_prov = sub.add_parser("generate-provider")
     p_prov.add_argument("--root", type=Path, default=ROOT)
@@ -742,7 +1091,18 @@ def main(argv: list[str] | None = None) -> int:
     p_norm.add_argument("--target-height", type=float, default=None)
     p_norm.add_argument("--target-tris", type=int, default=3000)
     p_norm.add_argument("--yaw-deg", type=float, default=0.0)
+    p_norm.add_argument("--voxel-size", type=float, default=0.0)
     p_norm.add_argument("--activate", action="store_true")
+    p_norm.add_argument("--no-inspect", action="store_true")
+
+    p_ins = sub.add_parser("inspect")
+    p_ins.add_argument("--root", type=Path, default=ROOT)
+    p_ins.add_argument("--project", type=Path, default=None)
+    p_ins.add_argument("--entity-key", default=None)
+    p_ins.add_argument("--glb", type=Path, default=None)
+    p_ins.add_argument("--blueprint", type=Path, default=None)
+    p_ins.add_argument("--max-tris", type=int, default=3000)
+    p_ins.add_argument("--no-symmetry", action="store_true")
 
     p_starters = sub.add_parser("generate-starter-models")
     p_starters.add_argument("--root", type=Path, default=ROOT)
@@ -766,6 +1126,8 @@ def main(argv: list[str] | None = None) -> int:
                 use_palette_from_concept=args.use_palette_from_concept,
                 activate=args.activate,
                 use_blender=not args.no_blender,
+                inspect=not args.no_inspect,
+                max_tris=args.max_tris,
             )
         elif args.command == "generate-provider":
             out = generate_with_external_provider(
@@ -785,7 +1147,18 @@ def main(argv: list[str] | None = None) -> int:
                 target_height=args.target_height,
                 target_tris=args.target_tris,
                 yaw_deg=args.yaw_deg,
+                voxel_size=args.voxel_size,
                 activate=args.activate,
+                inspect=not args.no_inspect,
+            )
+        elif args.command == "inspect":
+            out = inspect_entity_model(
+                target_root,
+                entity_key=args.entity_key,
+                glb_path=args.glb,
+                blueprint_path=args.blueprint,
+                max_tris=args.max_tris,
+                require_symmetry=not args.no_symmetry,
             )
         else:
             out = generate_starter_models(target_root, activate=args.activate, use_blender=not args.no_blender)
