@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-//go:embed web/*
+//go:embed web
 var workbenchFS embed.FS
 
 var (
@@ -57,7 +57,7 @@ type workbenchRecipe struct {
 func (s *Server) registerWorkbenchRoutes() {
 	s.mux.HandleFunc("GET /{$}", s.handleWorkbenchIndex)
 	s.mux.HandleFunc("GET /favicon.ico", s.handleWorkbenchFavicon)
-	s.mux.HandleFunc("GET /static/{file}", s.handleWorkbenchStatic)
+	s.mux.HandleFunc("GET /static/{file...}", s.handleWorkbenchStatic)
 	s.mux.HandleFunc("GET /assets/blocks/{file}", s.handleBlockAsset)
 	s.mux.HandleFunc("GET /assets/sprites/{file}", s.handleSpriteAsset)
 	s.mux.HandleFunc("GET /assets/icons/items/{file}", s.handleItemIconAsset)
@@ -115,12 +115,28 @@ func (s *Server) handleWorkbenchFavicon(w http.ResponseWriter, _ *http.Request) 
 }
 
 func (s *Server) handleWorkbenchStatic(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("file")
+	name := strings.TrimSpace(r.PathValue("file"))
+	if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") {
+		http.NotFound(w, r)
+		return
+	}
+	for _, seg := range strings.Split(name, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			http.NotFound(w, r)
+			return
+		}
+		for _, ch := range seg {
+			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.') {
+				http.NotFound(w, r)
+				return
+			}
+		}
+	}
 	var contentType string
-	switch name {
-	case "styles.css":
+	switch {
+	case name == "styles.css":
 		contentType = "text/css; charset=utf-8"
-	case "app.js":
+	case strings.HasSuffix(name, ".js"):
 		contentType = "application/javascript; charset=utf-8"
 	default:
 		http.NotFound(w, r)

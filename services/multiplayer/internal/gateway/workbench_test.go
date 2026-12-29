@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -59,6 +60,15 @@ func TestWorkbenchStaticAndDisabledState(t *testing.T) {
 	_ = resp404.Body.Close()
 	if resp404.StatusCode != http.StatusNotFound {
 		t.Fatalf("GET /does-not-exist status = %d, want 404", resp404.StatusCode)
+	}
+
+	respTrav, err := http.Get(ts.URL + "/static/../workbench.go")
+	if err != nil {
+		t.Fatalf("GET /static/../workbench.go: %v", err)
+	}
+	_ = respTrav.Body.Close()
+	if respTrav.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /static/../workbench.go status = %d, want 404", respTrav.StatusCode)
 	}
 
 	catResp, err := http.Get(ts.URL + "/api/v1/workbench/catalog")
@@ -806,18 +816,33 @@ func TestArtBridgeCLIArgs(t *testing.T) {
 }
 
 func TestWorkbenchEmbeddedAppJSAIContract(t *testing.T) {
-	raw, err := workbenchFS.ReadFile("web/app.js")
+	var buf strings.Builder
+	err := fs.WalkDir(workbenchFS, "web", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() || !strings.HasSuffix(p, ".js") {
+			return nil
+		}
+		raw, err := workbenchFS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		buf.Write(raw)
+		buf.WriteByte('\n')
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	js := string(raw)
+	js := buf.String()
 	for _, required := range []string{`r.label`, `"text_delta"`, `"thinking_delta"`, `"tool_start"`, `"tool_end"`, `ev.delta`, `ev.error`} {
 		if !strings.Contains(js, required) {
-			t.Fatalf("web/app.js missing required AI contract token %q", required)
+			t.Fatalf("web/*.js missing required AI contract token %q", required)
 		}
 	}
 	if strings.Contains(js, `ev.type === "delta"`) {
-		t.Fatalf("web/app.js regressed to legacy ev.type === \"delta\"")
+		t.Fatalf("web/*.js regressed to legacy ev.type === \"delta\"")
 	}
 }
 
