@@ -105,6 +105,10 @@ func _init() -> void:
 		quit(1)
 		return
 
+	for i in range(30):
+		if player.hotbar_items.has("camp_beacon"):
+			break
+		await process_frame
 	if not player.hotbar_items.has("camp_beacon") or player.hotbar_items.has("<null>"):
 		printerr("[HEADLESS_VERIFY] FAIL: hotbar_items not synced cleanly: %s" % str(player.hotbar_items))
 		_cleanup_dir(save_dir)
@@ -453,6 +457,110 @@ func _init() -> void:
 	hud.open_menu()
 	hud.close_all_modals()
 
+	# M2 RID rendering assertions
+	if world_node2.has_method("get_chunk_node_count"):
+		var c_count: int = world_node2.get_chunk_count()
+		var cn_count: int = world_node2.get_chunk_node_count()
+		var child_count: int = world_node2.get_child_count()
+		if c_count <= 0 or cn_count != 0 or child_count != 0:
+			printerr("[HEADLESS_VERIFY] FAIL: expected RID-only rendering (chunks=%d, chunk_nodes=%d, children=%d)" % [c_count, cn_count, child_count])
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+
+	# M2 move_player_aabb assertion
+	var fresh_hit: Dictionary = {}
+	for i in range(180):
+		fresh_hit = world_node2.raycast_voxel(8.5, 40.0, 8.5, 0.0, -1.0, 0.0, 60.0)
+		if fresh_hit.get("hit", false):
+			break
+		await process_frame
+	if not fresh_hit.get("hit", false):
+		printerr("[HEADLESS_VERIFY] FAIL: world_node2.raycast_voxel(8.5, 40.0, 8.5) timed out")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	var fresh_y: int = int(fresh_hit.get("y", 20))
+
+	if world_node2.has_method("move_player_aabb"):
+		var start_pos := Vector3(8.5, float(fresh_y) + 1.05, 8.5)
+		var aabb_res: Dictionary = world_node2.move_player_aabb(start_pos, 0.7, 1.75, Vector3(0.0, -0.5, 0.0))
+		if not bool(aabb_res.get("on_ground", false)):
+			printerr("[HEADLESS_VERIFY] FAIL: move_player_aabb did not set on_ground=true on solid column: %s" % str(aabb_res))
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var end_pos: Vector3 = aabb_res.get("pos", start_pos)
+		if end_pos.y < float(fresh_y) + 0.99:
+			printerr("[HEADLESS_VERIFY] FAIL: move_player_aabb fell through solid ground: %s (fresh_y=%d)" % [str(end_pos), fresh_y])
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+
+	# M2 apply_brush_box / undo_edit / redo_edit assertions
+	if world_node2.has_method("apply_brush_box") and world_node2.has_method("undo_edit") and world_node2.has_method("redo_edit"):
+		var bx := 8
+		var by := fresh_y + 1
+		var bz := 8
+		var placed_count: int = world_node2.apply_brush_box(Vector3i(bx, by, bz), Vector3i(bx, by, bz), "stone")
+		if placed_count < 1:
+			printerr("[HEADLESS_VERIFY] FAIL: apply_brush_box returned %d (< 1)" % placed_count)
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		await process_frame
+		await process_frame
+		var h_set: Dictionary = world_node2.raycast_voxel(8.5, 40.0, 8.5, 0.0, -1.0, 0.0, 60.0)
+		if not h_set.get("hit", false) or int(h_set.get("y", -1)) != by:
+			printerr("[HEADLESS_VERIFY] FAIL: apply_brush_box did not place stone at (%d,%d,%d): %s" % [bx, by, bz, str(h_set)])
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		world_node2.undo_edit()
+		await process_frame
+		await process_frame
+		var h_undo: Dictionary = world_node2.raycast_voxel(8.5, 40.0, 8.5, 0.0, -1.0, 0.0, 60.0)
+		if not h_undo.get("hit", false) or int(h_undo.get("y", -1)) != fresh_y:
+			printerr("[HEADLESS_VERIFY] FAIL: undo_edit did not restore fresh_y=%d: %s" % [fresh_y, str(h_undo)])
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		world_node2.redo_edit()
+		await process_frame
+		await process_frame
+		var h_redo: Dictionary = world_node2.raycast_voxel(8.5, 40.0, 8.5, 0.0, -1.0, 0.0, 60.0)
+		if not h_redo.get("hit", false) or int(h_redo.get("y", -1)) != by:
+			printerr("[HEADLESS_VERIFY] FAIL: redo_edit did not restore stone at (%d,%d,%d): %s" % [bx, by, bz, str(h_redo)])
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+
+	# M2 reload_project_hot assertion
+	if world_node2.has_method("reload_project_hot"):
+		if not bool(world_node2.reload_project_hot()):
+			printerr("[HEADLESS_VERIFY] FAIL: reload_project_hot() returned false")
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+
 	var reloaded = JSON.parse_string(world_node2.get_snapshot_json())
 	root_node2.queue_free()
 	await process_frame
@@ -470,6 +578,42 @@ func _init() -> void:
 		printerr("[HEADLESS_VERIFY] FAIL: reload mismatch comp=%d beacons=%d planks=%d/%d" % [r_comp.size(), r_beacons.size(), r_planks, planks_after])
 		quit(1)
 		return
+
+	# M2 standalone runtime scene assertion
+	var runtime_scene := load("res://runtime/main_runtime.tscn") as PackedScene
+	if runtime_scene == null:
+		printerr("[HEADLESS_VERIFY] FAIL: Could not load res://runtime/main_runtime.tscn")
+		quit(1)
+		return
+	var rt_root := runtime_scene.instantiate()
+	get_root().add_child(rt_root)
+	var rt_bridge := rt_root.get_node_or_null("VoxelWorldBridge")
+	if rt_bridge == null:
+		printerr("[HEADLESS_VERIFY] FAIL: Missing VoxelWorldBridge in res://runtime/main_runtime.tscn")
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	var rt_chunks := 0
+	for i in range(180):
+		await process_frame
+		rt_chunks = rt_bridge.get_chunk_count()
+		if rt_chunks > 0:
+			break
+	if rt_chunks <= 0:
+		printerr("[HEADLESS_VERIFY] FAIL: runtime scene generated 0 chunks")
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	if rt_bridge.has_method("get_chunk_node_count") and rt_bridge.get_chunk_node_count() != 0:
+		printerr("[HEADLESS_VERIFY] FAIL: runtime scene has non-zero chunk nodes: %d" % rt_bridge.get_chunk_node_count())
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	rt_root.queue_free()
+	await process_frame
 
 	print("[HEADLESS_VERIFY] PASS (chunks=%d, verts=%d, companions=%d, beacons=%d, saved_egr=%d, reloaded=ok)" % [chunks, verts, companions.size(), beacons.size(), saved_egr])
 	quit(0)

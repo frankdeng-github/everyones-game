@@ -42,3 +42,6 @@
 - `assets-bridge-docs` (`feat/m1-assets-bridge`): `tools/assets/{create_art_bridge.py,entity_3d_pipeline.py}`, `tests/{test_create_art_bridge.py,test_entity_3d_pipeline.py}`, `godot/addons/eg_mcp_bridge/{plugin.gd,bridge_ops.gd}`, `docs/{CONTRACT_OWNERSHIP.md,ARCHITECTURE.md}`.
 - `wb-project-api`: `services/multiplayer/internal/gateway/*` (Project API, Snapshot endpoints, project-scoped workbench).
 - `mcp-sandbox`: `tools/mcp/everyones_game_mcp.py`, `tests/test_mcp_server.py` (Project-sandboxed MCP tools & `reload_project` bridge client).
+
+## M2 Phase 1 Parallel Ownership (Runtime Shell, RID Rendering & Rust AABB)
+- `m2-runtime-ui` (`feat/m2-runtime-ui`): `godot/runtime/*`, `godot/scripts/player/player_controller.gd`, `godot/scripts/world/world_controller.gd`, `godot/scripts/verify_headless.gd`, `docs/{ARCHITECTURE.md,CONTRACT_OWNERSHIP.md,FEATURE_MAP.md}`.
