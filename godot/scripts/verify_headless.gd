@@ -44,6 +44,40 @@ func _init() -> void:
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
+	if absf(model_loader.stride_for_height(1.8) - 1.8) >= 0.001 or absf(model_loader.stride_for_height(0.5) - 0.9) >= 0.001 or absf(model_loader.stride_for_height(3.5) - 2.4) >= 0.001:
+		printerr("[HEADLESS_VERIFY] FAIL: stride_for_height clamp mismatch")
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if absf(model_loader.advance_walk_phase(0.0, 0.9, 1.8) - PI * 0.5) >= 0.001 or absf(model_loader.advance_walk_phase(0.25, 0.0, 1.8) - 0.25) >= 0.001:
+		printerr("[HEADLESS_VERIFY] FAIL: advance_walk_phase mismatch")
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	var leg_l := hero_3d.find_child("LegL", true, false) as Node3D
+	var leg_r := hero_3d.find_child("LegR", true, false) as Node3D
+	if leg_l == null or leg_r == null:
+		printerr("[HEADLESS_VERIFY] FAIL: hero model missing LegL/LegR")
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(hero_3d, 0.5, true, false, false, PI * 0.5, 1.0)
+	if absf(leg_l.rotation.x - 0.65) >= 0.01 or absf(leg_r.rotation.x + 0.65) >= 0.01:
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model moving swing mismatch leg_l=%f leg_r=%f" % [leg_l.rotation.x, leg_r.rotation.x])
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(hero_3d, 0.5, false, false, false, PI * 0.5, 0.0)
+	if absf(leg_l.rotation.x) >= 0.001 or absf(leg_r.rotation.x) >= 0.001:
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model idle reset mismatch leg_l=%f leg_r=%f" % [leg_l.rotation.x, leg_r.rotation.x])
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
 	hero_3d.queue_free()
 
 	var root_node := main_scene.instantiate()

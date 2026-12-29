@@ -13,6 +13,13 @@ var _current_model_key: String = ""
 var _current_visual_type: String = "sprite_2d"
 var _badge: Label3D
 var _base_pos: Vector3 = Vector3.ZERO
+var _render_pos: Vector3 = Vector3.ZERO
+var _has_state: bool = false
+var _walk_phase: float = 0.0
+var _move_weight: float = 0.0
+var _move_hold_timer: float = 0.0
+var _target_yaw: float = 0.0
+var _height: float = 1.2
 var _time: float = 0.0
 var _pulse_timer: float = 0.0
 var _mode: String = "follow"
@@ -68,21 +75,48 @@ func apply_visual(visual_type: String, model_key: String) -> void:
 	_sprite.visible = true
 
 func apply_state(pos: Vector3, mode: String) -> void:
-	var moved := pos.distance_to(_base_pos) > 0.02
-	_base_pos = pos
+	if not _has_state:
+		_has_state = true
+		_base_pos = pos
+		_render_pos = pos
+		global_position = pos
+		_move_weight = 0.0
+		_move_hold_timer = 0.0
+	else:
+		var snap_horiz := Vector2(pos.x - _base_pos.x, pos.z - _base_pos.z).length()
+		if pos.distance_to(_base_pos) > 6.0:
+			_render_pos = pos
+			global_position = pos
+			_move_weight = 0.0
+			_move_hold_timer = 0.0
+		elif snap_horiz > 0.005:
+			_move_hold_timer = 0.16
+			_target_yaw = atan2(pos.x - _base_pos.x, pos.z - _base_pos.z)
+		_base_pos = pos
 	if mode != _mode:
 		_mode = mode
 		if _badge:
 			_badge.text = _mode
 	if _mode == "harvest" or _mode == "deposit":
 		_pulse_timer = 0.35
-	if not moved:
-		global_position = _base_pos
 
 func _process(delta: float) -> void:
 	_time += delta
-	var bob := sin(_time * bob_speed) * bob_amplitude
-	global_position = _base_pos + Vector3(0.0, bob, 0.0)
+	var prev_render := _render_pos
+	if not _has_state:
+		_render_pos = _base_pos
+	else:
+		_render_pos = _render_pos.lerp(_base_pos, clampf(delta * 16.0, 0.0, 1.0))
+	var horiz_dist := Vector2(_render_pos.x - prev_render.x, _render_pos.z - prev_render.z).length()
+	if horiz_dist > 2.5:
+		horiz_dist = 0.0
+	if _move_hold_timer > 0.0:
+		_move_hold_timer = maxf(0.0, _move_hold_timer - delta)
+	var moving_now := horiz_dist > 0.0005 or _move_hold_timer > 0.0
+	if horiz_dist > 0.0005:
+		_walk_phase = ModelLoader.advance_walk_phase(_walk_phase, horiz_dist, _height)
+	_move_weight = move_toward(_move_weight, 1.0 if moving_now else 0.0, delta * 10.0)
+
 	if _pulse_timer > 0.0:
 		_pulse_timer = max(0.0, _pulse_timer - delta)
 		var s := 1.0 + sin((_pulse_timer / 0.4) * PI) * 0.25
@@ -93,5 +127,19 @@ func _process(delta: float) -> void:
 		_sprite.scale = Vector3.ONE
 		if _model_holder != null:
 			_model_holder.scale = Vector3.ONE
+
 	if _model_root != null and _model_holder != null and _model_holder.visible:
-		ModelLoader.animate_model(_model_root, _time, false, _pulse_timer > 0.0, false)
+		global_position = _render_pos
+		_model_holder.rotation.y = lerp_angle(_model_holder.rotation.y, _target_yaw, clampf(delta * 12.0, 0.0, 1.0))
+		ModelLoader.animate_model(
+			_model_root,
+			_time,
+			_move_weight > 0.01,
+			_pulse_timer > 0.0,
+			false,
+			_walk_phase,
+			_move_weight
+		)
+		return
+	var bob := sin(_time * bob_speed) * bob_amplitude
+	global_position = _render_pos + Vector3(0.0, bob, 0.0)

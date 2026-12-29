@@ -13,6 +13,11 @@ var _model_holder: Node3D
 var _model_root: Node3D
 var _label: Label3D
 var _base_pos: Vector3 = Vector3.ZERO
+var _render_pos: Vector3 = Vector3.ZERO
+var _has_snapshot: bool = false
+var _walk_phase: float = 0.0
+var _move_weight: float = 0.0
+var _move_hold_timer: float = 0.0
 var _time: float = 0.0
 var _is_moving: bool = false
 var _is_attacking: bool = false
@@ -72,8 +77,24 @@ static func _get_cached_texture(sprite_key: String, category: String) -> Texture
 
 func apply_snapshot(data: Dictionary) -> void:
 	var pos := Vector3(float(data.get("x", 0.0)), float(data.get("y", 0.0)), float(data.get("z", 0.0)))
-	_is_moving = pos.distance_squared_to(_base_pos) > 0.0004
-	_base_pos = pos
+	if not _has_snapshot:
+		_has_snapshot = true
+		_base_pos = pos
+		_render_pos = pos
+		global_position = pos
+		_is_moving = false
+		_move_weight = 0.0
+		_move_hold_timer = 0.0
+	else:
+		var snap_horiz := Vector2(pos.x - _base_pos.x, pos.z - _base_pos.z).length()
+		if pos.distance_to(_base_pos) > 4.0:
+			_render_pos = pos
+			global_position = pos
+			_move_weight = 0.0
+			_move_hold_timer = 0.0
+		elif snap_horiz > 0.005:
+			_move_hold_timer = 0.16
+		_base_pos = pos
 
 	_height = max(0.4, float(data.get("height", 1.6)))
 	var sprite_key := str(data.get("sprite", ""))
@@ -138,11 +159,37 @@ func apply_snapshot(data: Dictionary) -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	var prev_render := _render_pos
+	if not _has_snapshot:
+		_render_pos = _base_pos
+	else:
+		_render_pos = _render_pos.lerp(_base_pos, clampf(delta * 16.0, 0.0, 1.0))
+	var horiz_dist := Vector2(_render_pos.x - prev_render.x, _render_pos.z - prev_render.z).length()
+	if horiz_dist > 2.5:
+		horiz_dist = 0.0
+	if _move_hold_timer > 0.0:
+		_move_hold_timer = maxf(0.0, _move_hold_timer - delta)
+	var moving_now := horiz_dist > 0.0005 or _move_hold_timer > 0.0
+	_is_moving = moving_now
+	if horiz_dist > 0.0005:
+		_walk_phase = ModelLoader.advance_walk_phase(_walk_phase, horiz_dist, _height)
+	_move_weight = move_toward(_move_weight, 1.0 if moving_now else 0.0, delta * 10.0)
+
 	if _model_root != null and _model_holder.visible:
-		global_position = _base_pos
-		ModelLoader.animate_model(_model_root, _time, _is_moving, _is_attacking, _hurt_flash)
+		global_position = _render_pos
+		ModelLoader.animate_model(
+			_model_root,
+			_time,
+			_move_weight > 0.01,
+			_is_attacking,
+			_hurt_flash,
+			_walk_phase,
+			_move_weight
+		)
 		return
-	var speed := bob_speed * 2.0 if _is_moving else bob_speed * 0.6
-	var amp := bob_amplitude if _is_moving else bob_amplitude * 0.4
-	var bob: float = absf(sin(_time * speed)) * amp if _is_moving else sin(_time * speed) * amp
-	global_position = _base_pos + Vector3(0.0, bob, 0.0)
+	var bob: float = lerpf(
+		sin(_time * bob_speed * 0.6) * bob_amplitude * 0.4,
+		absf(sin(_walk_phase)) * bob_amplitude,
+		_move_weight
+	)
+	global_position = _render_pos + Vector3(0.0, bob, 0.0)
