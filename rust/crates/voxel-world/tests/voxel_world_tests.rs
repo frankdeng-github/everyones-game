@@ -324,3 +324,45 @@ fn extract_and_plan_structure_round_trip() {
         assert_eq!(w.block_id, expected);
     }
 }
+
+#[test]
+fn terrain_generation_is_deterministic_for_default_and_preset() {
+    use voxel_data::GameDataRegistry;
+    use voxel_world::{generate_chunk, TerrainGenerator};
+
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data");
+    let registry = GameDataRegistry::load_from_dir(&data_dir).unwrap();
+    let sunlit = registry
+        .map_by_id("sunlit_grove")
+        .expect("sunlit_grove preset must exist");
+
+    let assert_chunks_eq = |lhs: &voxel_world::ChunkData, rhs: &voxel_world::ChunkData| {
+        for x in 0..16 {
+            for y in 0..16 {
+                for z in 0..16 {
+                    assert_eq!(lhs.get(x, y, z), rhs.get(x, y, z));
+                }
+            }
+        }
+    };
+
+    for pos in [
+        ChunkPos::new(0, 0, 0),
+        ChunkPos::new(-1, 1, -1),
+        ChunkPos::new(2, 0, -2),
+    ] {
+        let a = TerrainGenerator::generate_chunk(42, pos, &registry);
+        let b = TerrainGenerator::generate_chunk(42, pos, &registry);
+        let c = generate_chunk(pos, 42, &registry);
+        let d = TerrainGenerator::generate_chunk_with_preset(42, pos, &registry, None);
+        assert_chunks_eq(&a, &b);
+        assert_chunks_eq(&a, &c);
+        assert_chunks_eq(&a, &d);
+
+        let p1 =
+            TerrainGenerator::generate_chunk_with_preset(sunlit.seed, pos, &registry, Some(sunlit));
+        let p2 =
+            TerrainGenerator::generate_chunk_with_preset(sunlit.seed, pos, &registry, Some(sunlit));
+        assert_chunks_eq(&p1, &p2);
+    }
+}

@@ -15,6 +15,8 @@ import argparse
 import fcntl
 import json
 import os
+import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -37,6 +39,7 @@ FRONTEND_LOG = STATE_DIR / "frontend.log"
 LAUNCHER_LOG = STATE_DIR / "launcher.log"
 ICON_PATH = ROOT / "assets" / "icons" / "everyones-game.png"
 DEFAULT_ADDR = os.environ.get("EG_MP_ADDR", "127.0.0.1:18080")
+CHROME_DEV_FLATPAK_ID = "com.google.ChromeDev"
 
 
 def _log(msg: str) -> None:
@@ -377,11 +380,46 @@ def cmd_start(args: argparse.Namespace) -> int:
     )
 
 
+def _has_flatpak_app(app_id: str, env: Mapping[str, str]) -> bool:
+    """Return True if Flatpak app_id is installed on this host."""
+    if shutil.which("flatpak", path=env.get("PATH")) is None:
+        return False
+    try:
+        res = subprocess.run(
+            ["flatpak", "info", app_id],
+            env=dict(env),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=3,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
 def open_browser(url: str, env: dict[str, str]) -> bool:
-    """Open URL in the user's desktop browser."""
+    """Open URL in Chrome Dev (or EG_BROWSER / desktop fallback)."""
+    path = env.get("PATH")
+    candidates: list[list[str]] = []
+
+    custom = env.get("EG_BROWSER", "").strip()
+    if custom:
+        parts = shlex.split(custom)
+        if parts and shutil.which(parts[0], path=path) is not None:
+            candidates.append([*parts, url])
+
+    if shutil.which("google-chrome-unstable", path=path) is not None:
+        candidates.append(["google-chrome-unstable", url])
+
+    if _has_flatpak_app(CHROME_DEV_FLATPAK_ID, env):
+        candidates.append(["flatpak", "run", CHROME_DEV_FLATPAK_ID, url])
+
     for cmd in (["gio", "open", url], ["xdg-open", url], ["google-chrome", "--new-window", url]):
-        if shutil.which(cmd[0]) is None:
-            continue
+        if shutil.which(cmd[0], path=path) is not None:
+            candidates.append(cmd)
+
+    for cmd in candidates:
         try:
             subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             return True

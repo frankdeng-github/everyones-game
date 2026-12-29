@@ -1,4 +1,4 @@
-package gateway
+package parsers
 
 import (
 	"encoding/json"
@@ -7,7 +7,37 @@ import (
 	"unicode/utf8"
 )
 
-func truncateRunes(s string, max int) string {
+type Usage struct {
+	InputTokens     int     `json:"input_tokens,omitempty"`
+	OutputTokens    int     `json:"output_tokens,omitempty"`
+	CacheReadTokens int     `json:"cache_read_tokens,omitempty"`
+	CostUSD         float64 `json:"cost_usd,omitempty"`
+}
+
+type ToolRecord struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Summary       string `json:"summary,omitempty"`
+	OutputSummary string `json:"output_summary,omitempty"`
+	Status        string `json:"status"`
+}
+
+type StreamEvent struct {
+	Type            string      `json:"type"`
+	SessionID       string      `json:"session_id,omitempty"`
+	MessageID       string      `json:"message_id,omitempty"`
+	Delta           string      `json:"delta,omitempty"`
+	NativeSessionID string      `json:"native_session_id,omitempty"`
+	Tool            *ToolRecord `json:"tool,omitempty"`
+	Usage           *Usage      `json:"usage,omitempty"`
+	Error           string      `json:"error,omitempty"`
+}
+
+type StreamParser interface {
+	HandleLine(line string) []StreamEvent
+}
+
+func TruncateRunes(s string, max int) string {
 	if max <= 0 {
 		return ""
 	}
@@ -24,7 +54,7 @@ func truncateRunes(s string, max int) string {
 	return s
 }
 
-type antigravityStreamParser struct {
+type AntigravityParser struct {
 	streamedText bool
 	startedSteps map[string]bool
 	stepSummary  map[string]string
@@ -35,7 +65,7 @@ func summarizeAgyStep(step map[string]any) string {
 		if v, ok := step[k].(string); ok && strings.TrimSpace(v) != "" {
 			s := strings.TrimSpace(v)
 			if len(s) > 140 {
-				s = truncateRunes(s, 140) + "…"
+				s = TruncateRunes(s, 140) + "…"
 			}
 			return k + ": " + s
 		}
@@ -52,7 +82,7 @@ func summarizeAgyStep(step map[string]any) string {
 			if v, ok := params[k].(string); ok && strings.TrimSpace(v) != "" {
 				s := strings.TrimSpace(v)
 				if len(s) > 140 {
-					s = truncateRunes(s, 140) + "…"
+					s = TruncateRunes(s, 140) + "…"
 				}
 				return k + ": " + s
 			}
@@ -60,7 +90,7 @@ func summarizeAgyStep(step map[string]any) string {
 		if b, err := json.Marshal(params); err == nil {
 			s := string(b)
 			if len(s) > 140 {
-				s = truncateRunes(s, 140) + "…"
+				s = TruncateRunes(s, 140) + "…"
 			}
 			return s
 		}
@@ -89,7 +119,7 @@ func extractAgyStepOutput(step map[string]any) string {
 	return ""
 }
 
-func (p *antigravityStreamParser) handleLine(line string) []aiStreamEvent {
+func (p *AntigravityParser) HandleLine(line string) []StreamEvent {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
 		return nil
@@ -102,9 +132,9 @@ func (p *antigravityStreamParser) handleLine(line string) []aiStreamEvent {
 		p.startedSteps = map[string]bool{}
 		p.stepSummary = map[string]string{}
 	}
-	var out []aiStreamEvent
+	var out []StreamEvent
 	if cid, ok := payload["conversation_id"].(string); ok && cid != "" {
-		out = append(out, aiStreamEvent{Type: "native_session", NativeSessionID: cid})
+		out = append(out, StreamEvent{Type: "native_session", NativeSessionID: cid})
 	}
 	evType, _ := payload["event"].(string)
 	if evType == "" {
@@ -117,16 +147,16 @@ func (p *antigravityStreamParser) handleLine(line string) []aiStreamEvent {
 			return out
 		}
 		if cid, ok := step["conversation_id"].(string); ok && cid != "" {
-			out = append(out, aiStreamEvent{Type: "native_session", NativeSessionID: cid})
+			out = append(out, StreamEvent{Type: "native_session", NativeSessionID: cid})
 		}
 		if td, ok := step["text_delta"].(string); ok && td != "" {
 			p.streamedText = true
-			out = append(out, aiStreamEvent{Type: "text_delta", Delta: td})
+			out = append(out, StreamEvent{Type: "text_delta", Delta: td})
 		}
 		if th, ok := step["thinking_delta"].(string); ok && th != "" {
-			out = append(out, aiStreamEvent{Type: "thinking_delta", Delta: th})
+			out = append(out, StreamEvent{Type: "thinking_delta", Delta: th})
 		} else if th, ok := step["thought_delta"].(string); ok && th != "" {
-			out = append(out, aiStreamEvent{Type: "thinking_delta", Delta: th})
+			out = append(out, StreamEvent{Type: "thinking_delta", Delta: th})
 		}
 		stepType, _ := step["step_type"].(string)
 		state, _ := step["state"].(string)
@@ -142,7 +172,7 @@ func (p *antigravityStreamParser) handleLine(line string) []aiStreamEvent {
 				if summary != "" {
 					p.stepSummary[stepID] = summary
 				}
-				out = append(out, aiStreamEvent{Type: "tool_start", Tool: &aiToolRecord{ID: stepID, Name: toolName, Summary: p.stepSummary[stepID], Status: "running"}})
+				out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: stepID, Name: toolName, Summary: p.stepSummary[stepID], Status: "running"}})
 			}
 			if state == "DONE" || state == "ERROR" || state == "FAILED" || state == "CANCELLED" {
 				st := "done"
@@ -151,13 +181,13 @@ func (p *antigravityStreamParser) handleLine(line string) []aiStreamEvent {
 				}
 				outText := extractAgyStepOutput(step)
 				if len(outText) > 200 {
-					outText = truncateRunes(outText, 200)
+					outText = TruncateRunes(outText, 200)
 				}
-				out = append(out, aiStreamEvent{Type: "tool_end", Tool: &aiToolRecord{ID: stepID, Name: toolName, Summary: p.stepSummary[stepID], OutputSummary: outText, Status: st}})
+				out = append(out, StreamEvent{Type: "tool_end", Tool: &ToolRecord{ID: stepID, Name: toolName, Summary: p.stepSummary[stepID], OutputSummary: outText, Status: st}})
 			}
 		}
 		if u, ok := step["usage"].(map[string]any); ok {
-			out = append(out, aiStreamEvent{Type: "usage", Usage: parseUsageMap(u, 0)})
+			out = append(out, StreamEvent{Type: "usage", Usage: parseUsageMap(u, 0)})
 		}
 	case "result":
 		res, _ := payload["result"].(map[string]any)
@@ -165,10 +195,10 @@ func (p *antigravityStreamParser) handleLine(line string) []aiStreamEvent {
 			return out
 		}
 		if cid, ok := res["conversation_id"].(string); ok && cid != "" {
-			out = append(out, aiStreamEvent{Type: "native_session", NativeSessionID: cid})
+			out = append(out, StreamEvent{Type: "native_session", NativeSessionID: cid})
 		}
 		if u, ok := res["usage"].(map[string]any); ok {
-			out = append(out, aiStreamEvent{Type: "usage", Usage: parseUsageMap(u, 0)})
+			out = append(out, StreamEvent{Type: "usage", Usage: parseUsageMap(u, 0)})
 		}
 		status, _ := res["status"].(string)
 		status = strings.ToUpper(status)
@@ -190,33 +220,33 @@ func (p *antigravityStreamParser) handleLine(line string) []aiStreamEvent {
 			if errMsg == "" {
 				errMsg = "Antigravity finished with status " + status
 			}
-			out = append(out, aiStreamEvent{Type: "error", Error: errMsg})
+			out = append(out, StreamEvent{Type: "error", Error: errMsg})
 		} else if len(denied) > 0 && !p.streamedText && strings.TrimSpace(respText) == "" {
-			out = append(out, aiStreamEvent{Type: "error", Error: "Antigravity CLI denied headless permissions (" + strings.Join(denied, ", ") + ") and produced no output"})
+			out = append(out, StreamEvent{Type: "error", Error: "Antigravity CLI denied headless permissions (" + strings.Join(denied, ", ") + ") and produced no output"})
 		} else if !p.streamedText && respText != "" {
 			p.streamedText = true
-			out = append(out, aiStreamEvent{Type: "text_delta", Delta: respText})
+			out = append(out, StreamEvent{Type: "text_delta", Delta: respText})
 		}
 	case "error":
 		if errStr, ok := payload["error"].(string); ok && errStr != "" {
-			out = append(out, aiStreamEvent{Type: "error", Error: errStr})
+			out = append(out, StreamEvent{Type: "error", Error: errStr})
 		} else if errObj, ok := payload["error"].(map[string]any); ok {
 			if msg, _ := errObj["message"].(string); msg != "" {
-				out = append(out, aiStreamEvent{Type: "error", Error: msg})
+				out = append(out, StreamEvent{Type: "error", Error: msg})
 			}
 		} else if msg, ok := payload["message"].(string); ok && msg != "" {
-			out = append(out, aiStreamEvent{Type: "error", Error: msg})
+			out = append(out, StreamEvent{Type: "error", Error: msg})
 		}
 	}
 	return out
 }
 
-func parseAntigravityLine(line string, hasStreamedText bool) []aiStreamEvent {
-	p := &antigravityStreamParser{streamedText: hasStreamedText}
-	return p.handleLine(line)
+func ParseAntigravityLine(line string, hasStreamedText bool) []StreamEvent {
+	p := &AntigravityParser{streamedText: hasStreamedText}
+	return p.HandleLine(line)
 }
 
-type claudeStreamParser struct {
+type ClaudeParser struct {
 	streamedText     bool
 	streamedThinking bool
 	emittedTools     map[string]bool
@@ -231,7 +261,7 @@ func summarizeClaudeInput(input any) string {
 		if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
 			s := strings.TrimSpace(v)
 			if len(s) > 140 {
-				s = truncateRunes(s, 140) + "…"
+				s = TruncateRunes(s, 140) + "…"
 			}
 			return k + ": " + s
 		}
@@ -242,14 +272,14 @@ func summarizeClaudeInput(input any) string {
 			return ""
 		}
 		if len(s) > 140 {
-			s = truncateRunes(s, 140) + "…"
+			s = TruncateRunes(s, 140) + "…"
 		}
 		return s
 	}
 	return ""
 }
 
-func (p *claudeStreamParser) handleLine(line string) []aiStreamEvent {
+func (p *ClaudeParser) HandleLine(line string) []StreamEvent {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
 		return nil
@@ -261,9 +291,9 @@ func (p *claudeStreamParser) handleLine(line string) []aiStreamEvent {
 	if p.emittedTools == nil {
 		p.emittedTools = map[string]bool{}
 	}
-	var out []aiStreamEvent
+	var out []StreamEvent
 	if sid, ok := payload["session_id"].(string); ok && sid != "" {
-		out = append(out, aiStreamEvent{Type: "native_session", NativeSessionID: sid})
+		out = append(out, StreamEvent{Type: "native_session", NativeSessionID: sid})
 	}
 	evType, _ := payload["type"].(string)
 	switch evType {
@@ -281,12 +311,12 @@ func (p *claudeStreamParser) handleLine(line string) []aiStreamEvent {
 				if dt == "text_delta" {
 					if t, ok := delta["text"].(string); ok && t != "" {
 						p.streamedText = true
-						out = append(out, aiStreamEvent{Type: "text_delta", Delta: t})
+						out = append(out, StreamEvent{Type: "text_delta", Delta: t})
 					}
 				} else if dt == "thinking_delta" {
 					if t, ok := delta["thinking"].(string); ok && t != "" {
 						p.streamedThinking = true
-						out = append(out, aiStreamEvent{Type: "thinking_delta", Delta: t})
+						out = append(out, StreamEvent{Type: "thinking_delta", Delta: t})
 					}
 				}
 			}
@@ -297,7 +327,7 @@ func (p *claudeStreamParser) handleLine(line string) []aiStreamEvent {
 				name, _ := blk["name"].(string)
 				if id != "" && name != "" && !p.emittedTools[id] {
 					p.emittedTools[id] = true
-					out = append(out, aiStreamEvent{Type: "tool_start", Tool: &aiToolRecord{ID: id, Name: name, Summary: summarizeClaudeInput(blk["input"]), Status: "running"}})
+					out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: name, Summary: summarizeClaudeInput(blk["input"]), Status: "running"}})
 				}
 			}
 		}
@@ -318,14 +348,14 @@ func (p *claudeStreamParser) handleLine(line string) []aiStreamEvent {
 				if !p.streamedText {
 					if t, ok := blk["text"].(string); ok && t != "" {
 						p.streamedText = true
-						out = append(out, aiStreamEvent{Type: "text_delta", Delta: t})
+						out = append(out, StreamEvent{Type: "text_delta", Delta: t})
 					}
 				}
 			case "thinking":
 				if !p.streamedThinking {
 					if t, ok := blk["thinking"].(string); ok && t != "" {
 						p.streamedThinking = true
-						out = append(out, aiStreamEvent{Type: "thinking_delta", Delta: t})
+						out = append(out, StreamEvent{Type: "thinking_delta", Delta: t})
 					}
 				}
 			case "tool_use":
@@ -334,7 +364,7 @@ func (p *claudeStreamParser) handleLine(line string) []aiStreamEvent {
 				summary := summarizeClaudeInput(blk["input"])
 				if id != "" && name != "" && (!p.emittedTools[id] || summary != "") {
 					p.emittedTools[id] = true
-					out = append(out, aiStreamEvent{Type: "tool_start", Tool: &aiToolRecord{ID: id, Name: name, Summary: summary, Status: "running"}})
+					out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: name, Summary: summary, Status: "running"}})
 				}
 			}
 		}
@@ -375,42 +405,42 @@ func (p *claudeStreamParser) handleLine(line string) []aiStreamEvent {
 			}
 			rawText = strings.TrimSpace(rawText)
 			if len(rawText) > 200 {
-				rawText = truncateRunes(rawText, 200)
+				rawText = TruncateRunes(rawText, 200)
 			}
-			out = append(out, aiStreamEvent{Type: "tool_end", Tool: &aiToolRecord{ID: toolID, OutputSummary: rawText, Status: st}})
+			out = append(out, StreamEvent{Type: "tool_end", Tool: &ToolRecord{ID: toolID, OutputSummary: rawText, Status: st}})
 		}
 	case "result":
 		if u, ok := payload["usage"].(map[string]any); ok {
 			cost, _ := payload["total_cost_usd"].(float64)
-			out = append(out, aiStreamEvent{Type: "usage", Usage: parseUsageMap(u, cost)})
+			out = append(out, StreamEvent{Type: "usage", Usage: parseUsageMap(u, cost)})
 		}
 		if isErr, _ := payload["is_error"].(bool); isErr {
 			errMsg, _ := payload["result"].(string)
 			if strings.TrimSpace(errMsg) == "" {
 				errMsg = "Claude Code returned an error result"
 			}
-			out = append(out, aiStreamEvent{Type: "error", Error: strings.TrimSpace(errMsg)})
+			out = append(out, StreamEvent{Type: "error", Error: strings.TrimSpace(errMsg)})
 		} else if !p.streamedText {
 			if r, ok := payload["result"].(string); ok && r != "" {
 				p.streamedText = true
-				out = append(out, aiStreamEvent{Type: "text_delta", Delta: r})
+				out = append(out, StreamEvent{Type: "text_delta", Delta: r})
 			}
 		}
 	}
 	return out
 }
 
-func parseClaudeLine(line string, hasStreamedText bool) []aiStreamEvent {
-	p := &claudeStreamParser{streamedText: hasStreamedText}
-	return p.handleLine(line)
+func ParseClaudeLine(line string, hasStreamedText bool) []StreamEvent {
+	p := &ClaudeParser{streamedText: hasStreamedText}
+	return p.HandleLine(line)
 }
 
-type codexStreamParser struct {
+type CodexParser struct {
 	itemText     map[string]string
 	startedTools map[string]bool
 }
 
-func (p *codexStreamParser) emitIncremental(key, fullText, evType string) []aiStreamEvent {
+func (p *CodexParser) emitIncremental(key, fullText, evType string) []StreamEvent {
 	if p.itemText == nil {
 		p.itemText = map[string]string{}
 	}
@@ -426,10 +456,10 @@ func (p *codexStreamParser) emitIncremental(key, fullText, evType string) []aiSt
 	if delta == "" {
 		return nil
 	}
-	return []aiStreamEvent{{Type: evType, Delta: delta}}
+	return []StreamEvent{{Type: evType, Delta: delta}}
 }
 
-func (p *codexStreamParser) handleLine(line string) []aiStreamEvent {
+func (p *CodexParser) HandleLine(line string) []StreamEvent {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
 		return nil
@@ -441,12 +471,12 @@ func (p *codexStreamParser) handleLine(line string) []aiStreamEvent {
 	if p.startedTools == nil {
 		p.startedTools = map[string]bool{}
 	}
-	var out []aiStreamEvent
+	var out []StreamEvent
 	evType, _ := payload["type"].(string)
 	switch evType {
 	case "thread.started":
 		if tid, ok := payload["thread_id"].(string); ok && tid != "" {
-			out = append(out, aiStreamEvent{Type: "native_session", NativeSessionID: tid})
+			out = append(out, StreamEvent{Type: "native_session", NativeSessionID: tid})
 		}
 	case "item.started", "item.updated", "item.completed":
 		item, _ := payload["item"].(map[string]any)
@@ -470,11 +500,11 @@ func (p *codexStreamParser) handleLine(line string) []aiStreamEvent {
 		case "command_execution":
 			cmdStr, _ := item["command"].(string)
 			if len(cmdStr) > 140 {
-				cmdStr = truncateRunes(cmdStr, 140)
+				cmdStr = TruncateRunes(cmdStr, 140)
 			}
 			if !p.startedTools[id] {
 				p.startedTools[id] = true
-				out = append(out, aiStreamEvent{Type: "tool_start", Tool: &aiToolRecord{ID: id, Name: "command_execution", Summary: cmdStr, Status: "running"}})
+				out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: "command_execution", Summary: cmdStr, Status: "running"}})
 			}
 			if evType == "item.completed" {
 				st := "done"
@@ -484,9 +514,9 @@ func (p *codexStreamParser) handleLine(line string) []aiStreamEvent {
 				aggOut, _ := item["aggregated_output"].(string)
 				aggOut = strings.TrimSpace(aggOut)
 				if len(aggOut) > 200 {
-					aggOut = truncateRunes(aggOut, 200)
+					aggOut = TruncateRunes(aggOut, 200)
 				}
-				out = append(out, aiStreamEvent{Type: "tool_end", Tool: &aiToolRecord{ID: id, Name: "command_execution", Summary: cmdStr, OutputSummary: aggOut, Status: st}})
+				out = append(out, StreamEvent{Type: "tool_end", Tool: &ToolRecord{ID: id, Name: "command_execution", Summary: cmdStr, OutputSummary: aggOut, Status: st}})
 			}
 		case "file_change":
 			changes, _ := item["changes"].([]any)
@@ -500,23 +530,23 @@ func (p *codexStreamParser) handleLine(line string) []aiStreamEvent {
 			}
 			summary := strings.Join(paths, ", ")
 			if len(summary) > 140 {
-				summary = truncateRunes(summary, 140)
+				summary = TruncateRunes(summary, 140)
 			}
 			if !p.startedTools[id] {
 				p.startedTools[id] = true
-				out = append(out, aiStreamEvent{Type: "tool_start", Tool: &aiToolRecord{ID: id, Name: "file_change", Summary: summary, Status: "running"}})
+				out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: "file_change", Summary: summary, Status: "running"}})
 			}
 			if evType == "item.completed" {
 				st := "done"
 				if item["status"] == "failed" {
 					st = "error"
 				}
-				out = append(out, aiStreamEvent{Type: "tool_end", Tool: &aiToolRecord{ID: id, Name: "file_change", Summary: summary, OutputSummary: summary, Status: st}})
+				out = append(out, StreamEvent{Type: "tool_end", Tool: &ToolRecord{ID: id, Name: "file_change", Summary: summary, OutputSummary: summary, Status: st}})
 			}
 		}
 	case "turn.completed":
 		if u, ok := payload["usage"].(map[string]any); ok {
-			out = append(out, aiStreamEvent{Type: "usage", Usage: parseUsageMap(u, 0)})
+			out = append(out, StreamEvent{Type: "usage", Usage: parseUsageMap(u, 0)})
 		}
 	case "turn.failed", "error":
 		errMsg := ""
@@ -530,18 +560,18 @@ func (p *codexStreamParser) handleLine(line string) []aiStreamEvent {
 		if errMsg == "" {
 			errMsg = "Codex turn failed"
 		}
-		out = append(out, aiStreamEvent{Type: "error", Error: errMsg})
+		out = append(out, StreamEvent{Type: "error", Error: errMsg})
 	}
 	return out
 }
 
-func parseCodexLine(line string) []aiStreamEvent {
-	p := &codexStreamParser{}
-	return p.handleLine(line)
+func ParseCodexLine(line string) []StreamEvent {
+	p := &CodexParser{}
+	return p.HandleLine(line)
 }
 
-func parseUsageMap(u map[string]any, costUSD float64) *aiUsage {
-	res := &aiUsage{CostUSD: costUSD}
+func parseUsageMap(u map[string]any, costUSD float64) *Usage {
+	res := &Usage{CostUSD: costUSD}
 	if v, ok := u["input_tokens"].(float64); ok {
 		res.InputTokens = int(v)
 	}

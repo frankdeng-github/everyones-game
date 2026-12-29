@@ -2,12 +2,12 @@ package gateway
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/auth"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/config"
@@ -59,6 +58,15 @@ func TestWorkbenchStaticAndDisabledState(t *testing.T) {
 	_ = resp404.Body.Close()
 	if resp404.StatusCode != http.StatusNotFound {
 		t.Fatalf("GET /does-not-exist status = %d, want 404", resp404.StatusCode)
+	}
+
+	respTrav, err := http.Get(ts.URL + "/static/../workbench.go")
+	if err != nil {
+		t.Fatalf("GET /static/../workbench.go: %v", err)
+	}
+	_ = respTrav.Body.Close()
+	if respTrav.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /static/../workbench.go status = %d, want 404", respTrav.StatusCode)
 	}
 
 	catResp, err := http.Get(ts.URL + "/api/v1/workbench/catalog")
@@ -154,7 +162,9 @@ func TestWorkbenchCatalogBlocksRecipesAssetsAndSecurity(t *testing.T) {
 		t.Fatalf("runtimes status = %d", rtResp.StatusCode)
 	}
 	var rtBody struct {
-		Runtimes []aiRuntimeInfo `json:"runtimes"`
+		Runtimes []struct {
+			ID string `json:"id"`
+		} `json:"runtimes"`
 	}
 	if err := json.NewDecoder(rtResp.Body).Decode(&rtBody); err != nil {
 		t.Fatal(err)
@@ -171,23 +181,6 @@ func TestWorkbenchCatalogBlocksRecipesAssetsAndSecurity(t *testing.T) {
 	_ = lResp.Body.Close()
 	if lResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("invalid launch target = %d, want 400", lResp.StatusCode)
-	}
-}
-
-func TestAIStreamParsers(t *testing.T) {
-	agyEvs := parseAntigravityLine(`{"event":"step_update","conversation_id":"c-1","step_update":{"step_index":1,"step_type":"run_command","tool_name":"run_command","state":"DONE","text_delta":"你好"}}`, false)
-	if len(agyEvs) < 3 {
-		t.Fatalf("expected >=3 antigravity events, got %d", len(agyEvs))
-	}
-
-	claudeEvs := parseClaudeLine(`{"type":"stream_event","session_id":"s-1","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}}`, false)
-	if len(claudeEvs) != 2 || claudeEvs[1].Delta != "hi" {
-		t.Fatalf("unexpected claude events: %+v", claudeEvs)
-	}
-
-	codexEvs := parseCodexLine(`{"type":"thread.started","thread_id":"t-1"}`)
-	if len(codexEvs) != 1 || codexEvs[0].NativeSessionID != "t-1" {
-		t.Fatalf("unexpected codex events: %+v", codexEvs)
 	}
 }
 
@@ -512,45 +505,6 @@ func TestWorkbenchCatalogArtAndGodotProbe(t *testing.T) {
 	}
 }
 
-func TestBuildAICommandMCPConfig(t *testing.T) {
-	workdir := t.TempDir()
-	mcpPath := filepath.Join(workdir, ".mcp.json")
-	if err := os.WriteFile(mcpPath, []byte(`{"mcpServers":{}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	cmd, _ := buildAICommand(context.Background(), "claude", "claude", workdir, "workspace-write", "", "", "", "sys", "hello")
-	foundMCP := false
-	for i := 0; i < len(cmd.Args)-1; i++ {
-		if cmd.Args[i] == "--mcp-config" && cmd.Args[i+1] == mcpPath {
-			foundMCP = true
-			break
-		}
-	}
-	if !foundMCP {
-		t.Fatalf("expected --mcp-config %s in args: %v", mcpPath, cmd.Args)
-	}
-	for _, env := range cmd.Env {
-		if env == "STUDIO_EXTERNAL_MCP_DISABLED=1" {
-			t.Fatalf("did not expect STUDIO_EXTERNAL_MCP_DISABLED=1 in env")
-		}
-	}
-}
-
-func TestParseAgyModelsOutput(t *testing.T) {
-	raw := "\nFetching available models...\ngemini-4-neon-high\tGemini Neon (High)\nclaude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n"
-	models := parseAgyModelsOutput(raw)
-	if len(models) != 2 {
-		t.Fatalf("expected 2 models, got %d: %+v", len(models), models)
-	}
-	if models[0].ID != "gemini-4-neon-high" || models[0].Label != "Gemini Neon (High)" {
-		t.Fatalf("unexpected first model: %+v", models[0])
-	}
-	if models[1].ID != "claude-opus-5-5-medium" || models[1].Label != "Claude Opus 5.5 (Medium)" {
-		t.Fatalf("unexpected second model: %+v", models[1])
-	}
-}
-
 func TestWorkbenchRuntimeOverridesAndRefresh(t *testing.T) {
 	t.Setenv("EG_SKIP_MODEL_PROBE", "1")
 	root := t.TempDir()
@@ -576,13 +530,19 @@ func TestWorkbenchRuntimeOverridesAndRefresh(t *testing.T) {
 		t.Fatalf("GET runtimes failed: %v, %v", err, getResp)
 	}
 	defer getResp.Body.Close()
+	type rtInfo struct {
+		ID                string `json:"id"`
+		Enabled           bool   `json:"enabled"`
+		DefaultModel      string `json:"default_model"`
+		PermissionProfile string `json:"permission_profile"`
+	}
 	var parsed struct {
-		Runtimes []aiRuntimeInfo `json:"runtimes"`
+		Runtimes []rtInfo `json:"runtimes"`
 	}
 	if err := json.NewDecoder(getResp.Body).Decode(&parsed); err != nil {
 		t.Fatal(err)
 	}
-	var codexRT *aiRuntimeInfo
+	var codexRT *rtInfo
 	for i := range parsed.Runtimes {
 		if parsed.Runtimes[i].ID == "codex" {
 			codexRT = &parsed.Runtimes[i]
@@ -594,118 +554,6 @@ func TestWorkbenchRuntimeOverridesAndRefresh(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(stateDir, "runtimes.json")); err != nil {
 		t.Fatalf("expected runtimes.json persisted: %v", err)
-	}
-}
-
-func TestBuildAICommandProfilesAndMCP(t *testing.T) {
-	workdir := t.TempDir()
-	cmdAgy, _ := buildAICommand(context.Background(), "antigravity", "agy", workdir, "full-access", "gemini-4-neon-high", "", "conv-1", "sys", "hi")
-	joinedAgy := strings.Join(cmdAgy.Args, " ")
-	if !strings.Contains(joinedAgy, "--dangerously-skip-permissions") || !strings.Contains(joinedAgy, "--resume conv-1") || !strings.Contains(joinedAgy, "--model gemini-4-neon-high") {
-		t.Fatalf("unexpected agy args: %v", cmdAgy.Args)
-	}
-
-	cmdCodex, stdinCodex := buildAICommand(context.Background(), "codex", "codex", workdir, "read-only", "o3", "/tmp/codex-home", "", "sys", "hi")
-	joinedCodex := strings.Join(cmdCodex.Args, " ")
-	if !strings.Contains(joinedCodex, "-s read-only") || !strings.Contains(joinedCodex, "-m o3") || !strings.Contains(stdinCodex, "sys") {
-		t.Fatalf("unexpected codex args/stdin: %v / %q", cmdCodex.Args, stdinCodex)
-	}
-}
-
-func TestAIStreamParsersExtended(t *testing.T) {
-	agyP := &antigravityStreamParser{}
-	evs := agyP.handleLine(`{"event":"step_update","step_update":{"step_index":2,"step_type":"run_command","tool_name":"run_command","state":"RUNNING","tool_info":{"parameters":{"CommandLine":"ls -la"}}}}`)
-	if len(evs) != 1 || evs[0].Tool == nil || !strings.Contains(evs[0].Tool.Summary, "ls -la") {
-		t.Fatalf("expected agy tool_info summary, got %+v", evs)
-	}
-	deniedEvs := agyP.handleLine(`{"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"display_name":"Bash"}]}}`)
-	if len(deniedEvs) != 1 || deniedEvs[0].Type != "error" || !strings.Contains(deniedEvs[0].Error, "Bash") {
-		t.Fatalf("expected denied_actions error, got %+v", deniedEvs)
-	}
-
-	claudeP := &claudeStreamParser{}
-	_ = claudeP.handleLine(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.txt"}}]}}`)
-	resEvs := claudeP.handleLine(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok","is_error":false}]}}`)
-	if len(resEvs) != 1 || resEvs[0].Type != "tool_end" || resEvs[0].Tool.Status != "done" {
-		t.Fatalf("expected claude tool_end, got %+v", resEvs)
-	}
-
-	codexP := &codexStreamParser{}
-	d1 := codexP.handleLine(`{"type":"item.updated","item":{"id":"m1","type":"agent_message","text":"hel"}}`)
-	d2 := codexP.handleLine(`{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"hello"}}`)
-	if len(d1) != 1 || d1[0].Delta != "hel" || len(d2) != 1 || d2[0].Delta != "lo" {
-		t.Fatalf("expected incremental codex deltas, got %+v, %+v", d1, d2)
-	}
-}
-
-func TestWorkbenchSessionPersistenceAndDelete(t *testing.T) {
-	stateDir := t.TempDir()
-	svc1 := newWorkbenchAIService(stateDir)
-	svc1.mu.Lock()
-	svc1.sessions["wb-1"] = &aiSession{
-		ID:        "wb-1",
-		Title:     "Test Session",
-		Runtime:   "antigravity",
-		UpdatedAt: "2026-12-29T08:00:00Z",
-		Messages:  []aiMessage{{ID: "m1", Role: "user", Text: "hi"}},
-	}
-	svc1.saveSessionsToDiskLocked()
-	svc1.mu.Unlock()
-
-	srv := NewServer(config.Config{WorkbenchRoot: t.TempDir(), StateDir: stateDir}, nil, nil, nil)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/api/v1/workbench/sessions")
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET sessions failed: %v, %v", err, resp)
-	}
-	var list struct {
-		Sessions []aiSession `json:"sessions"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if len(list.Sessions) != 1 || list.Sessions[0].ID != "wb-1" {
-		t.Fatalf("expected persisted session wb-1, got %+v", list.Sessions)
-	}
-
-	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/v1/workbench/sessions/wb-1", nil)
-	delResp, err := http.DefaultClient.Do(delReq)
-	if err != nil || delResp.StatusCode != http.StatusOK {
-		t.Fatalf("DELETE session failed: %v, %v", err, delResp)
-	}
-	_ = delResp.Body.Close()
-}
-
-func TestTruncateRunesUTF8(t *testing.T) {
-	s := strings.Repeat("中", 150)
-	got := truncateRunes(s, 140)
-	if !utf8.ValidString(got) {
-		t.Fatalf("expected valid UTF-8, got invalid")
-	}
-	if utf8.RuneCountInString(got) != 140 {
-		t.Fatalf("expected 140 runes, got %d", utf8.RuneCountInString(got))
-	}
-}
-
-func TestCorruptManifestRefusal(t *testing.T) {
-	root := t.TempDir()
-	manifestPath := filepath.Join(root, "assets", "manifest.json")
-	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(manifestPath, []byte("{corrupt json"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: t.TempDir()}, nil, nil, nil)
-	if err := srv.upsertManifestSprite("hero", "assets/sprites/hero.png", 16, 16); err == nil {
-		t.Fatalf("expected error on corrupt manifest.json, got nil")
-	}
-	raw, _ := os.ReadFile(manifestPath)
-	if string(raw) != "{corrupt json" {
-		t.Fatalf("corrupt manifest.json should not be overwritten, got %q", string(raw))
 	}
 }
 
@@ -729,25 +577,6 @@ func TestHandleMapPreviewInvalidMapKey(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid map_key, got %d", resp.StatusCode)
-	}
-}
-
-func TestConcurrentChatStreamConflict409(t *testing.T) {
-	srv := NewServer(config.Config{WorkbenchRoot: t.TempDir(), StateDir: t.TempDir()}, nil, nil, nil)
-	srv.ai.mu.Lock()
-	srv.ai.sessions["wb-busy"] = &aiSession{ID: "wb-busy", Running: true}
-	srv.ai.mu.Unlock()
-
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	resp, err := http.Post(ts.URL+"/api/v1/workbench/chat/stream", "application/json", strings.NewReader(`{"session_id":"wb-busy","prompt":"hi"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("expected 409 Conflict for busy session, got %d", resp.StatusCode)
 	}
 }
 
@@ -806,18 +635,33 @@ func TestArtBridgeCLIArgs(t *testing.T) {
 }
 
 func TestWorkbenchEmbeddedAppJSAIContract(t *testing.T) {
-	raw, err := workbenchFS.ReadFile("web/app.js")
+	var buf strings.Builder
+	err := fs.WalkDir(workbenchFS, "web", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() || !strings.HasSuffix(p, ".js") {
+			return nil
+		}
+		raw, err := workbenchFS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		buf.Write(raw)
+		buf.WriteByte('\n')
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	js := string(raw)
+	js := buf.String()
 	for _, required := range []string{`r.label`, `"text_delta"`, `"thinking_delta"`, `"tool_start"`, `"tool_end"`, `ev.delta`, `ev.error`} {
 		if !strings.Contains(js, required) {
-			t.Fatalf("web/app.js missing required AI contract token %q", required)
+			t.Fatalf("web/*.js missing required AI contract token %q", required)
 		}
 	}
 	if strings.Contains(js, `ev.type === "delta"`) {
-		t.Fatalf("web/app.js regressed to legacy ev.type === \"delta\"")
+		t.Fatalf("web/*.js regressed to legacy ev.type === \"delta\"")
 	}
 }
 

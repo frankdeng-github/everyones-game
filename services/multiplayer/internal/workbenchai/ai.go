@@ -1,9 +1,11 @@
-package gateway
+package workbenchai
 
 import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/workbenchai/parsers"
 )
 
 const maxPersistedSessions = 30
@@ -48,28 +52,13 @@ type aiRuntimeInfo struct {
 	AvailableModels   []aiModelOption `json:"available_models,omitempty"`
 }
 
-type aiUsage struct {
-	InputTokens     int     `json:"input_tokens,omitempty"`
-	OutputTokens    int     `json:"output_tokens,omitempty"`
-	CacheReadTokens int     `json:"cache_read_tokens,omitempty"`
-	CostUSD         float64 `json:"cost_usd,omitempty"`
-}
-
-type aiToolRecord struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Summary       string `json:"summary,omitempty"`
-	OutputSummary string `json:"output_summary,omitempty"`
-	Status        string `json:"status"`
-}
-
 type aiMessage struct {
 	ID         string         `json:"id"`
 	Role       string         `json:"role"`
 	Text       string         `json:"text"`
 	Thinking   string         `json:"thinking,omitempty"`
-	Tools      []aiToolRecord `json:"tools,omitempty"`
-	Usage      *aiUsage       `json:"usage,omitempty"`
+	Tools      []parsers.ToolRecord `json:"tools,omitempty"`
+	Usage      *parsers.Usage       `json:"usage,omitempty"`
 	DurationMs int64          `json:"duration_ms,omitempty"`
 	Runtime    string         `json:"runtime,omitempty"`
 	Model      string         `json:"model,omitempty"`
@@ -89,18 +78,9 @@ type aiSession struct {
 	UpdatedAt       string      `json:"updated_at,omitempty"`
 }
 
-type aiStreamEvent struct {
-	Type            string        `json:"type"`
-	SessionID       string        `json:"session_id,omitempty"`
-	MessageID       string        `json:"message_id,omitempty"`
-	Delta           string        `json:"delta,omitempty"`
-	NativeSessionID string        `json:"native_session_id,omitempty"`
-	Tool            *aiToolRecord `json:"tool,omitempty"`
-	Usage           *aiUsage      `json:"usage,omitempty"`
-	Error           string        `json:"error,omitempty"`
-}
-
-type workbenchAIService struct {
+type Service struct {
+	requireLocal func(http.ResponseWriter, *http.Request, bool) bool
+	rootDir      func() string
 	stateDir    string
 	mu          sync.Mutex
 	sessions    map[string]*aiSession
@@ -110,8 +90,8 @@ type workbenchAIService struct {
 	cachedDefRT string
 }
 
-func newWorkbenchAIService(stateDir string) *workbenchAIService {
-	svc := &workbenchAIService{
+func NewService(stateDir string) *Service {
+	svc := &Service{
 		stateDir: strings.TrimSpace(stateDir),
 		sessions: make(map[string]*aiSession),
 		cancels:  make(map[string]context.CancelFunc),
@@ -120,21 +100,21 @@ func newWorkbenchAIService(stateDir string) *workbenchAIService {
 	return svc
 }
 
-func (svc *workbenchAIService) runtimesConfigPath() string {
+func (svc *Service) runtimesConfigPath() string {
 	if svc.stateDir == "" {
 		return ""
 	}
 	return filepath.Join(svc.stateDir, "runtimes.json")
 }
 
-func (svc *workbenchAIService) sessionsFilePath() string {
+func (svc *Service) sessionsFilePath() string {
 	if svc.stateDir == "" {
 		return ""
 	}
 	return filepath.Join(svc.stateDir, "sessions.json")
 }
 
-func (svc *workbenchAIService) readRuntimeOverrides() map[string]aiRuntimeOverride {
+func (svc *Service) readRuntimeOverrides() map[string]aiRuntimeOverride {
 	p := svc.runtimesConfigPath()
 	if p == "" {
 		return map[string]aiRuntimeOverride{}
@@ -150,7 +130,7 @@ func (svc *workbenchAIService) readRuntimeOverrides() map[string]aiRuntimeOverri
 	return out
 }
 
-func (svc *workbenchAIService) writeRuntimeOverrides(overrides map[string]aiRuntimeOverride) error {
+func (svc *Service) writeRuntimeOverrides(overrides map[string]aiRuntimeOverride) error {
 	p := svc.runtimesConfigPath()
 	if p == "" {
 		return nil
@@ -158,7 +138,7 @@ func (svc *workbenchAIService) writeRuntimeOverrides(overrides map[string]aiRunt
 	return writeAtomicJSON(p, overrides)
 }
 
-func (svc *workbenchAIService) loadSessionsFromDisk() {
+func (svc *Service) loadSessionsFromDisk() {
 	p := svc.sessionsFilePath()
 	if p == "" {
 		return
@@ -182,7 +162,7 @@ func (svc *workbenchAIService) loadSessionsFromDisk() {
 	}
 }
 
-func (svc *workbenchAIService) saveSessionsToDiskLocked() {
+func (svc *Service) saveSessionsToDiskLocked() {
 	p := svc.sessionsFilePath()
 	if p == "" {
 		return
@@ -262,7 +242,7 @@ func parseAgyModelsOutput(raw string) []aiModelOption {
 	return models
 }
 
-func (svc *workbenchAIService) getRuntimes(forceRefresh bool) ([]aiRuntimeInfo, string) {
+func (svc *Service) getRuntimes(forceRefresh bool) ([]aiRuntimeInfo, string) {
 	svc.runtimeMu.Lock()
 	if !forceRefresh && len(svc.cachedRT) > 0 {
 		out := append([]aiRuntimeInfo(nil), svc.cachedRT...)
@@ -412,21 +392,21 @@ func (svc *workbenchAIService) getRuntimes(forceRefresh bool) ([]aiRuntimeInfo, 
 	return out, defaultID
 }
 
-func (s *Server) handleGetRuntimes(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, false) {
+func (svc *Service) handleGetRuntimes(w http.ResponseWriter, r *http.Request) {
+	if !svc.requireLocal(w, r, false) {
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(20 * time.Second))
 	refresh := r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true"
-	runtimes, def := s.ai.getRuntimes(refresh)
+	runtimes, def := svc.getRuntimes(refresh)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"runtimes":        runtimes,
 		"default_runtime": def,
 	})
 }
 
-func (s *Server) handlePutRuntime(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+func (svc *Service) handlePutRuntime(w http.ResponseWriter, r *http.Request) {
+	if !svc.requireLocal(w, r, true) {
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(20 * time.Second))
@@ -451,8 +431,8 @@ func (s *Server) handlePutRuntime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.ai.runtimeMu.Lock()
-	overrides := s.ai.readRuntimeOverrides()
+	svc.runtimeMu.Lock()
+	overrides := svc.readRuntimeOverrides()
 	cur := overrides[id]
 	if req.Enabled != nil {
 		cur.Enabled = req.Enabled
@@ -470,14 +450,14 @@ func (s *Server) handlePutRuntime(w http.ResponseWriter, r *http.Request) {
 		cur.PermissionProfile = strings.TrimSpace(*req.PermissionProfile)
 	}
 	overrides[id] = cur
-	if err := s.ai.writeRuntimeOverrides(overrides); err != nil {
-		s.ai.runtimeMu.Unlock()
+	if err := svc.writeRuntimeOverrides(overrides); err != nil {
+		svc.runtimeMu.Unlock()
 		writeError(w, http.StatusInternalServerError, "save_runtime_failed", err.Error())
 		return
 	}
-	s.ai.runtimeMu.Unlock()
+	svc.runtimeMu.Unlock()
 
-	runtimes, def := s.ai.getRuntimes(true)
+	runtimes, def := svc.getRuntimes(true)
 	var updated *aiRuntimeInfo
 	for i := range runtimes {
 		if runtimes[i].ID == id {
@@ -492,26 +472,26 @@ func (s *Server) handlePutRuntime(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleGetSessions(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, false) {
+func (svc *Service) handleGetSessions(w http.ResponseWriter, r *http.Request) {
+	if !svc.requireLocal(w, r, false) {
 		return
 	}
-	s.ai.mu.Lock()
-	list := make([]aiSession, 0, len(s.ai.sessions))
-	for _, sess := range s.ai.sessions {
+	svc.mu.Lock()
+	list := make([]aiSession, 0, len(svc.sessions))
+	for _, sess := range svc.sessions {
 		cp := *sess
 		cp.Messages = append([]aiMessage(nil), sess.Messages...)
 		list = append(list, cp)
 	}
-	s.ai.mu.Unlock()
+	svc.mu.Unlock()
 	sort.Slice(list, func(i, j int) bool {
 		return list[i].UpdatedAt > list[j].UpdatedAt
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": list})
 }
 
-func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+func (svc *Service) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
+	if !svc.requireLocal(w, r, true) {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
@@ -519,20 +499,20 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "session id is required")
 		return
 	}
-	s.ai.mu.Lock()
-	if cancel, ok := s.ai.cancels[id]; ok && cancel != nil {
+	svc.mu.Lock()
+	if cancel, ok := svc.cancels[id]; ok && cancel != nil {
 		cancel()
-		delete(s.ai.cancels, id)
+		delete(svc.cancels, id)
 	}
-	_, existed := s.ai.sessions[id]
-	delete(s.ai.sessions, id)
-	s.ai.saveSessionsToDiskLocked()
-	s.ai.mu.Unlock()
+	_, existed := svc.sessions[id]
+	delete(svc.sessions, id)
+	svc.saveSessionsToDiskLocked()
+	svc.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": existed})
 }
 
-func (s *Server) handleChatAbort(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+func (svc *Service) handleChatAbort(w http.ResponseWriter, r *http.Request) {
+	if !svc.requireLocal(w, r, true) {
 		return
 	}
 	var req struct {
@@ -542,25 +522,25 @@ func (s *Server) handleChatAbort(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	s.ai.mu.Lock()
-	cancel, ok := s.ai.cancels[req.SessionID]
-	s.ai.mu.Unlock()
+	svc.mu.Lock()
+	cancel, ok := svc.cancels[req.SessionID]
+	svc.mu.Unlock()
 	if ok && cancel != nil {
 		cancel()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "aborted": ok})
 }
 
-func (s *Server) handleRunVerify(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+func (svc *Service) handleRunVerify(w http.ResponseWriter, r *http.Request) {
+	if !svc.requireLocal(w, r, true) {
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(70 * time.Second))
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "/usr/bin/python3", filepath.Join(s.cfg.WorkbenchRoot, "scripts", "verify.py"), "--fast")
-	cmd.Dir = s.cfg.WorkbenchRoot
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3", filepath.Join(svc.rootDir(), "scripts", "verify.py"), "--fast")
+	cmd.Dir = svc.rootDir()
 	out, err := cmd.CombinedOutput()
 	exitCode := 0
 	if err != nil {
@@ -577,8 +557,8 @@ func (s *Server) handleRunVerify(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+func (svc *Service) handleChatStream(w http.ResponseWriter, r *http.Request) {
+	if !svc.requireLocal(w, r, true) {
 		return
 	}
 	var req struct {
@@ -598,7 +578,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	runtimes, defRuntime := s.ai.getRuntimes(false)
+	runtimes, defRuntime := svc.getRuntimes(false)
 	runtimeID := strings.TrimSpace(req.Runtime)
 	if runtimeID == "" {
 		runtimeID = defRuntime
@@ -635,10 +615,10 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	asstMsgID := "msg-" + randomHex(5)
 	nowStr := time.Now().Format(time.RFC3339)
 
-	s.ai.mu.Lock()
-	sess, exists := s.ai.sessions[sessID]
+	svc.mu.Lock()
+	sess, exists := svc.sessions[sessID]
 	if exists && sess.Running {
-		s.ai.mu.Unlock()
+		svc.mu.Unlock()
 		writeError(w, http.StatusConflict, "session_busy", "session is already running")
 		return
 	}
@@ -654,7 +634,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 			Permission: permission,
 			Model:      model,
 		}
-		s.ai.sessions[sessID] = sess
+		svc.sessions[sessID] = sess
 	}
 	sess.Runtime = runtimeID
 	sess.Permission = permission
@@ -668,8 +648,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		Text:      prompt,
 		CreatedAt: nowStr,
 	})
-	s.ai.saveSessionsToDiskLocked()
-	s.ai.mu.Unlock()
+	svc.saveSessionsToDiskLocked()
+	svc.mu.Unlock()
 
 	// Lift HTTP server WriteTimeout for long-running SSE streaming.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
@@ -682,9 +662,9 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	flusher, _ := w.(http.Flusher)
 
 	ctx, cancel := context.WithCancel(r.Context())
-	s.ai.mu.Lock()
-	s.ai.cancels[sessID] = cancel
-	s.ai.mu.Unlock()
+	svc.mu.Lock()
+	svc.cancels[sessID] = cancel
+	svc.mu.Unlock()
 
 	var writeMu sync.Mutex
 	var pingWG sync.WaitGroup
@@ -715,17 +695,17 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		close(pingStop)
 		cancel()
 		pingWG.Wait()
-		s.ai.mu.Lock()
-		delete(s.ai.cancels, sessID)
-		if cur, ok := s.ai.sessions[sessID]; ok {
+		svc.mu.Lock()
+		delete(svc.cancels, sessID)
+		if cur, ok := svc.sessions[sessID]; ok {
 			cur.Running = false
 			cur.UpdatedAt = time.Now().Format(time.RFC3339)
-			s.ai.saveSessionsToDiskLocked()
+			svc.saveSessionsToDiskLocked()
 		}
-		s.ai.mu.Unlock()
+		svc.mu.Unlock()
 	}()
 
-	emit := func(ev aiStreamEvent) {
+	emit := func(ev parsers.StreamEvent) {
 		ev.SessionID = sessID
 		ev.MessageID = asstMsgID
 		raw, err := json.Marshal(ev)
@@ -740,9 +720,9 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		writeMu.Unlock()
 	}
 
-	emit(aiStreamEvent{Type: "session", NativeSessionID: nativeID})
+	emit(parsers.StreamEvent{Type: "session", NativeSessionID: nativeID})
 
-	sysPrompt := "You are the AI assistant inside Everyone's Game Workbench (" + s.cfg.WorkbenchRoot + "). " +
+	sysPrompt := "You are the AI assistant inside Everyone's Game Workbench (" + svc.rootDir() + "). " +
 		"The user works in the Web Workbench and does NOT need to open Godot Editor manually. " +
 		"You can inspect and edit all workbench sectors via `everyones-game` MCP tools (`eg_*`, `art_*`, `godot_*`) or direct file edits: " +
 		"blocks (data/blocks.json), items (data/items.json), recipes (data/recipes.json), entities (data/entities.json), biomes (data/biomes.json), maps (data/maps/*.json), structures (data/structures/*.json), workbench config (data/workbench.json), sprites/icons (assets/sprites/, assets/icons/items/, assets/manifest.json), Godot scenes/scripts (godot/scenes/*.tscn, godot/scripts/*.gd), Rust crates (rust/crates/), and Go services (services/multiplayer/). " +
@@ -750,11 +730,11 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		"For missing art or icons, call `art_scan_gaps` (or `python3 tools/assets/create_art_bridge.py scan`) and generate via CreateArt (`art_enqueue_create_art` + `art_sync_create_art` or `art_generate_via_gateway`). " +
 		"After editing data/code, run `python3 scripts/verify.py --fast` (or `./scripts/verify.sh --full` when modifying Godot scenes/scripts or Rust crates). Reply concisely in Chinese."
 
-	cmd, stdinPayload := buildAICommand(ctx, runtimeID, selectedRT.Path, s.cfg.WorkbenchRoot, permission, model, selectedRT.ConfigDir, nativeID, sysPrompt, prompt)
+	cmd, stdinPayload := buildAICommand(ctx, runtimeID, selectedRT.Path, svc.rootDir(), permission, model, selectedRT.ConfigDir, nativeID, sysPrompt, prompt)
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
-		emit(aiStreamEvent{Type: "error", Error: err.Error()})
-		emit(aiStreamEvent{Type: "done"})
+		emit(parsers.StreamEvent{Type: "error", Error: err.Error()})
+		emit(parsers.StreamEvent{Type: "done"})
 		return
 	}
 	stderrBuf := &cappedBuffer{max: 64 * 1024}
@@ -766,20 +746,20 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 
 	turnStart := time.Now()
 	if err := cmd.Start(); err != nil {
-		emit(aiStreamEvent{Type: "error", Error: err.Error()})
-		emit(aiStreamEvent{Type: "done"})
+		emit(parsers.StreamEvent{Type: "error", Error: err.Error()})
+		emit(parsers.StreamEvent{Type: "done"})
 		return
 	}
 
 	var textOut strings.Builder
 	var thinkOut strings.Builder
-	tools := make([]aiToolRecord, 0)
+	tools := make([]parsers.ToolRecord, 0)
 	toolIdx := make(map[string]int)
 	var streamErr string
-	var lastUsage *aiUsage
+	var lastUsage *parsers.Usage
 	newNativeID := nativeID
 
-	recordEvent := func(ev aiStreamEvent) {
+	recordEvent := func(ev parsers.StreamEvent) {
 		switch ev.Type {
 		case "native_session":
 			if ev.NativeSessionID != "" {
@@ -823,22 +803,22 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		emit(ev)
 	}
 
-	agyP := &antigravityStreamParser{}
-	claudeP := &claudeStreamParser{}
-	codexP := &codexStreamParser{}
+	agyP := &parsers.AntigravityParser{}
+	claudeP := &parsers.ClaudeParser{}
+	codexP := &parsers.CodexParser{}
 
 	scanner := bufio.NewScanner(stdoutPipe)
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
-		var events []aiStreamEvent
+		var events []parsers.StreamEvent
 		switch runtimeID {
 		case "antigravity":
-			events = agyP.handleLine(line)
+			events = agyP.HandleLine(line)
 		case "claude":
-			events = claudeP.handleLine(line)
+			events = claudeP.HandleLine(line)
 		case "codex":
-			events = codexP.handleLine(line)
+			events = codexP.HandleLine(line)
 		}
 		for _, ev := range events {
 			recordEvent(ev)
@@ -846,7 +826,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := scanner.Err(); err != nil && streamErr == "" && ctx.Err() == nil {
 		streamErr = err.Error()
-		emit(aiStreamEvent{Type: "error", Error: streamErr})
+		emit(parsers.StreamEvent{Type: "error", Error: streamErr})
 	}
 
 	waitErr := cmd.Wait()
@@ -856,11 +836,11 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 			msg = waitErr.Error()
 		}
 		streamErr = msg
-		emit(aiStreamEvent{Type: "error", Error: msg})
+		emit(parsers.StreamEvent{Type: "error", Error: msg})
 	}
 
-	s.ai.mu.Lock()
-	if cur, ok := s.ai.sessions[sessID]; ok {
+	svc.mu.Lock()
+	if cur, ok := svc.sessions[sessID]; ok {
 		if newNativeID != "" {
 			cur.NativeSessionID = newNativeID
 		}
@@ -878,9 +858,9 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:  time.Now().Format(time.RFC3339),
 		})
 	}
-	s.ai.mu.Unlock()
+	svc.mu.Unlock()
 
-	emit(aiStreamEvent{Type: "done", NativeSessionID: newNativeID})
+	emit(parsers.StreamEvent{Type: "done", NativeSessionID: newNativeID})
 }
 
 var agyReadOnlyAllowRules = []string{
@@ -1077,3 +1057,64 @@ func (b *cappedBuffer) String() string {
 	return b.buf.String()
 }
 
+
+func (svc *Service) RegisterRoutes(mux *http.ServeMux, requireLocal func(http.ResponseWriter, *http.Request, bool) bool, rootDir func() string) {
+	svc.requireLocal = requireLocal
+	svc.rootDir = rootDir
+	mux.HandleFunc("GET /api/v1/workbench/runtimes", svc.handleGetRuntimes)
+	mux.HandleFunc("PUT /api/v1/workbench/runtimes/{id}", svc.handlePutRuntime)
+	mux.HandleFunc("GET /api/v1/workbench/sessions", svc.handleGetSessions)
+	mux.HandleFunc("DELETE /api/v1/workbench/sessions/{id}", svc.handleDeleteSession)
+	mux.HandleFunc("POST /api/v1/workbench/chat/stream", svc.handleChatStream)
+	mux.HandleFunc("POST /api/v1/workbench/chat/abort", svc.handleChatAbort)
+	mux.HandleFunc("POST /api/v1/workbench/verify", svc.handleRunVerify)
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{"error": map[string]any{"code": code, "message": message}})
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
+}
+
+func writeAtomicJSON(path string, payload any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*.json")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return os.Rename(tmpPath, path)
+}
