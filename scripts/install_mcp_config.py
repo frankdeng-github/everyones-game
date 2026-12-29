@@ -112,8 +112,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--antigravity-config",
         type=Path,
-        default=Path.home() / ".gemini" / "antigravity" / "mcp_config.json",
-        help="Path to Antigravity mcp_config.json",
+        default=Path.home() / ".gemini" / "config" / "mcp_config.json",
+        help="Path to Antigravity global mcp_config.json (~/.gemini/config/mcp_config.json)",
     )
     parser.add_argument(
         "--codex-config",

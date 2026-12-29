@@ -810,6 +810,25 @@ func TestWorkbenchWebUIScopedTabsEBOAndToastWrap(t *testing.T) {
 	if !strings.Contains(cssStr, "max-width:") || !strings.Contains(cssStr, "overflow-wrap:") {
 		t.Fatalf("web/styles.css .toast must define max-width and overflow-wrap")
 	}
+	if !strings.Contains(cssStr, "white-space: nowrap") || !strings.Contains(cssStr, "flex-shrink: 0") {
+		t.Fatalf("web/styles.css .tool-name must prevent mid-word wrapping")
+	}
+
+	stateJS, err := fs.ReadFile(workbenchFS, "web/js/state.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stateJS), "ensureEditablePermission") {
+		t.Fatalf("web/js/state.js must auto-switch read-only permission on edit prompts")
+	}
+
+	aiJS, err := fs.ReadFile(workbenchFS, "web/js/ai.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(aiJS), "updatePermissionBadgeStyle") {
+		t.Fatalf("web/js/ai.js must highlight read-only permission and reset on new chat")
+	}
 }
 
 func TestWorkbenchBridgeUnwrapsJSONError(t *testing.T) {

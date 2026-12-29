@@ -159,6 +159,10 @@ class TestEveryonesGameMcp(unittest.TestCase):
 
 
 class TestInstallMcpConfig(unittest.TestCase):
+    def test_default_antigravity_config_uses_global_config_dir(self) -> None:
+        src = (REPO_ROOT / "scripts" / "install_mcp_config.py").read_text(encoding="utf-8")
+        self.assertIn('Path.home() / ".gemini" / "config" / "mcp_config.json"', src)
+
     def test_dry_run_and_idempotent_backup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)

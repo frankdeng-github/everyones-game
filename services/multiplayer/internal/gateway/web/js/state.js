@@ -75,15 +75,32 @@ export function showToast(msg) {
   }, delay);
 }
 
+function ensureEditablePermission() {
+  const permSel = el("select-permission");
+  if (permSel && permSel.value === "read-only") {
+    permSel.value = "workspace-write";
+    permSel.dispatchEvent(new Event("change"));
+    return true;
+  }
+  return false;
+}
+
 export function sendPromptToAI(prompt) {
+  const switched = ensureEditablePermission();
   el("chat-input").value = prompt;
+  if (switched) showToast("已自动切换为「工作区编辑」");
   el("chat-form").requestSubmit();
 }
 
 export function injectAIPrompt(prompt) {
   const input = el("chat-input");
   if (!input) return;
+  const switched = ensureEditablePermission();
   input.value = prompt;
   input.focus();
-  showToast("已填入 AI 提示词，按 Enter 发送或继续编辑");
+  showToast(
+    switched
+      ? "已自动切换为「工作区编辑」并填入 AI 提示词，按 Enter 发送或继续编辑"
+      : "已填入 AI 提示词，按 Enter 发送或继续编辑"
+  );
 }

@@ -816,7 +816,8 @@ input:user-invalid {
 
 .tool-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
 .tool-card-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
-.tool-name { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.tool-name { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; flex-shrink: 0; white-space: nowrap; }
+#select-permission.perm-readonly { border-color: var(--accent-amber); background: #FFF4DC; color: #8A5A10; font-weight: 600; }
 .tool-summary { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; font-weight: 600; flex-shrink: 0; }
 .tool-badge.running { background: #FDE8D8; color: #B4431E; }
