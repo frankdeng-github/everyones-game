@@ -23,8 +23,8 @@ jobs:
         run: python3 scripts/arch_guard.py
       - name: Python Guardrail & Asset Tests
         run: python3 -m pytest -q tests/
-      - name: Voxel Data Tests
-        run: cargo test --manifest-path rust/Cargo.toml -p voxel-data
+      - name: Voxel Schema Tests
+        run: cargo test --manifest-path rust/Cargo.toml -p voxel-schema
       - name: Workspace Check
         run: cargo check --manifest-path rust/Cargo.toml --workspace
       - name: Go Multiplayer Control Plane Tests
