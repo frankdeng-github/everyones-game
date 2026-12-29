@@ -29,7 +29,12 @@ var _hero_model_holder: Node3D
 var _hero_model_root: Node3D
 var _voxel_cursor: Node3D
 var _world_node: Node
-var _walk_time: float = 0.0
+var _walk_phase: float = 0.0
+var _idle_time: float = 0.0
+var _move_weight: float = 0.0
+var _player_height: float = 1.8
+var _footstep_dist: float = 0.0
+var _footstep_cooldown: float = 0.0
 var _attack_anim_timer: float = 0.0
 var _on_ground: bool = false
 var _last_synced_pos: Vector3 = Vector3.INF
@@ -40,7 +45,6 @@ var _current_player_visual_type: String = "sprite_2d"
 var _current_player_model: String = "hero"
 var _latest_entities: Array = []
 var _audio_manager: Node
-var _footstep_timer: float = 0.0
 
 func _ready() -> void:
 	_load_player_config()
@@ -90,6 +94,7 @@ func _load_player_config() -> void:
 	for entry in parsed:
 		if typeof(entry) == TYPE_DICTIONARY and str(entry.get("key", "")) == "player":
 			_move_speed = float(entry.get("move_speed", MOVE_SPEED))
+			_player_height = maxf(0.4, float(entry.get("height", 1.8)))
 			_current_player_visual_type = str(entry.get("visual_type", "sprite_2d"))
 			_current_player_model = str(entry.get("model", entry.get("sprite", "hero")))
 			break
@@ -246,6 +251,8 @@ func teleport_to(target: Vector3) -> void:
 	global_position = target
 	velocity = Vector3.ZERO
 	_last_synced_pos = target
+	_move_weight = 0.0
+	_footstep_dist = 0.0
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _ui_blocking:
@@ -328,27 +335,13 @@ func _physics_process(delta: float) -> void:
 	if is_moving:
 		velocity.x = move_dir.x * _move_speed
 		velocity.z = move_dir.z * _move_speed
-		_walk_time += delta * 10.0
-		_hero_sprite.position.y = 0.66 + abs(sin(_walk_time)) * 0.07
 		if abs(input_dir.x) > 0.1:
 			_hero_sprite.flip_h = input_dir.x < 0.0
-		if grounded:
-			_footstep_timer -= delta
-			if _footstep_timer <= 0.0:
-				_footstep_timer = 0.38
-				if _audio_manager != null and _audio_manager.has_method("play_sfx"):
-					_audio_manager.play_sfx("player_footstep", -8.0)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, _move_speed)
 		velocity.z = move_toward(velocity.z, 0.0, _move_speed)
-		_hero_sprite.position.y = 0.66
-		_footstep_timer = 0.0
 
-	if _attack_anim_timer > 0.0:
-		_attack_anim_timer = max(0.0, _attack_anim_timer - delta)
-	if _hero_model_root != null and _hero_model_holder != null and _hero_model_holder.visible:
-		ModelLoader.animate_model(_hero_model_root, _walk_time if is_moving else Time.get_ticks_msec() / 1000.0, is_moving, _attack_anim_timer > 0.0, false)
-
+	var prev_pos := global_position
 	if use_rust_aabb:
 		var res: Dictionary = _world_node.move_player_aabb(global_position, 0.7, 1.75, velocity * delta)
 		global_position = res.get("pos", global_position)
@@ -361,6 +354,50 @@ func _physics_process(delta: float) -> void:
 			velocity.z = 0.0
 	else:
 		move_and_slide()
+
+	var post_grounded := _on_ground if use_rust_aabb else is_on_floor()
+	var horiz_dist := Vector2(global_position.x - prev_pos.x, global_position.z - prev_pos.z).length()
+	if horiz_dist > 2.5:
+		horiz_dist = 0.0
+	var actual_speed := horiz_dist / maxf(delta, 0.0001)
+	var stride := ModelLoader.stride_for_height(_player_height)
+	_idle_time += delta
+	if _footstep_cooldown > 0.0:
+		_footstep_cooldown = maxf(0.0, _footstep_cooldown - delta)
+
+	var actually_moving := horiz_dist > 0.0005
+	if actually_moving:
+		_walk_phase = ModelLoader.advance_walk_phase(_walk_phase, horiz_dist, _player_height)
+		var speed_ratio := clampf(actual_speed / maxf(_move_speed, 0.1), 0.2, 1.0)
+		var target_weight := speed_ratio if post_grounded else speed_ratio * 0.35
+		_move_weight = move_toward(_move_weight, target_weight, delta * 12.0)
+		if post_grounded:
+			_footstep_dist += horiz_dist
+			if _footstep_dist >= stride:
+				_footstep_dist = fmod(_footstep_dist, stride)
+				if _footstep_cooldown <= 0.0:
+					_footstep_cooldown = 0.16
+					if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+						_audio_manager.play_sfx("player_footstep", -8.0)
+	else:
+		_move_weight = move_toward(_move_weight, 0.0, delta * 10.0)
+		_footstep_dist = stride * 0.5
+
+	if _hero_sprite != null:
+		_hero_sprite.position.y = 0.66 + absf(sin(_walk_phase)) * 0.07 * _move_weight
+
+	if _attack_anim_timer > 0.0:
+		_attack_anim_timer = maxf(0.0, _attack_anim_timer - delta)
+	if _hero_model_root != null and _hero_model_holder != null and _hero_model_holder.visible:
+		ModelLoader.animate_model(
+			_hero_model_root,
+			_idle_time,
+			_move_weight > 0.01,
+			_attack_anim_timer > 0.0,
+			false,
+			_walk_phase,
+			_move_weight
+		)
 	_sync_player_pos_to_sim(false)
 	_update_voxel_cursor()
 

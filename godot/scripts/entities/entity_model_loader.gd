@@ -79,20 +79,40 @@ static func _collect_parts(root: Node3D) -> Dictionary:
 	root.set_meta("_eg_parts", parts)
 	return parts
 
-static func animate_model(root: Node3D, time: float, is_moving: bool, is_attacking: bool, hurt_flash: bool) -> void:
+static func stride_for_height(entity_height: float) -> float:
+	return clampf(entity_height, 0.9, 2.4)
+
+static func advance_walk_phase(walk_phase: float, horiz_dist: float, entity_height: float = 1.8) -> float:
+	if horiz_dist <= 0.0001:
+		return walk_phase
+	var stride := stride_for_height(entity_height)
+	return wrapf(walk_phase + (horiz_dist / stride) * PI, 0.0, TAU)
+
+static func animate_model(
+	root: Node3D,
+	time: float,
+	is_moving: bool,
+	is_attacking: bool,
+	hurt_flash: bool,
+	walk_phase: float = NAN,
+	move_weight: float = -1.0
+) -> void:
 	if root == null:
 		return
 	var parts := _collect_parts(root)
-	var swing := sin(time * 8.0) * 0.65 if is_moving else 0.0
+	var weight := clampf(move_weight, 0.0, 1.0) if move_weight >= 0.0 else (1.0 if is_moving else 0.0)
+	var phase := walk_phase if not is_nan(walk_phase) else (time * 8.0)
+	var swing := sin(phase) * 0.65 * weight
 	var idle_bob := sin(time * 2.5) * 0.025
+	var walk_bob := absf(sin(phase)) * 0.045
 
 	var torso = parts["torso"]
 	if torso is Node3D:
-		(torso as Node3D).rotation.x = 0.05 if is_moving else 0.0
+		(torso as Node3D).rotation.x = 0.06 * weight
 
 	var head = parts["head"]
 	if head is Node3D:
-		(head as Node3D).rotation.y = sin(time * 1.4) * 0.08 if not is_moving else 0.0
+		(head as Node3D).rotation.y = sin(time * 1.4) * 0.08 * (1.0 - weight)
 
 	var arm_l = parts["arm_l"]
 	if arm_l is Node3D:
@@ -113,7 +133,7 @@ static func animate_model(root: Node3D, time: float, is_moving: bool, is_attacki
 	if leg_r is Node3D:
 		(leg_r as Node3D).rotation.x = -swing
 
-	root.position.y = absf(sin(time * 8.0)) * 0.04 if is_moving else idle_bob
+	root.position.y = lerpf(idle_bob, walk_bob, weight)
 
 	var prev_hurt: bool = bool(root.get_meta("_eg_hurt", false))
 	if hurt_flash != prev_hurt:
