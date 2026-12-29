@@ -912,3 +912,130 @@ func TestWorkbenchBlockTextureUpload(t *testing.T) {
 		t.Fatalf("expected Cache-Control: no-store, got %q", cc)
 	}
 }
+
+func TestWorkbenchLaunchAcceptsMapAndMapKeyAndDetaches(t *testing.T) {
+	root := t.TempDir()
+	scriptsDir := filepath.Join(root, "scripts")
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	markerPath := filepath.Join(root, "launch_marker.json")
+	stubScript := `#!/usr/bin/env python3
+import json, os, sys
+tmp = sys.argv[1] if False else "` + markerPath + `.tmp"
+out = "` + markerPath + `"
+payload = {
+    "argv": sys.argv[1:],
+    "reuse_backend": os.environ.get("EG_REUSE_BACKEND", ""),
+    "detached": os.getsid(0) == os.getpid(),
+}
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(payload, f)
+os.replace(tmp, out)
+`
+	if err := os.WriteFile(filepath.Join(scriptsDir, "launcher.py"), []byte(stubScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := newTestWorkbenchServer(t, root)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	waitMarker := func() map[string]any {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if raw, err := os.ReadFile(markerPath); err == nil {
+				_ = os.Remove(markerPath)
+				var m map[string]any
+				if err := json.Unmarshal(raw, &m); err != nil {
+					t.Fatalf("unmarshal marker: %v", err)
+				}
+				return m
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", markerPath)
+		return nil
+	}
+
+	// 1. Backwards-compatible map_key + reset_save
+	resp1, err := http.Post(ts.URL+"/api/v1/workbench/launch", "application/json", strings.NewReader(`{"target":"play","reset_save":true,"map_key":"sunlit_grove"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusAccepted {
+		t.Fatalf("expected 202 for map_key launch, got %d", resp1.StatusCode)
+	}
+	m1 := waitMarker()
+	if m1["reuse_backend"] != "1" {
+		t.Fatalf("expected EG_REUSE_BACKEND=1, got %v", m1["reuse_backend"])
+	}
+	if detached, _ := m1["detached"].(bool); !detached {
+		t.Fatalf("expected detached session, got %v", m1["detached"])
+	}
+	argv1, _ := m1["argv"].([]any)
+	want1 := []string{"start", "--keep-backend", "--map", "sunlit_grove", "--reset-save"}
+	if len(argv1) != len(want1) {
+		t.Fatalf("argv1 = %v, want %v", argv1, want1)
+	}
+	for i, w := range want1 {
+		if argv1[i] != w {
+			t.Fatalf("argv1[%d] = %v, want %s", i, argv1[i], w)
+		}
+	}
+
+	// 2. Canonical map field
+	resp2, err := http.Post(ts.URL+"/api/v1/workbench/launch", "application/json", strings.NewReader(`{"target":"play","reset_save":false,"map":"highland_ruins"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusAccepted {
+		t.Fatalf("expected 202 for map launch, got %d", resp2.StatusCode)
+	}
+	m2 := waitMarker()
+	argv2, _ := m2["argv"].([]any)
+	want2 := []string{"start", "--keep-backend", "--map", "highland_ruins"}
+	if len(argv2) != len(want2) {
+		t.Fatalf("argv2 = %v, want %v", argv2, want2)
+	}
+	for i, w := range want2 {
+		if argv2[i] != w {
+			t.Fatalf("argv2[%d] = %v, want %s", i, argv2[i], w)
+		}
+	}
+
+	// 3. Conflicting map and map_key rejected
+	resp3, err := http.Post(ts.URL+"/api/v1/workbench/launch", "application/json", strings.NewReader(`{"target":"play","map":"sunlit_grove","map_key":"highland_ruins"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp3.Body.Close()
+	if resp3.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for conflicting map/map_key, got %d", resp3.StatusCode)
+	}
+
+	// 4. Invalid map_key rejected
+	resp4, err := http.Post(ts.URL+"/api/v1/workbench/launch", "application/json", strings.NewReader(`{"target":"play","map_key":"../bad"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp4.Body.Close()
+	if resp4.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid map_key, got %d", resp4.StatusCode)
+	}
+
+	// 5. Embedded web/js/art.js sends map: (not map_key:) and uses formatErr
+	artJS, err := fs.ReadFile(workbenchFS, "web/js/art.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artStr := string(artJS)
+	if strings.Contains(artStr, "map_key:") {
+		t.Fatalf("web/js/art.js must send map: instead of map_key:")
+	}
+	if !strings.Contains(artStr, "map: state.catalog.active_map") || !strings.Contains(artStr, "formatErr(data, res.status)") {
+		t.Fatalf("web/js/art.js missing canonical map payload or formatErr")
+	}
+}

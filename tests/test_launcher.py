@@ -280,3 +280,43 @@ def test_studio_subcommand_launches_studio_main_window(monkeypatch) -> None:
             "scene": "res://studio/main_window.tscn",
         }
     ]
+
+
+def test_ensure_backend_reuses_healthy_backend_when_env_flag_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mp_dir = tmp_path / "services" / "multiplayer"
+    mp_dir.mkdir(parents=True)
+    go_file = mp_dir / "main.go"
+    go_file.write_text("package main\n", encoding="utf-8")
+
+    backend_bin = tmp_path / "bin" / "controlplane"
+    backend_bin.parent.mkdir(parents=True)
+    backend_bin.write_bytes(b"bin")
+    old_time = time.time() - 100.0
+    os.utime(backend_bin, (old_time, old_time))
+
+    monkeypatch.setattr(launcher, "ROOT", tmp_path)
+    monkeypatch.setattr(launcher, "BACKEND_BIN", backend_bin)
+    monkeypatch.setattr(launcher, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(launcher, "LAUNCHER_LOG", tmp_path / "state" / "launcher.log")
+    monkeypatch.setattr(
+        launcher,
+        "get_backend_health",
+        lambda _addr, timeout=0.5: {"status": "ok", "workbench_enabled": True},
+    )
+    monkeypatch.setattr(
+        launcher,
+        "stop_pid_file",
+        lambda *_a, **_kw: pytest.fail("stop_pid_file should not be called"),
+    )
+    monkeypatch.setattr(
+        launcher.subprocess,
+        "run",
+        lambda *_a, **_kw: pytest.fail("subprocess.run should not be called"),
+    )
+
+    assert launcher.ensure_backend("127.0.0.1:18080", {"EG_REUSE_BACKEND": "1"}, rebuild=True) == (
+        False,
+        None,
+    )

@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/workbenchai"
@@ -478,6 +479,7 @@ func (s *Service) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		Target    string `json:"target"`
 		Map       string `json:"map,omitempty"`
+		MapKey    string `json:"map_key,omitempty"`
 		ResetSave bool   `json:"reset_save,omitempty"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
@@ -500,7 +502,15 @@ func (s *Service) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) 
 	}
 
 	args := []string{filepath.Join(s.root, "scripts", "launcher.py"), subcmd, "--keep-backend"}
-	if mapKey := strings.TrimSpace(req.Map); mapKey != "" {
+	mapKey := strings.TrimSpace(req.Map)
+	if alt := strings.TrimSpace(req.MapKey); alt != "" {
+		if mapKey != "" && mapKey != alt {
+			writeError(w, http.StatusBadRequest, "invalid_map", "conflicting map and map_key values")
+			return
+		}
+		mapKey = alt
+	}
+	if mapKey != "" {
 		if !validSlugRe.MatchString(mapKey) {
 			writeError(w, http.StatusBadRequest, "invalid_map", "map key must match ^[a-z0-9_]+$")
 			return
@@ -513,6 +523,8 @@ func (s *Service) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) 
 
 	cmd := exec.Command("/usr/bin/python3", args...)
 	cmd.Dir = s.root
+	cmd.Env = append(os.Environ(), "EG_REUSE_BACKEND=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		writeError(w, http.StatusInternalServerError, "launch_failed", err.Error())
 		return
