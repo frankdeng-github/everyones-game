@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/rand"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,7 +55,32 @@ func LoadFromEnv() (Config, error) {
 		cfg.SigningSecret = ephemeral
 	}
 
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+
 	return cfg, nil
+}
+
+func (c Config) Validate() error {
+	if !isLoopbackListenAddr(c.ListenAddr) && strings.TrimSpace(c.NodeAuthToken) == "" {
+		return fmt.Errorf("EG_MP_NODE_TOKEN must be set when listening on non-loopback address %q", c.ListenAddr)
+	}
+	return nil
+}
+
+func isLoopbackListenAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		host = strings.TrimSpace(addr)
+	}
+	host = strings.Trim(host, "[]")
+	switch strings.ToLower(host) {
+	case "127.0.0.1", "::1", "localhost":
+		return true
+	default:
+		return false
+	}
 }
 
 func envOrDefault(key, fallback string) string {

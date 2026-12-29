@@ -2250,7 +2250,11 @@
         return;
       }
       const data = await res.json();
-      artGaps = data.gaps || data.items || [];
+      artGaps = (data.gaps || data.items || []).map((g) => ({
+        ...g,
+        key: g.key || g.id || "",
+        prompt: g.prompt || "",
+      }));
       renderArtGaps();
       renderArtStatusBadges();
     } catch (err) {

@@ -67,14 +67,33 @@ func TestHTTPControlPlaneE2E(t *testing.T) {
 		MaxPlayers: 1,
 	}, http.StatusCreated)
 
-	// 5. Host joins & Rust node verifies ticket
+	// 5. Host joins & Rust node verifies ticket (with ExpectedNodeID and replay rejection)
 	ticket := postJSON[protocol.JoinTicketResponse](t, ts.URL+"/api/v1/rooms/"+room.ID+"/join", hostAuth.SessionToken, protocol.JoinRoomRequest{}, http.StatusOK)
+	nodeMismatch := postJSON[protocol.VerifyTicketResponse](t, ts.URL+"/api/v1/tickets/verify", cfg.NodeAuthToken, protocol.VerifyTicketRequest{
+		JoinToken:      ticket.JoinToken,
+		ExpectedRoomID: room.ID,
+		ExpectedNodeID: "wrong-node",
+	}, http.StatusOK)
+	if nodeMismatch.Valid || nodeMismatch.Reason != "node_id mismatch" {
+		t.Fatalf("expected node_id mismatch, got %+v", nodeMismatch)
+	}
+
 	verified := postJSON[protocol.VerifyTicketResponse](t, ts.URL+"/api/v1/tickets/verify", cfg.NodeAuthToken, protocol.VerifyTicketRequest{
 		JoinToken:      ticket.JoinToken,
 		ExpectedRoomID: room.ID,
+		ExpectedNodeID: room.NodeID,
 	}, http.StatusOK)
 	if !verified.Valid || verified.PlayerID != hostAuth.PlayerID || verified.Role != "host" {
 		t.Fatalf("unexpected verify response: %+v", verified)
+	}
+
+	replayed := postJSON[protocol.VerifyTicketResponse](t, ts.URL+"/api/v1/tickets/verify", cfg.NodeAuthToken, protocol.VerifyTicketRequest{
+		JoinToken:      ticket.JoinToken,
+		ExpectedRoomID: room.ID,
+		ExpectedNodeID: room.NodeID,
+	}, http.StatusOK)
+	if replayed.Valid || replayed.Reason != "ticket already used" {
+		t.Fatalf("expected ticket replay rejection, got %+v", replayed)
 	}
 
 	// 6. Guest2 cannot join full room (409)
