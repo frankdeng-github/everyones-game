@@ -1,19 +1,15 @@
-# Everyone's Game v0.2 Contract Ownership
+# Everyone's Game — 5-Crate Voxel Studio Contract Ownership
 
-## Milestone 1 (Active)
-- `voxel-data` (`rust/crates/voxel-data/*`, `data/*`): Data-driven schemas, `ResourceId`, `TagRegistry`, `DataComponentMap`, `DataPackLoader`, `.egr` `RegionStore`, `WorldMetaSave`, `DataFixer`.
-
-## Milestone 2/3 Frozen 6-Crate Ownership Matrix
+## 5-Crate Ownership Matrix
 
 | Crate / Layer | Owned Paths | Forbidden Dependencies |
 |---|---|---|
-| `voxel-data` | `rust/crates/voxel-data/*`, `data/*` | `voxel-world`, `voxel-protocol`, `voxel-server`, `voxel-client`, `voxel-gdext`, `godot` |
-| `voxel-world` | `rust/crates/voxel-world/*` | `voxel-protocol`, `voxel-server`, `voxel-client`, `voxel-gdext`, `godot` |
-| `voxel-protocol` | `rust/crates/voxel-protocol/*` | `voxel-server`, `voxel-client`, `voxel-gdext`, `godot` |
-| `voxel-server` | `rust/crates/voxel-server/*` | `voxel-client`, `voxel-gdext`, `godot` |
-| `voxel-client` | `rust/crates/voxel-client/*` | `voxel-server`, `voxel-gdext`, `godot` |
-| `voxel-gdext` | `rust/crates/voxel-gdext/*` | `rand::`, `tokio::`, `std::fs::write` (thin bridge only) |
-| `godot` | `godot/scenes/*`, `godot/scripts/*`, `godot/project.godot` | `OS.execute`, direct simulation rules or chunk persistence |
+| `voxel-schema` | `rust/crates/voxel-schema/*`, `data/*`, `sample_project/*` | `voxel-core`, `voxel-mesher`, `voxel-scripting`, `voxel-godot`, `godot`, `rhai` |
+| `voxel-core` | `rust/crates/voxel-core/*` | `voxel-mesher`, `voxel-scripting`, `voxel-godot`, `godot`, `GreedyMesher`, `ChunkMeshData` |
+| `voxel-mesher` | `rust/crates/voxel-mesher/*` | `voxel-scripting`, `voxel-godot`, `godot` |
+| `voxel-scripting` | `rust/crates/voxel-scripting/*` | `voxel-mesher`, `voxel-godot`, `godot` |
+| `voxel-godot` | `rust/crates/voxel-godot/*` | `rand::`, `tokio::`, `std::fs::write` (thin bridge only) |
+| `godot` | `godot/scenes/*`, `godot/scripts/*`, `godot/runtime/*`, `godot/studio/*`, `godot/project.godot` | `OS.execute`, direct simulation rules or chunk persistence; `godot/runtime/` bans `res://studio/` |
 
 ## M1 Phase 1 Parallel Ownership (Workbench Entities & Maps)
 - **Frozen Phase 0 Contracts (Read-Only in Phase 1)**: `rust/crates/voxel-data/*`, `data/*`, `assets/*`, `rust/crates/voxel-world/Cargo.toml`, `tests/test_asset_pipeline.py`.

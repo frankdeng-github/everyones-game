@@ -1,23 +1,22 @@
-# AGENTS.md — Everyone's Game v0.2
+# AGENTS.md — Everyone's Game (Voxel Studio)
 
 ## 1. Authoritative Verification Commands
 Fast check (local & Forgejo CI):
 ```bash
 python3 scripts/verify.py --fast
 ```
-Full gate (Rust fmt/clippy/workspace tests + release bench + `voxel-gdext` + Godot headless E2E + Go `-race` tests):
+Full gate (Rust fmt/clippy/workspace tests + release bench + `voxel-godot` + Godot headless E2E + Go `-race` tests):
 ```bash
 ./scripts/verify.sh --full
 ```
 
-## 2. 6-Crate & Control-Plane Boundaries (Enforced by `scripts/arch_guard.py`)
-- `voxel-data` must NEVER import `voxel-world`, `voxel-protocol`, `voxel-server`, `voxel-client`, `voxel-gdext`, or `godot`.
-- `voxel-world` must NEVER import `voxel-protocol`, `voxel-server`, `voxel-client`, `voxel-gdext`, `godot`, `GreedyMesher`, or `ChunkMeshData`.
-- `voxel-protocol` must NEVER import `voxel-server`, `voxel-client`, `voxel-gdext`, or `godot`.
-- `voxel-server` must NEVER import `voxel-client`, `voxel-gdext`, `godot`, `GreedyMesher`, or `ChunkMeshData`.
-- `voxel-client` must NEVER import `voxel-server`, `voxel-gdext`, or `godot`.
-- `voxel-gdext` is the ONLY crate that imports `godot` (`godot = { version = "0.5.6", features = ["api-4-7"] }`).
-- `godot/scripts/` must NEVER implement simulation rules or chunk persistence; it calls `OurWorld` and listens to its signals.
+## 2. 5-Crate & Control-Plane Boundaries (Enforced by `scripts/arch_guard.py`)
+- `voxel-schema` must NEVER import `voxel-core`, `voxel-mesher`, `voxel-scripting`, `voxel-godot`, `godot`, or `rhai`.
+- `voxel-core` must NEVER import `voxel-mesher`, `voxel-scripting`, `voxel-godot`, `godot`, `GreedyMesher`, or `ChunkMeshData`.
+- `voxel-mesher` must NEVER import `voxel-scripting`, `voxel-godot`, or `godot`.
+- `voxel-scripting` must NEVER import `voxel-mesher`, `voxel-godot`, or `godot`.
+- `voxel-godot` is the ONLY crate that imports `godot` (`godot = { version = "0.5.6", features = ["api-4-7"] }`).
+- `godot/scripts/` and `godot/runtime/` must NEVER implement simulation rules or chunk persistence; `godot/runtime/` must NEVER import `res://studio/`.
 - `services/multiplayer/` is the stdlib-only Go multiplayer control plane (lobby, node registry, signed join tickets) and must not embed Rust simulation rules.
 
 ## 3. Module Ownership

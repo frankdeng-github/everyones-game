@@ -4,7 +4,7 @@ export function renderEngineCards() {
   const box = el("engine-cards");
   box.textContent = "";
   const items = [
-    { title: "Rust 模拟核心 (voxel-gdext)", ok: state.catalog.gdext_ready, desc: state.catalog.gdext_ready ? "已编译就绪" : "尚未编译" },
+    { title: "Rust 模拟核心 (voxel-godot)", ok: state.catalog.gdext_ready, desc: state.catalog.gdext_ready ? "已编译就绪" : "尚未编译" },
     { title: "Godot 4 引擎", ok: state.catalog.godot_ready, desc: state.catalog.godot_ready ? "已检测到可用运行时" : "未在 PATH 检测到 godot" },
     { title: "地图预览器 (preview_ready)", ok: state.catalog.preview_ready, desc: state.catalog.preview_ready ? "2D 俯视预览已就绪" : "使用本地模拟预览" },
     {

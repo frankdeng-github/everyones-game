@@ -234,7 +234,7 @@ func (s *Service) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, gdextErr := os.Stat(filepath.Join(s.root, "rust", "target", "debug", "libvoxel_gdext.so"))
+	_, gdextErr := os.Stat(filepath.Join(s.root, "rust", "target", "debug", "libvoxel_godot.so"))
 	_, godotErr := os.Stat(filepath.Join(s.root, "godot", "project.godot"))
 	_, previewReady := s.findMapPreviewBinary()
 
@@ -1159,7 +1159,7 @@ func (s *Service) handleGodotStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := probeGodotBridge()
-	_, gdextErr := os.Stat(filepath.Join(s.root, "rust", "target", "debug", "libvoxel_gdext.so"))
+	_, gdextErr := os.Stat(filepath.Join(s.root, "rust", "target", "debug", "libvoxel_godot.so"))
 	_, godotErr := os.Stat(filepath.Join(s.root, "godot", "project.godot"))
 	status["gdext_ready"] = gdextErr == nil
 	status["godot_ready"] = godotErr == nil

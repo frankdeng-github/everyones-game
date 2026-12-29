@@ -1,0 +1,41 @@
+{
+  "id": 0,
+  "key": "smelter",
+  "name": "Smelter",
+  "textures": {
+    "top": "camp_beacon_top",
+    "bottom": "cobblestone",
+    "side": "stone"
+  },
+  "components": [
+    {
+      "type": "solid",
+      "hardness": 2.0
+    },
+    {
+      "type": "light_emitter",
+      "level": 8
+    },
+    {
+      "type": "loot_drop",
+      "item": "cobblestone",
+      "count": 1
+    },
+    {
+      "type": "container",
+      "slots": 3,
+      "layout_id": "smelter_3slot"
+    },
+    {
+      "type": "interactable",
+      "trigger_graph": "smelter_interact",
+      "script": null
+    },
+    {
+      "type": "tickable",
+      "interval_ticks": 20,
+      "trigger_graph": null,
+      "script": "smelter_tick"
+    }
+  ]
+}
