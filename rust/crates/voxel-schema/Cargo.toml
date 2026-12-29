@@ -1,0 +1,16 @@
+[package]
+name = "voxel-schema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+crc32fast.workspace = true
+schemars.workspace = true
+
+[[bin]]
+name = "voxel-schema-cli"
+path = "src/bin/voxel_schema_cli.rs"
