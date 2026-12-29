@@ -78,6 +78,68 @@ class TestEveryonesGameMcp(unittest.TestCase):
         res = mcp.dispatch_tool("godot_get_status", {})
         self.assertTrue(res["ok"])
 
+    def test_art_scan_gaps_invokes_scan_subcommand(self) -> None:
+        res = mcp.dispatch_tool("art_scan_gaps", {})
+        self.assertTrue(res["ok"], msg=res)
+        self.assertIsInstance(res.get("result", {}).get("items"), list)
+
+    def test_eg_upsert_uses_key_field_and_block_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_data = Path(tmp)
+            (tmp_data / "items.json").write_text("[]", encoding="utf-8")
+            (tmp_data / "blocks.json").write_text(
+                '[{"id":0,"key":"air","name":"Air"}]', encoding="utf-8"
+            )
+            orig_data_dir = mcp.DATA_DIR
+            mcp.DATA_DIR = tmp_data
+            try:
+                ins = mcp.dispatch_tool("eg_upsert_item", {"key": "glow_orb", "name": "Glow Orb"})
+                self.assertTrue(ins["ok"])
+                self.assertEqual(ins["action"], "inserted")
+
+                upd = mcp.dispatch_tool("eg_upsert_item", {"id": "glow_orb", "name": "Glow Orb v2"})
+                self.assertTrue(upd["ok"])
+                self.assertEqual(upd["action"], "updated")
+
+                items = json.loads((tmp_data / "items.json").read_text(encoding="utf-8"))
+                self.assertEqual(len(items), 1)
+                self.assertEqual(items[0]["key"], "glow_orb")
+                self.assertEqual(items[0]["name"], "Glow Orb v2")
+
+                blk = mcp.dispatch_tool("eg_upsert_block", {"key": "lantern", "name": "Lantern"})
+                self.assertTrue(blk["ok"])
+                blocks = json.loads((tmp_data / "blocks.json").read_text(encoding="utf-8"))
+                self.assertEqual(blocks[1]["id"], 1)
+                self.assertEqual(blocks[1]["key"], "lantern")
+            finally:
+                mcp.DATA_DIR = orig_data_dir
+
+    def test_godot_headless_fallback_routing(self) -> None:
+        calls: list[tuple[str, dict]] = []
+        orig_tcp = mcp._godot_tcp_request
+        orig_op = mcp._godot_headless_op
+        orig_reimport = mcp._godot_headless_reimport
+        mcp._godot_tcp_request = lambda op, args=None: None
+        mcp._godot_headless_op = lambda op, args=None: calls.append((op, dict(args or {}))) or {"ok": True, "mode": "headless", "op": op}
+        mcp._godot_headless_reimport = lambda: calls.append(("reimport", {})) or {"ok": True, "mode": "headless"}
+        try:
+            for tool_name, tool_args, expected_op in [
+                ("godot_get_scene_tree", {"scene_path": "res://scenes/OurWorld.tscn"}, "scene_tree"),
+                ("godot_add_node", {"node_type": "Node3D", "node_name": "Marker"}, "add_node"),
+                ("godot_update_node_properties", {"node_path": "Marker", "properties": {"visible": False}}, "update_node"),
+                ("godot_delete_node", {"node_path": "Marker"}, "delete_node"),
+                ("godot_save_scene", {}, "save_scene"),
+                ("godot_get_runtime_errors", {}, "errors"),
+                ("godot_reimport_assets", {}, "reimport"),
+            ]:
+                res = mcp.dispatch_tool(tool_name, tool_args)
+                self.assertTrue(res["ok"], msg=res)
+                self.assertEqual(calls[-1][0], expected_op)
+        finally:
+            mcp._godot_tcp_request = orig_tcp
+            mcp._godot_headless_op = orig_op
+            mcp._godot_headless_reimport = orig_reimport
+
 
 class TestInstallMcpConfig(unittest.TestCase):
     def test_dry_run_and_idempotent_backup(self) -> None:

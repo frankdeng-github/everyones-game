@@ -37,29 +37,58 @@ def _write_json_file(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str = "id") -> dict[str, Any]:
+def _rel_path(path: Path) -> str:
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str = "key") -> dict[str, Any]:
     path = DATA_DIR / filename
     data = _read_json_file(path, [])
-    entry_id = entry.get(key_field)
+    item_entry = dict(entry)
+    if key_field == "key" and not item_entry.get("key") and item_entry.get("id"):
+        item_entry["key"] = item_entry.pop("id")
+
+    if filename == "blocks.json":
+        match_key = "key" if item_entry.get("key") else "id"
+        match_val = item_entry.get(match_key)
+        if match_val is None or match_val == "":
+            raise ValueError("Missing required field 'key' or 'id'")
+        if isinstance(data, list):
+            for idx, item in enumerate(data):
+                if isinstance(item, dict) and item.get(match_key) == match_val:
+                    data[idx] = {**item, **item_entry}
+                    _write_json_file(path, data)
+                    return {"ok": True, "action": "updated", "file": _rel_path(path), "id": match_val}
+            if "id" not in item_entry:
+                max_id = max((int(it["id"]) for it in data if isinstance(it, dict) and isinstance(it.get("id"), int)), default=0)
+                item_entry["id"] = max_id + 1
+            data.append(item_entry)
+            _write_json_file(path, data)
+            return {"ok": True, "action": "inserted", "file": _rel_path(path), "id": match_val}
+
+    entry_id = item_entry.get(key_field)
     if not entry_id:
         raise ValueError(f"Missing required field '{key_field}'")
 
     if isinstance(data, list):
         for idx, item in enumerate(data):
             if isinstance(item, dict) and item.get(key_field) == entry_id:
-                data[idx] = {**item, **entry}
+                data[idx] = {**item, **item_entry}
                 _write_json_file(path, data)
-                return {"ok": True, "action": "updated", "file": str(path.relative_to(REPO_ROOT)), "id": entry_id}
-        data.append(entry)
+                return {"ok": True, "action": "updated", "file": _rel_path(path), "id": entry_id}
+        data.append(item_entry)
         _write_json_file(path, data)
-        return {"ok": True, "action": "inserted", "file": str(path.relative_to(REPO_ROOT)), "id": entry_id}
+        return {"ok": True, "action": "inserted", "file": _rel_path(path), "id": entry_id}
 
     if isinstance(data, dict):
         action = "updated" if entry_id in data else "inserted"
         existing = data.get(entry_id, {})
-        data[entry_id] = {**existing, **entry} if isinstance(existing, dict) else entry
+        data[entry_id] = {**existing, **item_entry} if isinstance(existing, dict) else item_entry
         _write_json_file(path, data)
-        return {"ok": True, "action": action, "file": str(path.relative_to(REPO_ROOT)), "id": entry_id}
+        return {"ok": True, "action": action, "file": _rel_path(path), "id": entry_id}
 
     raise ValueError(f"Unsupported JSON container in {filename}")
 
@@ -81,9 +110,9 @@ def _tool_eg_get_catalog(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tool_eg_upsert_named_file(subdir: str, args: dict[str, Any]) -> dict[str, Any]:
-    entry_id = str(args.get("id", "")).strip()
+    entry_id = str(args.get("key") or args.get("id") or "").strip()
     if not entry_id:
-        return {"ok": False, "error": "Missing required 'id'"}
+        return {"ok": False, "error": "Missing required 'key' or 'id'"}
     payload = args.get("data", args)
     target = DATA_DIR / subdir / f"{entry_id}.json"
     action = "updated" if target.exists() else "inserted"
@@ -142,19 +171,24 @@ def _godot_tcp_request(op: str, args: dict[str, Any] | None = None) -> dict[str,
         return None
 
 
-def _godot_headless_inspect() -> dict[str, Any]:
+def _godot_headless_op(op: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
     flatpak = shutil.which("flatpak")
     if not flatpak:
         return {"ok": False, "error": "godot_bridge_unreachable_and_flatpak_missing"}
+    req_args = dict(args or {})
+    scene_path = str(req_args.pop("scene_path", "res://scenes/OurWorld.tscn") or "res://scenes/OurWorld.tscn")
+    req_payload = json.dumps({"op": op, "scene_path": scene_path, "args": req_args}, ensure_ascii=False)
     cmd = [
         flatpak,
         "run",
+        f"--filesystem={REPO_ROOT}",
+        f"--env=EG_MCP_HEADLESS_REQ={req_payload}",
         "org.godotengine.Godot",
         "--headless",
         "--path",
         str(REPO_ROOT / "godot"),
         "--script",
-        "res://addons/eg_mcp_bridge/headless_inspect.gd",
+        "res://addons/eg_mcp_bridge/headless_ops.gd",
     ]
     proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
     for line in reversed(proc.stdout.splitlines()):
@@ -166,20 +200,59 @@ def _godot_headless_inspect() -> dict[str, Any]:
                 pass
     return {
         "ok": False,
-        "error": "headless_inspect_failed",
+        "error": f"headless_{op}_failed",
         "returncode": proc.returncode,
         "stderr": proc.stderr[-1000:],
     }
 
 
-def _godot_call(op: str, args: dict[str, Any] | None = None, *, headless_fallback: bool = False) -> dict[str, Any]:
+def _godot_headless_reimport() -> dict[str, Any]:
+    flatpak = shutil.which("flatpak")
+    if not flatpak:
+        return {"ok": False, "error": "godot_bridge_unreachable_and_flatpak_missing"}
+    cmd = [
+        flatpak,
+        "run",
+        f"--filesystem={REPO_ROOT}",
+        "org.godotengine.Godot",
+        "--headless",
+        "--path",
+        str(REPO_ROOT / "godot"),
+        "--import",
+        "--quit",
+    ]
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=90)
+    return {
+        "ok": proc.returncode == 0,
+        "mode": "headless",
+        "status": "reimported_headless" if proc.returncode == 0 else "reimport_failed",
+        "returncode": proc.returncode,
+        "stderr": proc.stderr[-1000:] if proc.returncode != 0 else "",
+    }
+
+
+def _godot_call(op: str, args: dict[str, Any] | None = None, *, headless_fallback: bool = True) -> dict[str, Any]:
     resp = _godot_tcp_request(op, args)
     if resp is not None:
         return resp
-    if headless_fallback and op == "scene_tree":
-        return _godot_headless_inspect()
-    if headless_fallback and op == "status":
-        return {"ok": True, "mode": "headless_fallback", "bridge_connected": False}
+    if headless_fallback:
+        if op == "status":
+            return {
+                "ok": True,
+                "mode": "headless_fallback",
+                "bridge_connected": False,
+                "headless_available": shutil.which("flatpak") is not None,
+                "capabilities": ["scene_tree", "add_node", "update_node", "delete_node", "save_scene", "reimport", "errors"],
+            }
+        if op == "reimport":
+            return _godot_headless_reimport()
+        if op in {"scene_tree", "add_node", "update_node", "delete_node", "save_scene", "errors"}:
+            return _godot_headless_op(op, args)
+        if op == "screenshot":
+            return {
+                "ok": False,
+                "error": "3D viewport screenshot requires Godot Editor bridge (:18085); scene editing, reimport, and verification work headlessly.",
+            }
     return {"ok": False, "error": f"Godot EditorPlugin bridge not reachable on {GODOT_BRIDGE_HOST}:{GODOT_BRIDGE_PORT}"}
 
 
@@ -230,38 +303,56 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _tool_eg_run_verify(args)
 
     if name == "art_scan_gaps":
-        return _run_create_art_bridge("scan-gaps")
+        return _run_create_art_bridge("scan")
     if name == "art_enqueue_create_art":
-        extra = ["--asset-id", str(args["asset_id"])] if args.get("asset_id") else []
+        extra: list[str] = []
+        raw_ids = args.get("asset_ids") or args.get("asset_id")
+        if isinstance(raw_ids, list):
+            joined = ",".join(str(x).strip() for x in raw_ids if str(x).strip())
+            if joined:
+                extra.extend(["--asset-ids", joined])
+        elif isinstance(raw_ids, str) and raw_ids.strip():
+            extra.extend(["--asset-ids", raw_ids.strip()])
+        if args.get("include_placeholders"):
+            extra.append("--include-placeholders")
+        if args.get("job_name"):
+            extra.extend(["--job-name", str(args["job_name"])])
         return _run_create_art_bridge("enqueue", extra)
     if name == "art_sync_create_art":
-        return _run_create_art_bridge("sync")
+        extra = []
+        if args.get("job_id"):
+            extra.extend(["--job-id", str(args["job_id"])])
+        if args.get("allow_unapproved"):
+            extra.append("--allow-unapproved")
+        return _run_create_art_bridge("sync", extra)
     if name == "art_generate_via_gateway":
-        extra: list[str] = []
+        extra = []
         if args.get("asset_id"):
             extra.extend(["--asset-id", str(args["asset_id"])])
         if args.get("prompt"):
             extra.extend(["--prompt", str(args["prompt"])])
+        if args.get("model"):
+            extra.extend(["--model", str(args["model"])])
         return _run_create_art_bridge("generate", extra)
 
     if name == "godot_get_status":
         return _godot_call("status", headless_fallback=True)
     if name == "godot_get_scene_tree":
-        return _godot_call("scene_tree", headless_fallback=True)
+        return _godot_call("scene_tree", args, headless_fallback=True)
     if name == "godot_get_runtime_errors":
-        return _godot_call("errors")
+        return _godot_call("errors", args, headless_fallback=True)
     if name == "godot_add_node":
-        return _godot_call("add_node", args)
+        return _godot_call("add_node", args, headless_fallback=True)
     if name == "godot_update_node_properties":
-        return _godot_call("update_node", args)
+        return _godot_call("update_node", args, headless_fallback=True)
     if name == "godot_delete_node":
-        return _godot_call("delete_node", args)
+        return _godot_call("delete_node", args, headless_fallback=True)
     if name == "godot_save_scene":
-        return _godot_call("save_scene")
+        return _godot_call("save_scene", args, headless_fallback=True)
     if name == "godot_reimport_assets":
-        return _godot_call("reimport", args)
+        return _godot_call("reimport", args, headless_fallback=True)
     if name == "godot_capture_screenshot":
-        return _godot_call("screenshot", args)
+        return _godot_call("screenshot", args, headless_fallback=True)
 
     return {"ok": False, "error": f"Unknown tool: {name}"}
 

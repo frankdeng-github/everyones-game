@@ -11,7 +11,22 @@
   --text-light: #F7F3EB;
   --text-muted: #786C5E;
   --border-subtle: #D8CEC0;
+  --border: var(--border-subtle);
+  --surface: var(--bg-card);
+  --surface-alt: var(--bg-canvas);
+  --sage: var(--accent-sage);
+  --amber: var(--accent-amber);
+  --text: var(--text-dark);
   --radius: 10px;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 * { box-sizing: border-box; }
@@ -780,3 +795,40 @@ input:user-invalid {
 .art-gap-title { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
 .art-gap-meta { font-size: 12px; color: var(--text-muted); }
 .art-gap-prompt { width: 100%; font-family: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); color: var(--text); resize: vertical; min-height: 44px; }
+
+/* AI Chat & Runtime Modal (CreateGame parity) */
+.pane-title-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.select-compact { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-subtle); background: #fff; color: var(--text-dark); font-size: 12px; max-width: 150px; }
+.input-model { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-subtle); background: #fff; color: var(--text-dark); font-size: 12px; width: 150px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.msg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-muted); margin-bottom: 6px; }
+.msg-user .msg-head { color: rgba(247, 243, 235, 0.85); }
+.msg-status { font-weight: 600; }
+.msg-waiting { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); padding: 4px 0; }
+.pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-terracotta); animation: pulse-dot 1.2s ease-in-out infinite; }
+@keyframes pulse-dot { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.1); } }
+
+.tool-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.tool-card-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.tool-name { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.tool-summary { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; font-weight: 600; flex-shrink: 0; }
+.tool-badge.running { background: #FDE8D8; color: #B4431E; }
+.tool-badge.done { background: #E3EFE4; color: #355E3B; }
+.tool-badge.error { background: #FADBD8; color: #922B21; }
+
+.msg-body { display: flex; flex-direction: column; gap: 6px; line-height: 1.55; }
+.msg-p { margin: 0; }
+.msg-ul { margin: 2px 0; padding-left: 18px; }
+.msg-code-inline { background: rgba(43, 36, 29, 0.08); padding: 1px 5px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.msg-code-block { margin: 4px 0; padding: 8px 10px; border-radius: 6px; background: #2B241D; color: #F7F3EB; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; overflow-x: auto; white-space: pre; }
+.msg-error { margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: #FADBD8; color: #922B21; font-size: 12px; }
+.msg-footer { margin-top: 6px; display: flex; gap: 10px; font-size: 11px; color: var(--text-muted); }
+
+.dialog-head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.runtime-cards-list { display: flex; flex-direction: column; gap: 12px; max-height: 62vh; overflow-y: auto; }
+.runtime-card { border: 1px solid var(--border-subtle); border-radius: 8px; padding: 12px; background: var(--bg-canvas); display: flex; flex-direction: column; gap: 8px; }
+.runtime-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.runtime-card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.runtime-card label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-muted); }
+.runtime-card input[type="text"], .runtime-card select { padding: 5px 8px; border: 1px solid var(--border-subtle); border-radius: 6px; background: #fff; color: var(--text-dark); font-size: 12px; }

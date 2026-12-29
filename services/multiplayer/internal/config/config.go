@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -13,6 +14,7 @@ type Config struct {
 	SigningSecret []byte
 	NodeAuthToken string
 	WorkbenchRoot string
+	StateDir      string
 	HeartbeatTTL  time.Duration
 	SweepInterval time.Duration
 	SessionTTL    time.Duration
@@ -24,6 +26,7 @@ func LoadFromEnv() (Config, error) {
 		ListenAddr:    envOrDefault("EG_MP_ADDR", "127.0.0.1:18080"),
 		NodeAuthToken: os.Getenv("EG_MP_NODE_TOKEN"),
 		WorkbenchRoot: strings.TrimSpace(os.Getenv("EG_WORKBENCH_ROOT")),
+		StateDir:      resolveStateDir(),
 		HeartbeatTTL:  15 * time.Second,
 		SweepInterval: 5 * time.Second,
 		SessionTTL:    24 * time.Hour,
@@ -59,4 +62,20 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func resolveStateDir() string {
+	if v := strings.TrimSpace(os.Getenv("EG_STATE_DIR")); v != "" {
+		return v
+	}
+	xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME"))
+	if xdg == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			xdg = filepath.Join(home, ".local", "state")
+		}
+	}
+	if xdg == "" {
+		return ""
+	}
+	return filepath.Join(xdg, "everyones-game")
 }

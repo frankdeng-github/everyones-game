@@ -36,7 +36,13 @@
       <div class="pane-header">
         <div class="pane-title-row">
           <h2>AI 创作助手</h2>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-new-chat">新对话</button>
+          <div class="pane-title-actions">
+            <select id="select-session" aria-label="切换历史会话" class="select-compact">
+              <option value="">当前新对话</option>
+            </select>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-new-chat">新对话</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-runtime-settings">CLI 设置</button>
+          </div>
         </div>
         <div class="chat-controls">
           <label class="control-label">
@@ -48,7 +54,13 @@
             <select id="select-permission" aria-label="选择权限模式">
               <option value="workspace-write">工作区编辑</option>
               <option value="read-only">只读规划</option>
+              <option value="full-access">完全放行</option>
             </select>
+          </label>
+          <label class="control-label">
+            <span>模型</span>
+            <input type="text" id="input-model" list="runtime-models-list" aria-label="模型覆盖" placeholder="默认模型（可下拉选）" class="input-model">
+            <datalist id="runtime-models-list"></datalist>
           </label>
         </div>
         <div class="quick-chips" id="quick-chips">
@@ -576,6 +588,21 @@
         <button type="submit" class="btn btn-primary">保存</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Native Modal Dialog: Local Coding CLI Runtime Manager -->
+  <dialog id="runtime-dialog" closedby="any" aria-labelledby="runtime-dialog-title" class="dialog-wide">
+    <div class="dialog-head-row">
+      <div>
+        <h1 id="runtime-dialog-title">本机 Coding CLI 纳管</h1>
+        <p class="muted" style="margin: 4px 0 0;">自动探测并复用本机已登录的外部 Coding CLI，支持自定义路径、独立配置目录与默认模型。</p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-runtime-rescan">重新探测</button>
+    </div>
+    <div id="runtime-cards-list" class="runtime-cards-list"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="btn-runtime-close">关闭</button>
+    </div>
   </dialog>
 
   <script src="/static/app.js" defer></script>

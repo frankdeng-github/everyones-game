@@ -83,7 +83,9 @@ func (s *Server) registerWorkbenchRoutes() {
 	s.mux.HandleFunc("POST /api/v1/workbench/launch", s.handleLaunchWorkbench)
 
 	s.mux.HandleFunc("GET /api/v1/workbench/runtimes", s.handleGetRuntimes)
+	s.mux.HandleFunc("PUT /api/v1/workbench/runtimes/{id}", s.handlePutRuntime)
 	s.mux.HandleFunc("GET /api/v1/workbench/sessions", s.handleGetSessions)
+	s.mux.HandleFunc("DELETE /api/v1/workbench/sessions/{id}", s.handleDeleteSession)
 	s.mux.HandleFunc("POST /api/v1/workbench/chat/stream", s.handleChatStream)
 	s.mux.HandleFunc("POST /api/v1/workbench/chat/abort", s.handleChatAbort)
 	s.mux.HandleFunc("POST /api/v1/workbench/verify", s.handleRunVerify)
@@ -984,15 +986,54 @@ func (s *Server) handleGodotReimport(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
 	status := probeGodotBridge()
-	if connected, _ := status["connected"].(bool); !connected {
-		writeError(w, http.StatusServiceUnavailable, "godot_bridge_unavailable", "godot bridge is not reachable")
+	if connected, _ := status["connected"].(bool); connected {
+		addr, _ := status["addr"].(string)
+		conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+		if err == nil {
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			if _, wErr := conn.Write([]byte("{\"op\":\"reimport\",\"args\":{}}\n")); wErr == nil {
+				buf := make([]byte, 8192)
+				n, rErr := conn.Read(buf)
+				if rErr == nil && n > 0 {
+					var resp map[string]any
+					if json.Unmarshal(bytes.TrimSpace(buf[:n]), &resp) == nil {
+						resp["addr"] = addr
+						resp["mode"] = "editor"
+						writeJSON(w, http.StatusOK, resp)
+						return
+					}
+				}
+			}
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(
+		ctx,
+		"flatpak",
+		"run",
+		"--filesystem="+s.cfg.WorkbenchRoot,
+		"org.godotengine.Godot",
+		"--headless",
+		"--path",
+		filepath.Join(s.cfg.WorkbenchRoot, "godot"),
+		"--import",
+		"--quit",
+	)
+	cmd.Dir = s.cfg.WorkbenchRoot
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "godot_reimport_failed", strings.TrimSpace(string(out))+"\n"+err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
-		"addr":   status["addr"],
-		"status": "reimport_requested",
+		"mode":   "headless",
+		"status": "reimported_headless",
 	})
 }
 
