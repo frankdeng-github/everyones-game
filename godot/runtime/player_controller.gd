@@ -21,11 +21,14 @@ var _yaw: float = 0.0
 var _pitch: float = -0.25
 var _camera: Camera3D
 var _last_synced_pos: Vector3 = Vector3.INF
+var _audio_manager: Node
+var _footstep_timer: float = 0.0
 
 func _ready() -> void:
 	world_bridge = get_node_or_null(world_bridge_path)
 	if world_bridge == null:
 		world_bridge = get_node_or_null("../OurWorld")
+	_audio_manager = get_node_or_null("../AudioManager")
 	_camera = get_node_or_null("Camera3D")
 	if _camera == null:
 		_camera = Camera3D.new()
@@ -52,6 +55,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode >= KEY_1 and event.keycode <= KEY_9:
 			selected_hotbar_index = event.keycode - KEY_1
 			emit_signal("hotbar_selected", selected_hotbar_index)
+			if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+				_audio_manager.play_sfx("ui_click", -4.0)
 		elif event.keycode == KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventMouseButton and event.pressed:
@@ -68,6 +73,8 @@ func _physics_process(delta: float) -> void:
 	elif Input.is_action_just_pressed("jump"):
 		velocity.y = JUMP_VELOCITY
 		_on_ground = false
+		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+			_audio_manager.play_sfx("player_jump", -3.0)
 
 	var input_dir := Vector2.ZERO
 	if Input.is_action_pressed("move_forward"):
@@ -83,9 +90,16 @@ func _physics_process(delta: float) -> void:
 	if move_dir.length() > 0.01:
 		velocity.x = move_dir.x * MOVE_SPEED
 		velocity.z = move_dir.z * MOVE_SPEED
+		if _on_ground:
+			_footstep_timer -= delta
+			if _footstep_timer <= 0.0:
+				_footstep_timer = 0.38
+				if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+					_audio_manager.play_sfx("player_footstep", -8.0)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, MOVE_SPEED)
 		velocity.z = move_toward(velocity.z, 0.0, MOVE_SPEED)
+		_footstep_timer = 0.0
 
 	if world_bridge != null and world_bridge.has_method("move_player_aabb"):
 		var res: Dictionary = world_bridge.move_player_aabb(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta)
@@ -124,23 +138,33 @@ func _raycast_target() -> Dictionary:
 func _dig_target() -> void:
 	var hit := _raycast_target()
 	if hit.get("hit", false) and world_bridge.has_method("send_command_json"):
+		var hx := int(hit.get("x", 0))
+		var hy := int(hit.get("y", 0))
+		var hz := int(hit.get("z", 0))
 		world_bridge.send_command_json(JSON.stringify({
 			"type": "dig_voxel",
-			"x": int(hit.get("x", 0)),
-			"y": int(hit.get("y", 0)),
-			"z": int(hit.get("z", 0))
+			"x": hx,
+			"y": hy,
+			"z": hz
 		}))
+		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+			_audio_manager.play_sfx_3d("block_break", Vector3(hx + 0.5, hy + 0.5, hz + 0.5))
 
 func _place_target() -> void:
 	var hit := _raycast_target()
 	if hit.get("hit", false) and world_bridge.has_method("send_command_json"):
+		var px := int(hit.get("x", 0)) + int(hit.get("nx", 0))
+		var py := int(hit.get("y", 0)) + int(hit.get("ny", 0))
+		var pz := int(hit.get("z", 0)) + int(hit.get("nz", 0))
 		world_bridge.send_command_json(JSON.stringify({
 			"type": "place_voxel",
-			"x": int(hit.get("x", 0)) + int(hit.get("nx", 0)),
-			"y": int(hit.get("y", 0)) + int(hit.get("ny", 0)),
-			"z": int(hit.get("z", 0)) + int(hit.get("nz", 0)),
+			"x": px,
+			"y": py,
+			"z": pz,
 			"slot": selected_hotbar_index
 		}))
+		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+			_audio_manager.play_sfx_3d("block_place", Vector3(px + 0.5, py + 0.5, pz + 0.5))
 
 func _interact_target() -> void:
 	var hit := _raycast_target()
@@ -151,3 +175,5 @@ func _interact_target() -> void:
 			"y": int(hit.get("y", 0)),
 			"z": int(hit.get("z", 0))
 		}))
+		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+			_audio_manager.play_sfx("interact_chime", -3.0)

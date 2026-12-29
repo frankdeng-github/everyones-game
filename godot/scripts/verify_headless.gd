@@ -75,6 +75,30 @@ func _init() -> void:
 		quit(1)
 		return
 
+	# AudioManager E2E assertions on OurWorld.tscn (after _ready() has run)
+	var audio_mgr := root_node.get_node_or_null("AudioManager")
+	if audio_mgr == null:
+		printerr("[HEADLESS_VERIFY] FAIL: Missing AudioManager in OurWorld.tscn")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if audio_mgr.get_loaded_cues().size() < 8 or not audio_mgr.has_cue("block_break") or not audio_mgr.has_cue("ui_click") or not audio_mgr.has_cue("ambient_grove"):
+		printerr("[HEADLESS_VERIFY] FAIL: AudioManager missing expected cues: %s" % str(audio_mgr.get_loaded_cues()))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if not (audio_mgr.get_cue_stream("block_break") is AudioStreamRandomizer):
+		printerr("[HEADLESS_VERIFY] FAIL: expected block_break to be wrapped in AudioStreamRandomizer")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if not audio_mgr.play_sfx("ui_click") or not audio_mgr.play_sfx_3d("block_break", Vector3(1, 2, 3)) or not audio_mgr.play_ambient("ambient_grove"):
+		printerr("[HEADLESS_VERIFY] FAIL: AudioManager play_sfx / play_sfx_3d / play_ambient failed")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	audio_mgr.stop_ambient()
+
 	# Assert active_map == "sunlit_grove" in data/workbench.json
 	var wb_file := FileAccess.open("res://../data/workbench.json", FileAccess.READ)
 	var wb_parsed = JSON.parse_string(wb_file.get_as_text()) if wb_file != null else null
@@ -608,6 +632,13 @@ func _init() -> void:
 		return
 	if rt_bridge.has_method("get_chunk_node_count") and rt_bridge.get_chunk_node_count() != 0:
 		printerr("[HEADLESS_VERIFY] FAIL: runtime scene has non-zero chunk nodes: %d" % rt_bridge.get_chunk_node_count())
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	var rt_audio := rt_root.get_node_or_null("AudioManager")
+	if rt_audio == null or not rt_audio.has_cue("block_break") or not rt_audio.play_sfx("ui_click"):
+		printerr("[HEADLESS_VERIFY] FAIL: runtime AudioManager missing or failed to play ui_click")
 		rt_root.queue_free()
 		await process_frame
 		quit(1)

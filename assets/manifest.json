@@ -183,6 +183,108 @@
       "source": "starter"
     }
   ],
+  "audio": [
+    {
+      "name": "ambient_grove",
+      "path": "assets/audio/ambient_grove.ogg",
+      "format": "ogg",
+      "category": "ambient",
+      "loop": true,
+      "source": "mirli_stable_audio_3",
+      "duration_sec": 4.8403,
+      "peak_db": -3.0,
+      "rms_db": -22.97,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "peaceful sunlit forest grove breeze and distant gentle leaves rustling, seamless ambient bed"
+    },
+    {
+      "name": "block_break",
+      "path": "assets/audio/block_break.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "hybrid_mirli_procedural",
+      "duration_sec": 0.1938,
+      "peak_db": -1.5,
+      "rms_db": -20.48,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "crisp voxel stone and earth block breaking impact, clean transient, dry studio foley"
+    },
+    {
+      "name": "block_place",
+      "path": "assets/audio/block_place.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "hybrid_mirli_procedural",
+      "duration_sec": 0.107,
+      "peak_db": -1.5,
+      "rms_db": -17.06,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "solid wooden and stone block thud placement, tight dry foley"
+    },
+    {
+      "name": "combat_hit",
+      "path": "assets/audio/combat_hit.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "hybrid_mirli_procedural",
+      "duration_sec": 0.3796,
+      "peak_db": -1.5,
+      "rms_db": -19.12,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "punchy melee sword impact hit on stone golem, crisp attack, short tail"
+    },
+    {
+      "name": "interact_chime",
+      "path": "assets/audio/interact_chime.ogg",
+      "format": "ogg",
+      "category": "ui",
+      "loop": false,
+      "source": "hybrid_mirli_procedural",
+      "duration_sec": 0.4414,
+      "peak_db": -1.5,
+      "rms_db": -10.53,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "warm gentle marimba chime for interacting with a friendly village NPC"
+    },
+    {
+      "name": "player_footstep",
+      "path": "assets/audio/player_footstep.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "hybrid_mirli_procedural",
+      "duration_sec": 0.22,
+      "peak_db": -1.5,
+      "rms_db": -18.45,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "single soft grass and dirt footstep crunch, short dry foley"
+    },
+    {
+      "name": "player_jump",
+      "path": "assets/audio/player_jump.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.25,
+      "peak_db": -1.5,
+      "rms_db": -8.01
+    },
+    {
+      "name": "ui_click",
+      "path": "assets/audio/ui_click.ogg",
+      "format": "ogg",
+      "category": "ui",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.12,
+      "peak_db": -1.5,
+      "rms_db": -18.18
+    }
+  ],
   "models": [
     {
       "name": "companion",

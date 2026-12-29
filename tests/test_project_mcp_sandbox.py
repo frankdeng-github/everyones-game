@@ -24,7 +24,7 @@ class TestProjectMcpSandbox(unittest.TestCase):
     def test_project_isolation_and_tools_list(self) -> None:
         mcp.configure_project(None)
         resp_legacy = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
-        self.assertEqual(len(resp_legacy["result"]["tools"]), 28)
+        self.assertEqual(len(resp_legacy["result"]["tools"]), 31)
 
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "proj"
@@ -37,7 +37,7 @@ class TestProjectMcpSandbox(unittest.TestCase):
             self.assertIn("project_get_manifest", names)
             self.assertIn("project_validate", names)
             self.assertIn("godot_reload_project", names)
-            self.assertGreater(len(names), 28)
+            self.assertGreater(len(names), 31)
 
             res = mcp.dispatch_tool("eg_upsert_item", {"key": "sandbox_gem", "name": "Sandbox Gem"})
             self.assertTrue(res["ok"], msg=res)
@@ -86,8 +86,16 @@ class TestProjectMcpSandbox(unittest.TestCase):
             self.assertTrue(s["ok"], msg=s)
             self.assertEqual((proj / "scripts" / "on_use.rhai").read_text(encoding="utf-8"), "let x = 1;\n")
 
-            bad = mcp.dispatch_tool("project_upsert_block", {"key": "../bad", "data": {}})
-            self.assertFalse(bad["ok"])
+            bad_audio = mcp.dispatch_tool("audio_generate_sfx", {"asset_id": "../bad", "provider": "procedural"})
+            self.assertFalse(bad_audio["ok"])
+
+            ok_audio = mcp.dispatch_tool(
+                "audio_generate_sfx",
+                {"asset_id": "test_beep", "provider": "procedural", "duration": 0.15, "format": "wav"},
+            )
+            self.assertTrue(ok_audio["ok"], msg=ok_audio)
+            self.assertTrue((proj / "assets" / "audio" / "test_beep.wav").is_file())
+            self.assertTrue((proj / "assets" / "manifest.json").is_file())
 
     def test_project_validate_sample_project(self) -> None:
         sample = REPO_ROOT / "sample_project"
