@@ -5,6 +5,7 @@ pub mod protocol;
 pub mod sim;
 pub mod world;
 
+pub use container::*;
 pub use editor::*;
 pub use physics::*;
 pub use protocol::*;
