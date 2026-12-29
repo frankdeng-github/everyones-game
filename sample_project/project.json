@@ -1,0 +1,9 @@
+{
+  "schema_version": 3,
+  "id": "sunlit_demo",
+  "name": "Sunlit Demo",
+  "description": "Official Voxel Studio sample project",
+  "namespace": "sunlit_demo",
+  "extends_base_pack": true,
+  "active_map": "sunlit_grove"
+}

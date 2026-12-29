@@ -1,0 +1,24 @@
+{
+  "id": "smelter_interact",
+  "nodes": [
+    {
+      "id": "trigger",
+      "kind": {
+        "type": "on_block_interact"
+      }
+    },
+    {
+      "id": "open",
+      "kind": {
+        "type": "action_open_container",
+        "layout_id": "smelter_3slot"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from_node": "trigger",
+      "to_node": "open"
+    }
+  ]
+}
