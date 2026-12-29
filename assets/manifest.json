@@ -129,15 +129,6 @@
   ],
   "sprites": [
     {
-      "name": "hero",
-      "path": "assets/sprites/hero.png",
-      "size": [
-        16,
-        24
-      ],
-      "source": "starter"
-    },
-    {
       "name": "companion",
       "path": "assets/sprites/companion.png",
       "size": [
@@ -149,15 +140,6 @@
     {
       "name": "elder_npc",
       "path": "assets/sprites/elder_npc.png",
-      "size": [
-        16,
-        24
-      ],
-      "source": "starter"
-    },
-    {
-      "name": "slime",
-      "path": "assets/sprites/slime.png",
       "size": [
         16,
         24
@@ -181,7 +163,116 @@
         24
       ],
       "source": "starter"
+    },
+    {
+      "name": "hero",
+      "path": "assets/sprites/hero.png",
+      "size": [
+        16,
+        24
+      ],
+      "source": "starter"
+    },
+    {
+      "name": "slime",
+      "path": "assets/sprites/slime.png",
+      "size": [
+        16,
+        24
+      ],
+      "source": "starter"
     }
   ],
-  "icons": []
+  "models": [
+    {
+      "name": "companion",
+      "path": "assets/models/entities/companion.glb",
+      "format": "glb",
+      "style": "voxel:companion_bot",
+      "triangles": 108,
+      "parts": [
+        "ArmL",
+        "ArmR",
+        "Head",
+        "Torso"
+      ],
+      "source": "local_voxel_blender"
+    },
+    {
+      "name": "elder_npc",
+      "path": "assets/models/entities/elder_npc.glb",
+      "format": "glb",
+      "style": "voxel:villager_npc",
+      "triangles": 120,
+      "parts": [
+        "ArmL",
+        "ArmR",
+        "Head",
+        "LegL",
+        "LegR",
+        "Torso"
+      ],
+      "source": "local_voxel_blender"
+    },
+    {
+      "name": "goblin",
+      "path": "assets/models/entities/goblin.glb",
+      "format": "glb",
+      "style": "voxel:goblin_raider",
+      "triangles": 132,
+      "parts": [
+        "ArmL",
+        "ArmR",
+        "Head",
+        "LegL",
+        "LegR",
+        "Torso"
+      ],
+      "source": "local_voxel_blender"
+    },
+    {
+      "name": "golem",
+      "path": "assets/models/entities/golem.glb",
+      "format": "glb",
+      "style": "voxel:stone_golem",
+      "triangles": 108,
+      "parts": [
+        "ArmL",
+        "ArmR",
+        "Head",
+        "LegL",
+        "LegR",
+        "Torso"
+      ],
+      "source": "local_voxel_blender"
+    },
+    {
+      "name": "hero",
+      "path": "assets/models/entities/hero.glb",
+      "format": "glb",
+      "style": "voxel:humanoid_hero",
+      "triangles": 132,
+      "parts": [
+        "ArmL",
+        "ArmR",
+        "Head",
+        "LegL",
+        "LegR",
+        "Torso"
+      ],
+      "source": "local_voxel_blender"
+    },
+    {
+      "name": "slime",
+      "path": "assets/models/entities/slime.glb",
+      "format": "glb",
+      "style": "voxel:slime_cube",
+      "triangles": 60,
+      "parts": [
+        "Head",
+        "Torso"
+      ],
+      "source": "local_voxel_blender"
+    }
+  ]
 }

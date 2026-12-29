@@ -6,6 +6,8 @@ signal hotbar_selected(slot_index: int)
 signal craft_toggled
 signal world_saved
 
+const ModelLoader = preload("res://scripts/entities/entity_model_loader.gd")
+
 const MOVE_SPEED: float = 6.5
 const JUMP_VELOCITY: float = 6.2
 const GRAVITY: float = 18.0
@@ -23,13 +25,18 @@ var _pitch: float = deg_to_rad(THIRD_PERSON_PITCH_DEG)
 var _spring_arm: SpringArm3D
 var _camera: Camera3D
 var _hero_sprite: Sprite3D
+var _hero_model_holder: Node3D
+var _hero_model_root: Node3D
 var _voxel_cursor: Node3D
 var _world_node: Node
 var _walk_time: float = 0.0
+var _attack_anim_timer: float = 0.0
 var _last_synced_pos: Vector3 = Vector3.INF
 var _ui_blocking: bool = false
 var _move_speed: float = MOVE_SPEED
 var _current_player_sprite: String = "hero"
+var _current_player_visual_type: String = "sprite_2d"
+var _current_player_model: String = "hero"
 var _latest_entities: Array = []
 
 func _ready() -> void:
@@ -79,6 +86,8 @@ func _load_player_config() -> void:
 	for entry in parsed:
 		if typeof(entry) == TYPE_DICTIONARY and str(entry.get("key", "")) == "player":
 			_move_speed = float(entry.get("move_speed", MOVE_SPEED))
+			_current_player_visual_type = str(entry.get("visual_type", "sprite_2d"))
+			_current_player_model = str(entry.get("model", entry.get("sprite", "hero")))
 			break
 
 func _apply_player_sprite(sprite_key: String) -> void:
@@ -100,6 +109,8 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 		_latest_entities = parsed["entities"]
 	if parsed.has("player_sprite") and typeof(parsed["player_sprite"]) == TYPE_STRING:
 		_apply_player_sprite(parsed["player_sprite"])
+	if parsed.has("player_visual_type") or parsed.has("player_model"):
+		_apply_player_visual(str(parsed.get("player_visual_type", _current_player_visual_type)), str(parsed.get("player_model", _current_player_model)))
 	if parsed.has("recent_combat_events") and typeof(parsed["recent_combat_events"]) == TYPE_ARRAY:
 		for ev in parsed["recent_combat_events"]:
 			var is_respawn := false
@@ -153,6 +164,35 @@ func _setup_hero_sprite() -> void:
 		img.fill(Color(0.95, 0.72, 0.28, 1.0))
 	_hero_sprite.texture = ImageTexture.create_from_image(img)
 	add_child(_hero_sprite)
+
+	_hero_model_holder = Node3D.new()
+	_hero_model_holder.name = "HeroModelHolder"
+	_hero_model_holder.rotation.y = PI
+	_hero_model_holder.visible = false
+	add_child(_hero_model_holder)
+	_apply_player_visual(_current_player_visual_type, _current_player_model)
+
+func _apply_player_visual(visual_type: String, model_key: String) -> void:
+	if _hero_model_holder == null or _hero_sprite == null:
+		return
+	var wants_3d := visual_type == "voxel_model" or visual_type == "model_3d"
+	if wants_3d and not model_key.is_empty():
+		if model_key != _current_player_model or visual_type != _current_player_visual_type or _hero_model_root == null:
+			_current_player_model = model_key
+			_current_player_visual_type = visual_type
+			if _hero_model_root != null:
+				_hero_model_root.queue_free()
+				_hero_model_root = null
+			_hero_model_root = ModelLoader.load_model(model_key)
+			if _hero_model_root != null:
+				_hero_model_holder.add_child(_hero_model_root)
+		if _hero_model_root != null:
+			_hero_model_holder.visible = not is_first_person
+			_hero_sprite.visible = false
+			return
+	_current_player_visual_type = visual_type
+	_hero_model_holder.visible = false
+	_hero_sprite.visible = not is_first_person
 
 func _setup_camera_rig() -> void:
 	_spring_arm = SpringArm3D.new()
@@ -247,11 +287,13 @@ func _apply_camera_mode() -> void:
 	if is_first_person:
 		_spring_arm.spring_length = 0.0
 		_hero_sprite.visible = false
+		if _hero_model_holder != null:
+			_hero_model_holder.visible = false
 	else:
 		_spring_arm.spring_length = THIRD_PERSON_DISTANCE
 		_pitch = deg_to_rad(THIRD_PERSON_PITCH_DEG)
 		_spring_arm.rotation.x = _pitch
-		_hero_sprite.visible = true
+		_apply_player_visual(_current_player_visual_type, _current_player_model)
 
 func _physics_process(delta: float) -> void:
 	if not is_on_floor():
@@ -271,7 +313,8 @@ func _physics_process(delta: float) -> void:
 			input_dir.x += 1.0
 
 	var move_dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
-	if move_dir.length() > 0.01:
+	var is_moving := move_dir.length() > 0.01
+	if is_moving:
 		velocity.x = move_dir.x * _move_speed
 		velocity.z = move_dir.z * _move_speed
 		_walk_time += delta * 10.0
@@ -282,6 +325,11 @@ func _physics_process(delta: float) -> void:
 		velocity.x = move_toward(velocity.x, 0.0, _move_speed)
 		velocity.z = move_toward(velocity.z, 0.0, _move_speed)
 		_hero_sprite.position.y = 0.66
+
+	if _attack_anim_timer > 0.0:
+		_attack_anim_timer = max(0.0, _attack_anim_timer - delta)
+	if _hero_model_root != null and _hero_model_holder != null and _hero_model_holder.visible:
+		ModelLoader.animate_model(_hero_model_root, _walk_time if is_moving else Time.get_ticks_msec() / 1000.0, is_moving, _attack_anim_timer > 0.0, false)
 
 	move_and_slide()
 	_sync_player_pos_to_sim(false)
@@ -333,6 +381,7 @@ func _update_voxel_cursor() -> void:
 	_voxel_cursor.visible = true
 
 func _handle_left_click() -> void:
+	_attack_anim_timer = 0.28
 	if _world_node == null or not _world_node.has_method("send_command_json") or _camera == null:
 		return
 	var origin := _camera.global_position

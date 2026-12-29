@@ -181,13 +181,13 @@
             <button type="button" class="btn btn-primary btn-sm" id="btn-add-entity">+ 新增角色/生物</button>
           </div>
         </div>
-        <div tabindex="0" role="region" aria-label="角色与生物列表" class="table-wrapper">
+        <div tabindex="0" role="region" aria-label="角色与生物列表" class="table-wrapper entity-table-compact">
           <table class="data-table">
             <thead>
               <tr>
                 <th>精灵图</th>
                 <th>名称</th>
-                <th>分类 / 阵营</th>
+                <th>分类 / 阵营 / 渲染</th>
                 <th>生命 / 移速</th>
                 <th>AI 行为</th>
                 <th>操作</th>
@@ -195,6 +195,145 @@
             </thead>
             <tbody id="entities-tbody"></tbody>
           </table>
+        </div>
+
+        <!-- 3D Voxel Character Creation Studio -->
+        <div class="entity-studio-3d">
+          <div class="viewport-3d-card">
+            <div class="viewport-3d-head">
+              <strong id="ent3d-selected-title">Hero (player) · hero.glb</strong>
+              <div class="btn-group">
+                <button type="button" class="btn btn-ghost btn-sm" data-cam-preset="front">正视</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-cam-preset="side">侧视</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-cam-preset="back">背视</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-cam-preset="iso">等轴</button>
+                <button type="button" class="pill active" id="btn-ent3d-collision">碰撞盒</button>
+                <button type="button" class="pill" id="btn-ent3d-wireframe">线框</button>
+                <button type="button" class="pill" id="btn-ent3d-pip-toggle">对比概念图</button>
+              </div>
+            </div>
+            <div class="viewport-3d-canvas-wrap" id="ent3d-canvas-wrap">
+              <canvas id="ent3d-canvas"></canvas>
+              <div class="concept-pip" id="ent3d-pip" hidden>
+                <img id="ent3d-pip-img" alt="概念图对比">
+              </div>
+            </div>
+            <div class="viewport-3d-foot">
+              <div class="btn-group">
+                <button type="button" class="pill active" data-anim-mode="idle">待机</button>
+                <button type="button" class="pill" data-anim-mode="walk">行走</button>
+                <button type="button" class="pill" data-anim-mode="attack">攻击</button>
+                <button type="button" class="pill" data-anim-mode="hurt">受击</button>
+              </div>
+              <span class="muted" id="ent3d-viewport-stats">点击上方角色行加载 3D 模型</span>
+            </div>
+          </div>
+
+          <div class="pipeline-3d-card">
+            <div class="pipeline-steps" role="tablist" aria-label="3D 人物创作流水线">
+              <button type="button" role="tab" aria-selected="true" data-ent3d-step="ent3d-step-1">1. 概念图</button>
+              <button type="button" role="tab" aria-selected="false" data-ent3d-step="ent3d-step-2">2. 生成 3D</button>
+              <button type="button" role="tab" aria-selected="false" data-ent3d-step="ent3d-step-3">3. 标准化</button>
+              <button type="button" role="tab" aria-selected="false" data-ent3d-step="ent3d-step-4">4. 启用进游戏</button>
+            </div>
+
+            <!-- Step 1: CreateArt Concept -->
+            <div id="ent3d-step-1" class="step-panel">
+              <div class="concept-preview-row">
+                <img id="ent3d-concept-img" class="concept-thumb" alt="角色概念图">
+                <div class="concept-actions">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-ent3d-concept-enqueue">推送到 CreateArt 伴随队列</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-ent3d-concept-sync">拉取已采纳图</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-ent3d-concept-gen">网关直出概念图</button>
+                  <label class="btn btn-ghost btn-sm">
+                    上传 PNG
+                    <input type="file" id="ent3d-concept-upload" accept="image/png" hidden>
+                  </label>
+                </div>
+              </div>
+              <label class="step-field">
+                <span>3D 造型提示词（用于 CreateArt 概念图 & 外部 3D API）</span>
+                <textarea id="ent3d-concept-prompt" rows="3"></textarea>
+              </label>
+              <button type="button" class="btn btn-amber btn-sm" id="btn-ent3d-ai-design">让左侧 AI 设计体素蓝图造型</button>
+            </div>
+
+            <!-- Step 2: 3D Generation -->
+            <div id="ent3d-step-2" class="step-panel" hidden>
+              <label class="step-field">
+                <span>3D 生成引擎</span>
+                <select id="ent3d-provider" aria-label="选择 3D 生成引擎"></select>
+              </label>
+              <div id="ent3d-provider-hint" class="provider-hint-box" hidden></div>
+              <div id="ent3d-voxel-options" class="step-subbox">
+                <label class="step-field">
+                  <span>体素原型风格</span>
+                  <select id="ent3d-style">
+                    <option value="auto">自动匹配</option>
+                    <option value="humanoid_hero">人形主角 (带武器/披风)</option>
+                    <option value="companion_bot">同伴机器人</option>
+                    <option value="villager_npc">村庄 NPC</option>
+                    <option value="slime_cube">史莱姆方块</option>
+                    <option value="goblin_raider">哥布林掠夺者</option>
+                    <option value="stone_golem">巨石傀儡</option>
+                    <option value="quadruped_beast">四足生态生物</option>
+                  </select>
+                </label>
+                <label class="inline-check">
+                  <input type="checkbox" id="ent3d-use-concept-palette" checked>
+                  <span>从概念图/精灵图自动提取配色</span>
+                </label>
+              </div>
+              <button type="button" class="btn btn-primary" id="btn-ent3d-generate">一键生成 3D 体素形象</button>
+              <div id="ent3d-glb-dropzone" class="glb-dropzone">
+                <span>拖拽外部 .glb 到此处，或</span>
+                <label class="btn btn-ghost btn-sm">
+                  选择 .glb 上传
+                  <input type="file" id="ent3d-glb-upload" accept=".glb,model/gltf-binary" hidden>
+                </label>
+              </div>
+            </div>
+
+            <!-- Step 3: Blender Normalize -->
+            <div id="ent3d-step-3" class="step-panel" hidden>
+              <div class="form-grid-2">
+                <label class="step-field">
+                  <span>目标身高 (m)</span>
+                  <input type="number" id="ent3d-norm-height" step="0.1" min="0.2" value="1.8">
+                </label>
+                <label class="step-field">
+                  <span>朝向旋转 (°)</span>
+                  <select id="ent3d-norm-yaw">
+                    <option value="0">0° (默认)</option>
+                    <option value="90">90°</option>
+                    <option value="180">180°</option>
+                    <option value="-90">-90°</option>
+                  </select>
+                </label>
+                <label class="step-field">
+                  <span>面数上限 (Tris)</span>
+                  <select id="ent3d-norm-tris">
+                    <option value="0">不限</option>
+                    <option value="1500">1500 (轻量)</option>
+                    <option value="3000" selected>3000 (标准)</option>
+                    <option value="8000">8000 (高精度)</option>
+                  </select>
+                </label>
+              </div>
+              <button type="button" class="btn btn-primary" id="btn-ent3d-normalize">用 Blender 标准化居中与缩放</button>
+            </div>
+
+            <!-- Step 4: Activate in Game -->
+            <div id="ent3d-step-4" class="step-panel" hidden>
+              <p class="muted">当前绑定模型：<strong id="ent3d-activate-slug">hero.glb</strong></p>
+              <div class="visual-mode-radios">
+                <label><input type="radio" name="ent3d-visual-mode" value="voxel_model" checked> 3D 体素模型 (voxel_model)</label>
+                <label><input type="radio" name="ent3d-visual-mode" value="model_3d"> 3D 通用网格 (model_3d)</label>
+                <label><input type="radio" name="ent3d-visual-mode" value="sprite_2d"> 2D 像素精灵 (sprite_2d 回退)</label>
+              </div>
+              <button type="button" class="btn btn-sage" id="btn-ent3d-activate">保存并通知 Godot 重导素材</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -499,6 +638,15 @@
           </select>
         </label>
         <label><span>精灵图名称</span><input type="text" id="edit-ent-sprite" required></label>
+        <label>
+          <span>渲染模式</span>
+          <select id="edit-ent-visual">
+            <option value="voxel_model">3D 体素模型 (voxel_model)</option>
+            <option value="model_3d">3D 通用网格 (model_3d)</option>
+            <option value="sprite_2d">2D 像素精灵 (sprite_2d)</option>
+          </select>
+        </label>
+        <label><span>3D 模型名 (model)</span><input type="text" id="edit-ent-model" placeholder="hero"></label>
         <label><span>最大生命</span><input type="number" id="edit-ent-hp" step="1" min="1" required></label>
         <label><span>移动速度</span><input type="number" id="edit-ent-speed" step="0.1" min="0" required></label>
         <label><span>碰撞宽 / 高</span>

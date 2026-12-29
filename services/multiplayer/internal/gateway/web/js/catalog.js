@@ -34,6 +34,7 @@ export async function loadCatalog() {
     renderItems();
     renderRecipes();
     renderEntities();
+    hooks.renderSelectedEntity3D?.();
     hooks.renderBiomes?.();
     hooks.renderMapPreset();
     hooks.renderStructureEditor();
@@ -236,6 +237,9 @@ export function renderEntities() {
   state.catalog.entities.forEach((ent, idx) => {
     if (cats && !cats.includes(ent.category)) return;
     const tr = document.createElement("tr");
+    if (ent.key === state.selectedEntityKey) tr.classList.add("selected-row");
+    tr.style.cursor = "pointer";
+    tr.addEventListener("click", () => hooks.selectEntity3D?.(ent.key));
 
     const tdSpr = document.createElement("td");
     if (ent.sprite) {
@@ -255,7 +259,9 @@ export function renderEntities() {
     tr.appendChild(tdName);
 
     const tdCat = document.createElement("td");
-    tdCat.textContent = `${ent.category || "creature"} · ${ent.faction || "passive"}`;
+    const vt = ent.visual_type || "sprite_2d";
+    const vtLabel = vt === "voxel_model" ? "3D 体素" : vt === "model_3d" ? "3D 模型" : "2D 精灵";
+    tdCat.textContent = `${ent.category || "creature"} · ${ent.faction || "passive"} · ${vtLabel}`;
     tr.appendChild(tdCat);
 
     const tdStats = document.createElement("td");
@@ -273,13 +279,13 @@ export function renderEntities() {
     btnEdit.type = "button";
     btnEdit.className = "btn btn-ghost btn-sm";
     btnEdit.textContent = "编辑属性";
-    btnEdit.addEventListener("click", () => openEntityDialog(idx));
+    btnEdit.addEventListener("click", (e) => { e.stopPropagation(); openEntityDialog(idx); });
 
     const btnSpr = document.createElement("button");
     btnSpr.type = "button";
-    btnSpr.className = "btn btn-amber btn-sm";
-    btnSpr.textContent = "画精灵图";
-    btnSpr.addEventListener("click", () => hooks.openSpriteDialog(ent.sprite || ent.key));
+    btnSpr.className = "btn btn-ghost btn-sm";
+    btnSpr.textContent = "2D 精灵";
+    btnSpr.addEventListener("click", (e) => { e.stopPropagation(); hooks.openSpriteDialog(ent.sprite || ent.key); });
 
     wrap.appendChild(btnEdit);
     wrap.appendChild(btnSpr);
@@ -320,6 +326,8 @@ function openEntityDialog(idx) {
   el("edit-ent-faction").value = ent.faction || "hostile";
   el("edit-ent-ai").value = ent.ai_profile || "chase_melee";
   el("edit-ent-sprite").value = ent.sprite || "";
+  if (el("edit-ent-visual")) el("edit-ent-visual").value = ent.visual_type || "voxel_model";
+  if (el("edit-ent-model")) el("edit-ent-model").value = ent.model || ent.sprite || ent.key || "";
   el("edit-ent-hp").value = String(ent.max_hp ?? 40);
   el("edit-ent-speed").value = String(ent.move_speed ?? 3.5);
   el("edit-ent-width").value = String(ent.width ?? 0.6);
@@ -432,9 +440,10 @@ function initEntityForm() {
       name: el("edit-ent-name").value.trim(),
       category: el("edit-ent-category").value,
       faction: el("edit-ent-faction").value,
-      visual_type: "sprite_2d",
+      visual_type: el("edit-ent-visual")?.value || prev.visual_type || "voxel_model",
       ai_profile: el("edit-ent-ai").value,
       sprite: el("edit-ent-sprite").value.trim(),
+      model: el("edit-ent-model")?.value.trim() || prev.model || el("edit-ent-sprite").value.trim(),
       max_hp: parseFloat(el("edit-ent-hp").value) || 40,
       move_speed: parseFloat(el("edit-ent-speed").value) || 3.0,
       width: parseFloat(el("edit-ent-width").value) || 0.6,
@@ -469,6 +478,7 @@ function initEntityForm() {
 
 export function initCatalog() {
   hooks.loadCatalog = loadCatalog;
+  hooks.renderEntities = renderEntities;
   hooks.renderMapSelectors = renderMapSelectors;
   hooks.renderBlocks = renderBlocks;
 

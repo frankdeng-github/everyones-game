@@ -663,6 +663,9 @@ impl IntegratedServer {
             })
             .unwrap_or_default();
 
+        let player_def = self.registry.entity_by_id("player");
+        let companion_def = self.registry.entity_by_id("pixel_companion");
+
         WorldSnapshot {
             dimension: self.active_dimension.as_str().to_string(),
             active_map: self
@@ -674,7 +677,21 @@ impl IntegratedServer {
             player_hp: self.player_hp,
             player_max_hp: self.player_max_hp,
             player_dead: self.player_hp <= 0.0,
-            player_sprite: "hero".to_string(),
+            player_sprite: player_def
+                .map(|d| d.resolved_sprite().to_string())
+                .unwrap_or_else(|| "hero".to_string()),
+            player_visual_type: player_def
+                .map(|d| d.visual_type.as_str().to_string())
+                .unwrap_or_else(|| "sprite_2d".to_string()),
+            player_model: player_def
+                .map(|d| d.resolved_model().to_string())
+                .unwrap_or_else(|| "hero".to_string()),
+            companion_visual_type: companion_def
+                .map(|d| d.visual_type.as_str().to_string())
+                .unwrap_or_else(|| "sprite_2d".to_string()),
+            companion_model: companion_def
+                .map(|d| d.resolved_model().to_string())
+                .unwrap_or_else(|| "companion".to_string()),
             selected_hotbar: self.selected_hotbar,
             hotbar,
             inventory,

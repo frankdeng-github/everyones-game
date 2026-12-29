@@ -90,9 +90,7 @@ def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
 
     for ent in entities:
         spr = ent.get("sprite")
-        if not spr:
-            continue
-        if spr not in expected:
+        if spr and spr not in expected:
             expected[spr] = {
                 "id": spr,
                 "name": ent.get("name", spr),
@@ -102,6 +100,20 @@ def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
                 "target_path": f"assets/sprites/{spr}.png",
                 "target_size": [16, 24],
             }
+        model_slug = str(ent.get("model") or spr or ent.get("key") or "").strip()
+        if model_slug:
+            cid = f"concept_{model_slug}"
+            if cid not in expected:
+                expected[cid] = {
+                    "id": cid,
+                    "name": ent.get("name", model_slug),
+                    "kind": "entity_concept",
+                    "section": "concepts",
+                    "group": "eg_entity_concepts",
+                    "target_path": f"assets/concepts/entities/{model_slug}.png",
+                    "target_size": [512, 512],
+                    "custom_prompt": (ent.get("art_prompt") or "").strip(),
+                }
 
     for item in items:
         if item.get("place_block") is not None:
@@ -127,7 +139,7 @@ def scan_assets(root: Path, create_art_url: str | None = None) -> dict[str, Any]
     manifest = load_manifest(root)
     by_section = {
         sec: {entry["name"]: entry for entry in manifest.get(sec, [])}
-        for sec in ("textures", "sprites", "icons")
+        for sec in ("textures", "sprites", "icons", "concepts")
     }
 
     items: list[dict[str, Any]] = []
@@ -186,6 +198,14 @@ def build_prompt(item: dict[str, Any]) -> str:
             f"HD-2D pixel art character sprite for '{name}' ({item['id']}), "
             "16x24 proportions, front-facing idle pose, crisp pixel grid, solid flat background, no text."
         )
+    if kind == "entity_concept":
+        custom = (item.get("custom_prompt") or "").strip()
+        if custom:
+            return custom
+        return (
+            f"Voxel / blocky low-poly 3D character turnaround concept sheet for '{name}' ({item['id']}), "
+            "front and 3/4 view, neutral A-pose, crisp blocky proportions, clean solid background, no text."
+        )
     return (
         f"HD-2D pixel art 16x16 inventory item icon for '{name}' ({item['id']}), "
         "centered silhouette, crisp pixel grid, solid flat background, no text."
@@ -225,6 +245,7 @@ def enqueue_assets(
     asset_ids: list[str] | None = None,
     include_placeholders: bool = False,
     job_name: str = "everyones-game-missing-art",
+    prompt_overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     scan = scan_assets(root)
     selected: list[dict[str, Any]] = []
@@ -241,13 +262,14 @@ def enqueue_assets(
     output_dir.mkdir(parents=True, exist_ok=True)
     refs = _reference_files(root)
 
+    overrides = prompt_overrides or {}
     tasks = [
         {
             "id": item["id"],
             "assetId": item["id"],
             "kind": item["kind"],
             "group": item["group"],
-            "prompt": build_prompt(item),
+            "prompt": overrides.get(item["id"]) or build_prompt(item),
             "targetPath": item["target_path"],
             "targetSize": item["target_size"],
         }
@@ -327,6 +349,17 @@ def _edge_flood_fill_transparent(img: Image.Image, tolerance: int = 24) -> Image
 
 def postprocess_image(raw_bytes: bytes, raw_out: Path, target_path: Path, kind: str, target_size: list[int], root: Path) -> None:
     atomic_write_bytes(raw_out, raw_bytes)
+
+    if kind == "entity_concept":
+        with Image.open(raw_out) as img:
+            processed = img.convert("RGBA")
+            tw, th = int(target_size[0]), int(target_size[1])
+            if processed.width > tw or processed.height > th:
+                processed.thumbnail((tw, th), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            processed.save(buf, format="PNG")
+            atomic_write_bytes(target_path, buf.getvalue())
+        return
 
     pixelfixer = find_pixelfixer(root)
     working_path = raw_out
@@ -470,6 +503,8 @@ def main(argv: list[str] | None = None) -> int:
     p_enq.add_argument("--asset-ids", default="")
     p_enq.add_argument("--include-placeholders", action="store_true")
     p_enq.add_argument("--job-name", default="everyones-game-missing-art")
+    p_enq.add_argument("--prompt", default=None)
+    p_enq.add_argument("--prompts-json", default=None)
 
     p_sync = sub.add_parser("sync")
     p_sync.add_argument("--root", type=Path, default=ROOT)
@@ -490,7 +525,14 @@ def main(argv: list[str] | None = None) -> int:
             result = scan_assets(args.root, args.create_art_url)
         elif args.command == "enqueue":
             ids = [x.strip() for x in args.asset_ids.split(",") if x.strip()] or None
-            result = enqueue_assets(args.root, args.create_art_url, ids, args.include_placeholders, args.job_name)
+            overrides: dict[str, str] = {}
+            if args.prompts_json:
+                parsed_p = json.loads(args.prompts_json)
+                if isinstance(parsed_p, dict):
+                    overrides.update({str(k): str(v) for k, v in parsed_p.items() if v})
+            if args.prompt and ids and len(ids) == 1:
+                overrides[ids[0]] = args.prompt
+            result = enqueue_assets(args.root, args.create_art_url, ids, args.include_placeholders, args.job_name, overrides)
         elif args.command == "sync":
             result = sync_from_create_art(args.root, args.create_art_url, args.job_id, args.allow_unapproved)
         else:

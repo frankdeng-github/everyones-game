@@ -245,3 +245,37 @@ def test_sync_rejects_invalid_candidate_version(tmp_path: Path, monkeypatch: pyt
             create_art_bridge.sync_from_create_art(repo, url, job_id="job-1")
     finally:
         server.shutdown()
+
+
+def test_entity_concept_scan_enqueue_override_and_highres_postprocess(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+
+    scan = create_art_bridge.scan_assets(repo)
+    by_id = {item["id"]: item for item in scan["items"]}
+    assert "concept_hero" in by_id
+    assert by_id["concept_hero"]["kind"] == "entity_concept"
+    assert by_id["concept_hero"]["target_path"] == "assets/concepts/entities/hero.png"
+
+    state = _MockCreateArtState()
+    state.candidate_png = _make_png_bytes((512, 512))
+    server, url = _start_mock_server(state)
+    try:
+        enq = create_art_bridge.enqueue_assets(
+            repo,
+            url,
+            asset_ids=["concept_hero"],
+            prompt_overrides={"concept_hero": "custom voxel hero turnaround"},
+        )
+        assert enq["ok"] is True
+        assert state.enqueued_payloads[0]["tasks"][0]["prompt"] == "custom voxel hero turnaround"
+
+        gen = create_art_bridge.generate_single(repo, url, asset_id="concept_hero")
+        assert gen["ok"] is True
+    finally:
+        server.shutdown()
+
+    concept_file = repo / "assets" / "concepts" / "entities" / "hero.png"
+    assert concept_file.is_file()
+    with Image.open(concept_file) as img:
+        assert img.size == (512, 512)

@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "tools" / "mcp"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -19,7 +21,9 @@ class TestEveryonesGameMcp(unittest.TestCase):
         self.assertIsNotNone(resp)
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 22)
+        self.assertEqual(len(tools), 24)
+        self.assertIn("entity_get_3d_status", names)
+        self.assertIn("entity_generate_3d_voxel", names)
         expected = {
             "eg_get_catalog",
             "eg_upsert_block",
@@ -34,6 +38,8 @@ class TestEveryonesGameMcp(unittest.TestCase):
             "art_enqueue_create_art",
             "art_sync_create_art",
             "art_generate_via_gateway",
+            "entity_get_3d_status",
+            "entity_generate_3d_voxel",
             "godot_get_status",
             "godot_get_scene_tree",
             "godot_get_runtime_errors",

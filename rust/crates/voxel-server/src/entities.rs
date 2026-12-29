@@ -280,6 +280,8 @@ impl EntityManager {
                     category: format!("{:?}", def.resolved_category()).to_lowercase(),
                     faction: format!("{:?}", def.resolved_faction()).to_lowercase(),
                     sprite: def.resolved_sprite().to_string(),
+                    visual_type: def.visual_type.as_str().to_string(),
+                    model: def.resolved_model().to_string(),
                     x: e.pos[0],
                     y: e.pos[1],
                     z: e.pos[2],
