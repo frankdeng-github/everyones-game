@@ -89,3 +89,10 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 - **M3 (AI Dock & SSE Streaming)**: `StudioApiClient` SSE streaming (`/api/v1/projects/{id}/ai/chat/stream`), snapshots/restore, and `AiDockPanel`.
 - **M4 (Trigger Graph, Rhai & Dynamic Runtime HUD)**: `GraphEditorPanel` with DAG validation, Rhai script validation, and `RuntimeHudAndMenus` dynamic container slots.
 - **M5 (Export & Multiplayer Control Plane)**: `StudioExportDialog` (`game_data` / `pck` export), `services/multiplayer/` Go stdlib-only lobby/node registry/signed join tickets, and `godot/runtime/multiplayer_client.gd`.
+
+---
+
+## 7. 3D Model Blueprint UV, 4-View Inspection & CC0 Asset Library
+- **Pixel-Textured Voxel Blueprints**: `tools/assets/blender_voxel_builder.py` and pure-Python `entity_3d_pipeline.py` support `textures` maps, per-box/per-face `texture`, `uv` `[u0, v0, u1, v1]`, and `uv_pixels` `[px, py, pw, ph]` with nearest-neighbor (`9728`) glTF samplers.
+- **Zero-GPU 4-View Inspection (`tools/assets/model_inspector.py`)**: Every generated or normalized `.glb` can be audited for structural defects (`floating_part`, `not_grounded`, `bounds_exceeded`, `off_center_xz`, `triangle_budget_exceeded`, `asymmetry_warning`, `missing_texture_file`, `invalid_uv`) and rendered to a 4-view (`FRONT +Z`, `RIGHT +X`, `BACK -Z`, `ISO 45`) `.sheet.png` contact sheet.
+- **CC0 Asset Library (`tools/assets/cc0_asset_library.py`)**: Searches and imports CC0 3D models and textures from Poly Haven, ambientCG, Kenney, and local catalogs, normalizing 3D models into `assets/models/entities/` or `assets/models/props/` and recording attribution in `assets/CC0_ATTRIBUTION.md`.

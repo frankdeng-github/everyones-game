@@ -195,3 +195,138 @@ def test_project_flag_sandboxes_3d_pipeline(tmp_path: Path, capsys: pytest.Captu
     assert updated_ent["model"] == "slime_king"
     assert not (repo / "assets" / "models" / "entities" / "slime_king.glb").exists()
     assert not (repo / "assets" / "manifest.json").exists()
+
+
+def test_blueprint_pixel_uv_pure_python_and_blender(tmp_path: Path) -> None:
+    import model_inspector
+
+    repo = _copy_repo_skeleton(tmp_path)
+    tex_path = repo / "assets" / "textures" / "hero_skin.png"
+    tex_path.parent.mkdir(parents=True, exist_ok=True)
+    img = Image.new("RGBA", (16, 16), (255, 0, 0, 255))
+    for y in range(8, 16):
+        for x in range(16):
+            img.putpixel((x, y), (0, 255, 0, 255))
+    img.save(tex_path)
+
+    bp = {
+        "archetype": "custom",
+        "height": 1.0,
+        "textures": {"skin": "assets/textures/hero_skin.png"},
+        "parts": [
+            {
+                "name": "Body",
+                "pivot": [0.0, 0.5, 0.0],
+                "boxes": [
+                    {
+                        "center": [0.0, 0.5, 0.0],
+                        "size": [0.6, 1.0, 0.6],
+                        "textures": {
+                            "front": {"texture": "skin", "uv_pixels": [0, 0, 16, 8]},
+                            "all": "skin",
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+
+    out_glb = repo / "assets" / "models" / "entities" / "uv_py.glb"
+    stats = entity_3d_pipeline.build_glb_pure_python(bp, out_glb, texture_root=repo)
+    assert stats["ok"] is True
+    gltf = _parse_glb_json(out_glb)
+    assert gltf["samplers"][0]["magFilter"] == 9728
+    assert len(gltf["images"]) == 1
+    assert len(gltf["textures"]) == 1
+    assert "TEXCOORD_0" in gltf["meshes"][0]["primitives"][0]["attributes"]
+
+    sheet_path = tmp_path / "uv_py_sheet.png"
+    rep = model_inspector.inspect_model(
+        out_glb,
+        blueprint_data=bp,
+        texture_root=repo,
+        out_sheet_path=sheet_path,
+        require_symmetry=False,
+    )
+    assert rep["passed"] is True
+    assert sheet_path.is_file()
+    with Image.open(sheet_path) as sh:
+        assert sh.size == (512, 560)
+        # Check non-background pixels in all 4 viewports
+        for qx, qy in ((128, 48 + 128), (384, 48 + 128), (128, 48 + 384), (384, 48 + 384)):
+            px = sh.getpixel((qx, qy))
+            assert px != (28, 32, 42)
+
+    if shutil.which("blender"):
+        bp_file = tmp_path / "bp.json"
+        bp_file.write_text(json.dumps(bp), encoding="utf-8")
+        bl_glb = repo / "assets" / "models" / "entities" / "uv_bl.glb"
+        bl_stats = entity_3d_pipeline._run_blender(["build", str(bp_file), str(bl_glb), str(repo)])
+        assert bl_stats["ok"] is True
+        bl_gltf = _parse_glb_json(bl_glb)
+        assert len(bl_gltf.get("textures", [])) >= 1
+
+
+def test_blueprint_texture_path_traversal_rejected(tmp_path: Path) -> None:
+    bp = {
+        "parts": [
+            {
+                "name": "Body",
+                "pivot": [0.0, 0.5, 0.0],
+                "boxes": [{"center": [0.0, 0.5, 0.0], "size": [0.5, 1.0, 0.5], "texture": "../escape.png"}],
+            }
+        ]
+    }
+    with pytest.raises(ValueError):
+        entity_3d_pipeline.build_glb_pure_python(bp, tmp_path / "bad.glb", texture_root=tmp_path)
+
+
+def test_model_inspector_audit_defects(tmp_path: Path) -> None:
+    import model_inspector
+
+    # 1. Clean humanoid passes
+    bp_ok = entity_3d_pipeline.build_voxel_blueprint("player", "player", 1.8)
+    ok_glb = tmp_path / "ok.glb"
+    entity_3d_pipeline.build_glb_pure_python(bp_ok, ok_glb)
+    res_ok = model_inspector.audit_model_geometry(ok_glb, bp_ok, expected_width=0.6, expected_height=1.8)
+    assert res_ok["passed"] is True
+
+    # 2. Floating part + not grounded + bounds exceeded + symmetry warning
+    bp_bad = {
+        "height": 1.8,
+        "parts": [
+            {"name": "Torso", "pivot": [0.0, 1.0, 0.0], "boxes": [{"center": [0.0, 1.0, 0.0], "size": [0.5, 0.6, 0.3], "color": "#CCCCCC"}]},
+            {"name": "Head", "pivot": [0.0, 3.0, 0.0], "boxes": [{"center": [0.0, 3.0, 0.0], "size": [0.4, 0.4, 0.4], "color": "#CCCCCC"}]},
+            {"name": "ArmL", "pivot": [0.3, 1.2, 0.0], "boxes": [{"center": [0.3, 1.0, 0.0], "size": [0.15, 0.5, 0.15], "color": "#CCCCCC"}]},
+        ],
+    }
+    bad_glb = tmp_path / "bad.glb"
+    entity_3d_pipeline.build_glb_pure_python(bp_bad, bad_glb)
+    res_bad = model_inspector.audit_model_geometry(bad_glb, bp_bad, expected_width=0.6, expected_height=1.8, max_triangles=10)
+    codes = {d["code"] for d in res_bad["defects"]}
+    assert res_bad["passed"] is False
+    assert "floating_part" in codes
+    assert "not_grounded" in codes
+    assert "triangle_budget_exceeded" in codes
+    assert "asymmetry_warning" in codes
+
+
+def test_normalize_prop_model(tmp_path: Path) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    src_glb = tmp_path / "crate.glb"
+    entity_3d_pipeline.build_glb_pure_python(
+        {"parts": [{"name": "Crate", "pivot": [0.0, 0.5, 0.0], "boxes": [{"center": [0.0, 0.5, 0.0], "size": [1.0, 1.0, 1.0], "color": "#8B5A2B"}]}]},
+        src_glb,
+    )
+    res = entity_3d_pipeline.normalize_prop_model(
+        repo,
+        prop_slug="wooden_crate",
+        input_path=src_glb,
+        target_height=0.9,
+        target_tris=500,
+    )
+    assert res["ok"] is True
+    assert (repo / "assets" / "models" / "props" / "wooden_crate.glb").is_file()
+    assert (repo / "assets" / "models" / "props" / "wooden_crate.sheet.png").is_file()
+    manifest = json.loads((repo / "assets" / "manifest.json").read_text(encoding="utf-8"))
+    assert any(m["name"] == "wooden_crate" and m["style"] == "prop_3d" for m in manifest["models"])

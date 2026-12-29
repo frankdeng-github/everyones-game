@@ -24,7 +24,7 @@ class TestProjectMcpSandbox(unittest.TestCase):
     def test_project_isolation_and_tools_list(self) -> None:
         mcp.configure_project(None)
         resp_legacy = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
-        self.assertEqual(len(resp_legacy["result"]["tools"]), 24)
+        self.assertEqual(len(resp_legacy["result"]["tools"]), 28)
 
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "proj"
@@ -37,7 +37,7 @@ class TestProjectMcpSandbox(unittest.TestCase):
             self.assertIn("project_get_manifest", names)
             self.assertIn("project_validate", names)
             self.assertIn("godot_reload_project", names)
-            self.assertGreater(len(names), 24)
+            self.assertGreater(len(names), 28)
 
             res = mcp.dispatch_tool("eg_upsert_item", {"key": "sandbox_gem", "name": "Sandbox Gem"})
             self.assertTrue(res["ok"], msg=res)
@@ -172,6 +172,40 @@ class TestProjectMcpSandbox(unittest.TestCase):
             self.assertIn(str(REPO_ROOT / "scripts" / "export_project.py"), cmd)
             self.assertIn("--smoke-test", cmd)
             self.assertIn(out_dir, cmd)
+
+    def test_mcp_blueprint_build_and_inspect_returns_image_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            (proj / "entities").mkdir(parents=True)
+            (proj / "entities" / "slime_king.json").write_text(
+                json.dumps({"key": "slime_king", "name": "Slime King", "model": "slime_king", "height": 1.0, "width": 0.9}),
+                encoding="utf-8",
+            )
+            mcp.configure_project(proj)
+            bp = {
+                "archetype": "slime_cube",
+                "height": 1.0,
+                "parts": [{"name": "Torso", "pivot": [0.0, 0.5, 0.0], "boxes": [{"center": [0.0, 0.5, 0.0], "size": [0.8, 0.9, 0.8], "color": "#55CC66"}]}],
+            }
+            resp = mcp.handle_rpc_request({
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "entity_upsert_blueprint_and_build",
+                    "arguments": {"entity_key": "slime_king", "blueprint": bp, "use_blender": False, "include_image": True},
+                },
+            })
+            self.assertFalse(resp["result"]["isError"])
+            content = resp["result"]["content"]
+            self.assertEqual(len(content), 2)
+            self.assertEqual(content[0]["type"], "text")
+            body = json.loads(content[0]["text"])
+            self.assertTrue(body["ok"])
+            self.assertTrue(body["inspection"]["passed"])
+            self.assertEqual(content[1]["type"], "image")
+            self.assertEqual(content[1]["mimeType"], "image/png")
+            self.assertTrue(len(content[1]["data"]) > 100)
 
 
 if __name__ == "__main__":
