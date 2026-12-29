@@ -116,6 +116,8 @@ func _handle_request(req: Dictionary) -> Dictionary:
 			return _op_save_scene()
 		"reimport":
 			return _op_reimport(args)
+		"reload_project":
+			return _op_reload_project(args)
 		"screenshot":
 			return _op_screenshot(args)
 		"errors":
@@ -190,6 +192,15 @@ func _op_reimport(args: Dictionary) -> Dictionary:
 		return {"ok": true, "reimported": packed.size()}
 	fs.scan()
 	return {"ok": true, "scanned": true}
+
+
+func _op_reload_project(args: Dictionary) -> Dictionary:
+	var ei: EditorInterface = get_editor_interface()
+	var fs: EditorFileSystem = ei.get_resource_filesystem()
+	if fs != null:
+		fs.scan()
+	var root: Node = ei.get_edited_scene_root()
+	return BridgeOps.reload_project_on_root(root, args)
 
 
 func _op_screenshot(args: Dictionary) -> Dictionary:

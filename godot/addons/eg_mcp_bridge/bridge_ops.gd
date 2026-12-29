@@ -115,3 +115,24 @@ static func delete_node_from_root(root: Node, args: Dictionary) -> Dictionary:
 	target.get_parent().remove_child(target)
 	target.queue_free()
 	return {"ok": true, "deleted": node_path}
+
+
+static func reload_project_on_root(root: Node, args: Dictionary) -> Dictionary:
+	var project_path: String = str(args.get("project_path", ""))
+	var reloaded_world: bool = false
+	if root != null:
+		var world: Node = null
+		if root.has_method("init_project") or root.name == "OurWorld":
+			world = root
+		else:
+			world = root.find_child("OurWorld", true, false)
+		if world != null and world.has_method("init_project"):
+			if not project_path.is_empty():
+				world.call("init_project", project_path)
+			reloaded_world = true
+	return {
+		"ok": true,
+		"op": "reload_project",
+		"project_path": project_path,
+		"reloaded_world": reloaded_world,
+	}
