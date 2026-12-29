@@ -518,7 +518,7 @@ func TestBuildAICommandMCPConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd, _ := buildAICommand(context.Background(), "claude", "claude", workdir, "acceptEdits", "", "sys", "hello")
+	cmd, _ := buildAICommand(context.Background(), "claude", "claude", workdir, "workspace-write", "", "", "", "sys", "hello")
 	foundMCP := false
 	for i := 0; i < len(cmd.Args)-1; i++ {
 		if cmd.Args[i] == "--mcp-config" && cmd.Args[i+1] == mcpPath {
@@ -533,5 +533,201 @@ func TestBuildAICommandMCPConfig(t *testing.T) {
 		if env == "STUDIO_EXTERNAL_MCP_DISABLED=1" {
 			t.Fatalf("did not expect STUDIO_EXTERNAL_MCP_DISABLED=1 in env")
 		}
+	}
+}
+
+func TestParseAgyModelsOutput(t *testing.T) {
+	raw := "\nFetching available models...\ngemini-4-neon-high\tGemini Neon (High)\nclaude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n"
+	models := parseAgyModelsOutput(raw)
+	if len(models) != 2 {
+		t.Fatalf("expected 2 models, got %d: %+v", len(models), models)
+	}
+	if models[0].ID != "gemini-4-neon-high" || models[0].Label != "Gemini Neon (High)" {
+		t.Fatalf("unexpected first model: %+v", models[0])
+	}
+	if models[1].ID != "claude-opus-5-5-medium" || models[1].Label != "Claude Opus 5.5 (Medium)" {
+		t.Fatalf("unexpected second model: %+v", models[1])
+	}
+}
+
+func TestWorkbenchRuntimeOverridesAndRefresh(t *testing.T) {
+	t.Setenv("EG_SKIP_MODEL_PROBE", "1")
+	root := t.TempDir()
+	stateDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: stateDir}, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	body := `{"enabled":false,"default_model":"gpt-5-codex","permission_profile":"read-only"}`
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/workbench/runtimes/codex", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT runtime failed: %v, %v", err, resp)
+	}
+	_ = resp.Body.Close()
+
+	getResp, err := http.Get(ts.URL + "/api/v1/workbench/runtimes")
+	if err != nil || getResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET runtimes failed: %v, %v", err, getResp)
+	}
+	defer getResp.Body.Close()
+	var parsed struct {
+		Runtimes []aiRuntimeInfo `json:"runtimes"`
+	}
+	if err := json.NewDecoder(getResp.Body).Decode(&parsed); err != nil {
+		t.Fatal(err)
+	}
+	var codexRT *aiRuntimeInfo
+	for i := range parsed.Runtimes {
+		if parsed.Runtimes[i].ID == "codex" {
+			codexRT = &parsed.Runtimes[i]
+			break
+		}
+	}
+	if codexRT == nil || codexRT.Enabled || codexRT.DefaultModel != "gpt-5-codex" || codexRT.PermissionProfile != "read-only" {
+		t.Fatalf("unexpected codex runtime after override: %+v", codexRT)
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "runtimes.json")); err != nil {
+		t.Fatalf("expected runtimes.json persisted: %v", err)
+	}
+}
+
+func TestBuildAICommandProfilesAndMCP(t *testing.T) {
+	workdir := t.TempDir()
+	cmdAgy, _ := buildAICommand(context.Background(), "antigravity", "agy", workdir, "full-access", "gemini-4-neon-high", "", "conv-1", "sys", "hi")
+	joinedAgy := strings.Join(cmdAgy.Args, " ")
+	if !strings.Contains(joinedAgy, "--dangerously-skip-permissions") || !strings.Contains(joinedAgy, "--resume conv-1") || !strings.Contains(joinedAgy, "--model gemini-4-neon-high") {
+		t.Fatalf("unexpected agy args: %v", cmdAgy.Args)
+	}
+
+	cmdCodex, stdinCodex := buildAICommand(context.Background(), "codex", "codex", workdir, "read-only", "o3", "/tmp/codex-home", "", "sys", "hi")
+	joinedCodex := strings.Join(cmdCodex.Args, " ")
+	if !strings.Contains(joinedCodex, "-s read-only") || !strings.Contains(joinedCodex, "-m o3") || !strings.Contains(stdinCodex, "sys") {
+		t.Fatalf("unexpected codex args/stdin: %v / %q", cmdCodex.Args, stdinCodex)
+	}
+}
+
+func TestAIStreamParsersExtended(t *testing.T) {
+	agyP := &antigravityStreamParser{}
+	evs := agyP.handleLine(`{"event":"step_update","step_update":{"step_index":2,"step_type":"run_command","tool_name":"run_command","state":"RUNNING","tool_info":{"parameters":{"CommandLine":"ls -la"}}}}`)
+	if len(evs) != 1 || evs[0].Tool == nil || !strings.Contains(evs[0].Tool.Summary, "ls -la") {
+		t.Fatalf("expected agy tool_info summary, got %+v", evs)
+	}
+	deniedEvs := agyP.handleLine(`{"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"display_name":"Bash"}]}}`)
+	if len(deniedEvs) != 1 || deniedEvs[0].Type != "error" || !strings.Contains(deniedEvs[0].Error, "Bash") {
+		t.Fatalf("expected denied_actions error, got %+v", deniedEvs)
+	}
+
+	claudeP := &claudeStreamParser{}
+	_ = claudeP.handleLine(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.txt"}}]}}`)
+	resEvs := claudeP.handleLine(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok","is_error":false}]}}`)
+	if len(resEvs) != 1 || resEvs[0].Type != "tool_end" || resEvs[0].Tool.Status != "done" {
+		t.Fatalf("expected claude tool_end, got %+v", resEvs)
+	}
+
+	codexP := &codexStreamParser{}
+	d1 := codexP.handleLine(`{"type":"item.updated","item":{"id":"m1","type":"agent_message","text":"hel"}}`)
+	d2 := codexP.handleLine(`{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"hello"}}`)
+	if len(d1) != 1 || d1[0].Delta != "hel" || len(d2) != 1 || d2[0].Delta != "lo" {
+		t.Fatalf("expected incremental codex deltas, got %+v, %+v", d1, d2)
+	}
+}
+
+func TestWorkbenchSessionPersistenceAndDelete(t *testing.T) {
+	stateDir := t.TempDir()
+	svc1 := newWorkbenchAIService(stateDir)
+	svc1.mu.Lock()
+	svc1.sessions["wb-1"] = &aiSession{
+		ID:        "wb-1",
+		Title:     "Test Session",
+		Runtime:   "antigravity",
+		UpdatedAt: "2026-12-29T08:00:00Z",
+		Messages:  []aiMessage{{ID: "m1", Role: "user", Text: "hi"}},
+	}
+	svc1.saveSessionsToDiskLocked()
+	svc1.mu.Unlock()
+
+	srv := NewServer(config.Config{WorkbenchRoot: t.TempDir(), StateDir: stateDir}, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/api/v1/workbench/sessions")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET sessions failed: %v, %v", err, resp)
+	}
+	var list struct {
+		Sessions []aiSession `json:"sessions"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if len(list.Sessions) != 1 || list.Sessions[0].ID != "wb-1" {
+		t.Fatalf("expected persisted session wb-1, got %+v", list.Sessions)
+	}
+
+	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/v1/workbench/sessions/wb-1", nil)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil || delResp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE session failed: %v, %v", err, delResp)
+	}
+	_ = delResp.Body.Close()
+}
+
+func TestWorkbenchEmbeddedAppJSAIContract(t *testing.T) {
+	raw, err := workbenchFS.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(raw)
+	for _, required := range []string{`r.label`, `"text_delta"`, `"thinking_delta"`, `"tool_start"`, `"tool_end"`, `ev.delta`, `ev.error`} {
+		if !strings.Contains(js, required) {
+			t.Fatalf("web/app.js missing required AI contract token %q", required)
+		}
+	}
+	if strings.Contains(js, `ev.type === "delta"`) {
+		t.Fatalf("web/app.js regressed to legacy ev.type === \"delta\"")
+	}
+}
+
+func TestWorkbenchGodotReimportTCPBridge(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			buf := make([]byte, 256)
+			_, _ = c.Read(buf)
+			_, _ = c.Write([]byte("{\"ok\":true,\"scanned\":true}\n"))
+			_ = c.Close()
+		}
+	}()
+	t.Setenv("EG_GODOT_BRIDGE_ADDR", ln.Addr().String())
+
+	srv := NewServer(config.Config{WorkbenchRoot: t.TempDir()}, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Post(ts.URL+"/api/v1/workbench/godot/reimport", "application/json", nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 godot/reimport, got %v, %v", err, resp)
+	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if ok, _ := body["ok"].(bool); !ok {
+		t.Fatalf("expected ok=true in reimport response, got %v", body)
 	}
 }

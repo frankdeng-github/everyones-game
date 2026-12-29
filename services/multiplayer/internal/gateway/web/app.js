@@ -15,6 +15,7 @@
       preview_ready: false,
     },
     runtimes: [],
+    sessions: [],
     sessionId: "",
     sessionToken: "",
     playerName: "",
@@ -1469,7 +1470,15 @@
           ? `已连接 (${state.catalog.godot_bridge.mode || "editor"})`
           : "编辑器桥接未连接（可用无头回退）",
       },
-      ...state.runtimes.map((r) => ({ title: `AI 引擎：${r.name}`, ok: r.available, desc: r.available ? "已安装可用" : "未检测到 CLI" })),
+      ...state.runtimes.map((r) => ({
+        title: `AI 引擎：${r.label || r.id}`,
+        ok: !!r.available,
+        desc: r.available
+          ? `已就绪${r.version ? " · " + r.version : ""}`
+          : r.installed
+            ? "已禁用（可在 CLI 设置中启用）"
+            : "未检测到 CLI",
+      })),
     ];
     items.forEach((it) => {
       const card = document.createElement("div");
@@ -1484,35 +1493,505 @@
     });
   }
 
-  // AI Runtimes & Chat SSE
-  async function loadRuntimes() {
+  // Light-dismiss fallback for browsers without <dialog closedby="any">
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const isOutsideDialog = (e, dlg) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    document.querySelectorAll('dialog[closedby="any"]').forEach((dlg) => {
+      let pressedOutside = false;
+      dlg.addEventListener("pointerdown", (e) => {
+        pressedOutside = isOutsideDialog(e, dlg);
+      });
+      dlg.addEventListener("pointerup", (e) => {
+        if (pressedOutside && isOutsideDialog(e, dlg)) dlg.close();
+      });
+    });
+  }
+
+  // AI Runtimes, CLI Settings Modal & Chat SSE
+  function syncRuntimeControls() {
+    const rtId = el("select-runtime")?.value;
+    const rt = state.runtimes.find((r) => r.id === rtId);
+    const dl = el("runtime-models-list");
+    if (dl) {
+      dl.textContent = "";
+      if (rt && Array.isArray(rt.available_models)) {
+        rt.available_models.forEach((m) => {
+          const opt = document.createElement("option");
+          opt.value = m.id;
+          opt.textContent = m.label || m.id;
+          dl.appendChild(opt);
+        });
+      }
+    }
+    const modelInput = el("input-model");
+    if (modelInput && rt) {
+      modelInput.placeholder = rt.default_model ? `默认: ${rt.default_model}` : "默认模型（可下拉选）";
+    }
+    const permSel = el("select-permission");
+    if (permSel && rt && rt.permission_profile && !state.sessionId) {
+      permSel.value = rt.permission_profile;
+    }
+  }
+
+  async function loadRuntimes(forceRefresh = false) {
     try {
-      const res = await fetch("/api/v1/workbench/runtimes");
+      const url = forceRefresh ? "/api/v1/workbench/runtimes?refresh=1" : "/api/v1/workbench/runtimes";
+      const res = await fetch(url);
       if (!res.ok) return;
       const data = await res.json();
       state.runtimes = data.runtimes || [];
       const sel = el("select-runtime");
+      const prevVal = sel.value;
       sel.textContent = "";
       state.runtimes.forEach((r) => {
         const opt = document.createElement("option");
         opt.value = r.id;
-        opt.textContent = r.available ? r.name : `${r.name} (未安装)`;
+        const label = r.label || r.id;
+        if (r.available) {
+          opt.textContent = r.version ? `${label} · ${r.version}` : label;
+        } else if (r.installed) {
+          opt.textContent = `${label} (已禁用)`;
+          opt.disabled = true;
+        } else {
+          opt.textContent = `${label} (未安装)`;
+          opt.disabled = true;
+        }
         sel.appendChild(opt);
       });
+      const canKeepPrev = state.runtimes.some((r) => r.id === prevVal && r.available);
+      if (canKeepPrev) {
+        sel.value = prevVal;
+      } else if (data.default_runtime) {
+        sel.value = data.default_runtime;
+      }
+      syncRuntimeControls();
       renderEngineCards();
+      renderRuntimeModalCards();
     } catch { /* ignore */ }
   }
 
-  function appendMsg(role, text) {
+  el("select-runtime")?.addEventListener("change", syncRuntimeControls);
+
+  function renderRuntimeModalCards() {
+    const box = el("runtime-cards-list");
+    if (!box) return;
+    box.textContent = "";
+    state.runtimes.forEach((rt) => {
+      const card = document.createElement("div");
+      card.className = "runtime-card";
+
+      const head = document.createElement("div");
+      head.className = "runtime-card-head";
+      const left = document.createElement("div");
+      left.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
+      const title = document.createElement("strong");
+      title.textContent = rt.label || rt.id;
+      const badge = document.createElement("span");
+      badge.className = `art-badge ${rt.available ? "ok" : "warn"}`;
+      badge.textContent = rt.installed ? (rt.version || "已检测") : "未检测到";
+      const enableLbl = document.createElement("label");
+      enableLbl.style.cssText = "display:inline-flex;flex-direction:row;align-items:center;gap:4px;cursor:pointer;";
+      const enableCb = document.createElement("input");
+      enableCb.type = "checkbox";
+      enableCb.checked = rt.enabled !== false;
+      const enableTxt = document.createElement("span");
+      enableTxt.textContent = "启用此 CLI";
+      enableLbl.append(enableCb, enableTxt);
+      left.append(title, badge, enableLbl);
+
+      const dur = document.createElement("span");
+      dur.className = "muted";
+      dur.textContent = `${rt.probe_duration_ms || 0}ms`;
+      head.append(left, dur);
+
+      const execLbl = document.createElement("label");
+      execLbl.textContent = "可执行文件路径（留空则自动探测 PATH）";
+      const execInput = document.createElement("input");
+      execInput.type = "text";
+      execInput.value = rt.executable_path || "";
+      execInput.placeholder = rt.path || `自动探测 ${rt.id}`;
+      execLbl.appendChild(execInput);
+
+      const grid = document.createElement("div");
+      grid.className = "runtime-card-grid";
+
+      const cfgLbl = document.createElement("label");
+      cfgLbl.textContent = rt.id === "antigravity"
+        ? "自定义设置文件（--settings 路径，可选）"
+        : `独立账号目录（${rt.id === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"}）`;
+      const cfgInput = document.createElement("input");
+      cfgInput.type = "text";
+      cfgInput.value = rt.config_dir || "";
+      cfgInput.placeholder = "留空复用系统默认登录态";
+      cfgLbl.appendChild(cfgInput);
+
+      const modLbl = document.createElement("label");
+      modLbl.textContent = "默认模型（可选覆盖）";
+      const modInput = document.createElement("input");
+      modInput.type = "text";
+      modInput.value = rt.default_model || "";
+      modInput.placeholder = "留空用 CLI 默认模型";
+      if (rt.id === "antigravity") modInput.setAttribute("list", "runtime-models-list");
+      modLbl.appendChild(modInput);
+      grid.append(cfgLbl, modLbl);
+
+      const foot = document.createElement("div");
+      foot.className = "runtime-card-head";
+      const permSel = document.createElement("select");
+      [
+        ["workspace-write", "工作区编辑 (workspace-write)"],
+        ["read-only", "只读规划 (read-only)"],
+        ["full-access", "完全放行 (full-access)"],
+      ].forEach(([val, txt]) => {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = txt;
+        permSel.appendChild(o);
+      });
+      permSel.value = rt.permission_profile || "workspace-write";
+
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "btn btn-primary btn-sm";
+      saveBtn.textContent = "保存配置";
+      saveBtn.addEventListener("click", async () => {
+        saveBtn.disabled = true;
+        saveBtn.textContent = "保存中...";
+        try {
+          const res = await fetch(`/api/v1/workbench/runtimes/${encodeURIComponent(rt.id)}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              enabled: enableCb.checked,
+              executable_path: execInput.value.trim(),
+              config_dir: cfgInput.value.trim(),
+              default_model: modInput.value.trim(),
+              permission_profile: permSel.value,
+            }),
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            showToast(`保存失败：${err.error || res.status}`);
+          } else {
+            showToast(`已保存 ${rt.label || rt.id} 配置`);
+            await loadRuntimes(false);
+          }
+        } catch (err) {
+          showToast(`保存异常：${err.message}`);
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = "保存配置";
+        }
+      });
+      foot.append(permSel, saveBtn);
+
+      card.append(head, execLbl, grid, foot);
+      box.appendChild(card);
+    });
+  }
+
+  el("btn-runtime-settings")?.addEventListener("click", () => {
+    renderRuntimeModalCards();
+    el("runtime-dialog")?.showModal();
+  });
+  el("btn-runtime-close")?.addEventListener("click", () => el("runtime-dialog")?.close());
+  el("btn-runtime-rescan")?.addEventListener("click", async () => {
+    const btn = el("btn-runtime-rescan");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "扫描中...";
+    }
+    await loadRuntimes(true);
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "重新探测";
+    }
+    showToast("已完成本机 Coding CLI 重新探测");
+  });
+
+  function appendInlineFormatted(parent, text) {
+    const re = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+    let lastIdx = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > lastIdx) {
+        parent.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
+      }
+      const tok = m[0];
+      if (tok.startsWith("`")) {
+        const code = document.createElement("code");
+        code.className = "msg-code-inline";
+        code.textContent = tok.slice(1, -1);
+        parent.appendChild(code);
+      } else if (tok.startsWith("**")) {
+        const strong = document.createElement("strong");
+        strong.textContent = tok.slice(2, -2);
+        parent.appendChild(strong);
+      }
+      lastIdx = re.lastIndex;
+    }
+    if (lastIdx < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+    }
+  }
+
+  function renderSafeMarkdown(container, text) {
+    container.textContent = "";
+    const normalized = String(text || "").replace(/\r\n/g, "\n");
+    if (!normalized) return;
+    const parts = normalized.split(/```/);
+    parts.forEach((part, idx) => {
+      if (idx % 2 === 1) {
+        const nl = part.indexOf("\n");
+        const codeText = nl >= 0 ? part.slice(nl + 1) : part;
+        const pre = document.createElement("pre");
+        pre.className = "msg-code-block";
+        pre.textContent = codeText.replace(/\n$/, "");
+        container.appendChild(pre);
+        return;
+      }
+      const lines = part.split("\n");
+      let ul = null;
+      lines.forEach((line) => {
+        const bullet = line.match(/^\s*[-*]\s+(.+)$/);
+        if (bullet) {
+          if (!ul) {
+            ul = document.createElement("ul");
+            ul.className = "msg-ul";
+            container.appendChild(ul);
+          }
+          const li = document.createElement("li");
+          appendInlineFormatted(li, bullet[1]);
+          ul.appendChild(li);
+        } else {
+          ul = null;
+          if (!line.trim()) return;
+          const p = document.createElement("p");
+          p.className = "msg-p";
+          appendInlineFormatted(p, line);
+          container.appendChild(p);
+        }
+      });
+    });
+  }
+
+  function formatUsageText(u, durationMs) {
+    const parts = [];
+    if (durationMs && durationMs > 0) parts.push(`${(durationMs / 1000).toFixed(1)}s`);
+    if (u) {
+      if (u.input_tokens) parts.push(`in ${u.input_tokens}`);
+      if (u.output_tokens) parts.push(`out ${u.output_tokens}`);
+      if (u.cost_usd) parts.push(`$${Number(u.cost_usd).toFixed(4)}`);
+    }
+    return parts.join(" · ");
+  }
+
+  function createMessageCard(role, opts = {}) {
     const empty = el("chat-empty");
     if (empty) empty.remove();
-    const div = document.createElement("div");
-    div.className = `msg msg-${role}`;
-    div.textContent = text;
-    el("chat-messages").appendChild(div);
+    const wrap = document.createElement("article");
+    wrap.className = `msg msg-${role}`;
+
+    const head = document.createElement("div");
+    head.className = "msg-head";
+    const who = document.createElement("span");
+    if (role === "user") {
+      who.textContent = "你";
+    } else {
+      const rtLabel = state.runtimes.find((r) => r.id === opts.runtime)?.label || opts.runtime || "AI 助手";
+      who.textContent = opts.model ? `${rtLabel} (${opts.model})` : rtLabel;
+    }
+    const statusEl = document.createElement("span");
+    statusEl.className = "msg-status";
+    statusEl.textContent = opts.statusText || "";
+    head.append(who, statusEl);
+    wrap.appendChild(head);
+
+    if (role === "user") {
+      const body = document.createElement("div");
+      body.textContent = opts.text || "";
+      wrap.appendChild(body);
+      el("chat-messages").appendChild(wrap);
+      el("chat-messages").scrollTop = el("chat-messages").scrollHeight;
+      return { wrap };
+    }
+
+    const waitingEl = document.createElement("div");
+    waitingEl.className = "msg-waiting";
+    waitingEl.hidden = !opts.streaming;
+    const dot = document.createElement("span");
+    dot.className = "pulse-dot";
+    const waitTxt = document.createElement("span");
+    waitTxt.textContent = "正在启动引擎会话并等待首个思考/工具步骤…";
+    waitingEl.append(dot, waitTxt);
+
+    const thinkDetails = document.createElement("details");
+    thinkDetails.className = "msg-thinking";
+    thinkDetails.hidden = !opts.thinking;
+    const thinkSum = document.createElement("summary");
+    thinkSum.textContent = "思考过程";
+    const thinkBody = document.createElement("div");
+    thinkBody.style.marginTop = "4px";
+    thinkBody.textContent = opts.thinking || "";
+    thinkDetails.append(thinkSum, thinkBody);
+
+    const toolsBox = document.createElement("div");
+    toolsBox.className = "tool-list";
+    toolsBox.hidden = !(opts.tools && opts.tools.length > 0);
+
+    const textBody = document.createElement("div");
+    textBody.className = "msg-body";
+    if (opts.text) renderSafeMarkdown(textBody, opts.text);
+
+    const errBox = document.createElement("div");
+    errBox.className = "msg-error";
+    errBox.hidden = !opts.error;
+    errBox.textContent = opts.error || "";
+
+    const footer = document.createElement("div");
+    footer.className = "msg-footer";
+    const usageTxt = formatUsageText(opts.usage, opts.durationMs);
+    footer.hidden = !usageTxt;
+    footer.textContent = usageTxt;
+
+    wrap.append(waitingEl, thinkDetails, toolsBox, textBody, errBox, footer);
+    el("chat-messages").appendChild(wrap);
+
+    const toolsMap = new Map();
+    const upsertTool = (t) => {
+      if (!t || !t.id) return;
+      toolsBox.hidden = false;
+      let rec = toolsMap.get(t.id);
+      if (!rec) {
+        const card = document.createElement("div");
+        card.className = "tool-card";
+        const main = document.createElement("div");
+        main.className = "tool-card-main";
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "tool-name";
+        const sumSpan = document.createElement("span");
+        sumSpan.className = "tool-summary";
+        main.append(nameSpan, sumSpan);
+        const badge = document.createElement("span");
+        badge.className = "tool-badge running";
+        card.append(main, badge);
+        toolsBox.appendChild(card);
+        rec = { card, nameSpan, sumSpan, badge };
+        toolsMap.set(t.id, rec);
+      }
+      if (t.name) rec.nameSpan.textContent = t.name;
+      const summary = t.summary || t.output_summary || "";
+      if (summary) {
+        rec.sumSpan.textContent = summary;
+        rec.sumSpan.title = summary;
+      }
+      const st = t.status || "running";
+      rec.badge.className = `tool-badge ${st}`;
+      rec.badge.textContent = st === "done" ? "完成" : st === "error" ? "失败" : "运行中";
+    };
+
+    if (Array.isArray(opts.tools)) {
+      opts.tools.forEach(upsertTool);
+    }
+
     el("chat-messages").scrollTop = el("chat-messages").scrollHeight;
-    return div;
+    return { wrap, statusEl, waitingEl, thinkDetails, thinkBody, toolsBox, textBody, errBox, footer, upsertTool };
   }
+
+  function renderChatEmptyState() {
+    const box = el("chat-messages");
+    box.textContent = "";
+    const empty = document.createElement("div");
+    empty.className = "chat-empty";
+    empty.id = "chat-empty";
+    const p1 = document.createElement("p");
+    p1.textContent = "在这里直接向 AI 下达指令，修改方块、物品、角色怪物、地图预设、结构蓝图或后端逻辑。";
+    const p2 = document.createElement("p");
+    p2.className = "muted";
+    p2.textContent = "修改完成后，右侧工作区会自动刷新，可随时点击顶部按钮继续存档或全新重建试玩。";
+    empty.append(p1, p2);
+    box.appendChild(empty);
+  }
+
+  function renderSessionSelect() {
+    const sel = el("select-session");
+    if (!sel) return;
+    sel.textContent = "";
+    const newOpt = document.createElement("option");
+    newOpt.value = "";
+    newOpt.textContent = "当前新对话";
+    sel.appendChild(newOpt);
+    state.sessions.forEach((s) => {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = s.title || s.id;
+      sel.appendChild(opt);
+    });
+    sel.value = state.sessionId || "";
+  }
+
+  function renderActiveSession(sess) {
+    if (!sess) {
+      state.sessionId = "";
+      renderChatEmptyState();
+      renderSessionSelect();
+      return;
+    }
+    state.sessionId = sess.id;
+    if (sess.runtime && el("select-runtime")) {
+      const exists = state.runtimes.some((r) => r.id === sess.runtime && r.available);
+      if (exists) el("select-runtime").value = sess.runtime;
+      syncRuntimeControls();
+    }
+    if (sess.permission && el("select-permission")) el("select-permission").value = sess.permission;
+    if (el("input-model")) el("input-model").value = sess.model || "";
+
+    el("chat-messages").textContent = "";
+    if (!sess.messages || sess.messages.length === 0) {
+      renderChatEmptyState();
+    } else {
+      sess.messages.forEach((m) => {
+        createMessageCard(m.role, {
+          text: m.text,
+          thinking: m.thinking,
+          tools: m.tools,
+          usage: m.usage,
+          durationMs: m.duration_ms,
+          runtime: m.runtime || sess.runtime,
+          model: m.model || sess.model,
+          error: m.error,
+          statusText: m.error ? "失败" : "",
+        });
+      });
+    }
+    renderSessionSelect();
+  }
+
+  async function loadSessions(restoreLatest = false) {
+    try {
+      const res = await fetch("/api/v1/workbench/sessions");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.sessions = data.sessions || [];
+      renderSessionSelect();
+      if (restoreLatest && !state.sessionId && state.sessions.length > 0) {
+        renderActiveSession(state.sessions[0]);
+      }
+    } catch { /* ignore */ }
+  }
+
+  el("select-session")?.addEventListener("change", (e) => {
+    const id = e.target.value;
+    if (!id) {
+      renderActiveSession(null);
+      return;
+    }
+    const found = state.sessions.find((s) => s.id === id);
+    if (found) renderActiveSession(found);
+  });
 
   el("quick-chips").addEventListener("click", (e) => {
     const chip = e.target.closest(".chip");
@@ -1521,8 +2000,7 @@
   });
 
   el("btn-new-chat").addEventListener("click", () => {
-    state.sessionId = "";
-    el("chat-messages").textContent = "";
+    renderActiveSession(null);
     showToast("已开启新对话");
   });
 
@@ -1548,30 +2026,54 @@
     e.preventDefault();
     const prompt = el("chat-input").value.trim();
     if (!prompt) return;
+    const runtime = el("select-runtime").value;
+    const permission = el("select-permission").value;
+    const model = el("input-model") ? el("input-model").value.trim() : "";
+
     el("chat-input").value = "";
-    appendMsg("user", prompt);
-    const aiMsg = appendMsg("assistant", "正在思考...");
+    createMessageCard("user", { text: prompt });
+    const aiCard = createMessageCard("assistant", {
+      runtime,
+      model,
+      streaming: true,
+      statusText: "施工中...",
+    });
     el("btn-send").disabled = true;
     el("btn-abort").hidden = false;
     state.abortController = new AbortController();
+    const startedAt = Date.now();
 
     try {
       const res = await fetch("/api/v1/workbench/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          runtime: el("select-runtime").value,
-          permission: el("select-permission").value,
+          runtime,
+          permission,
+          model,
           session_id: state.sessionId,
           prompt,
         }),
         signal: state.abortController.signal,
       });
 
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        aiCard.waitingEl.hidden = true;
+        aiCard.statusEl.textContent = "失败";
+        aiCard.errBox.hidden = false;
+        aiCard.errBox.textContent = `请求失败 (${res.status})：${errBody.error || errBody.message || "AI 引擎不可用"}`;
+        return;
+      }
+
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
-      let acc = "";
+      let accText = "";
+      let accThink = "";
+      let lastUsage = null;
+      let hadError = false;
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -1582,24 +2084,65 @@
           if (!line.startsWith("data:")) continue;
           const payload = line.slice(5).trim();
           if (!payload) continue;
+          let ev;
           try {
-            const ev = JSON.parse(payload);
-            if (ev.session_id) state.sessionId = ev.session_id;
-            if (ev.type === "delta" && ev.text) {
-              acc += ev.text;
-              aiMsg.textContent = acc;
-            } else if (ev.type === "error" && ev.message) {
-              aiMsg.textContent = `错误：${ev.message}`;
-            } else if (ev.type === "done") {
-              if (!acc) aiMsg.textContent = "已完成。";
-              await loadCatalog();
+            ev = JSON.parse(payload);
+          } catch {
+            continue;
+          }
+          if (ev.session_id) state.sessionId = ev.session_id;
+          if (ev.type === "text_delta" && ev.delta) {
+            aiCard.waitingEl.hidden = true;
+            accText += ev.delta;
+            renderSafeMarkdown(aiCard.textBody, accText);
+          } else if (ev.type === "thinking_delta" && ev.delta) {
+            aiCard.waitingEl.hidden = true;
+            aiCard.thinkDetails.hidden = false;
+            accThink += ev.delta;
+            aiCard.thinkBody.textContent = accThink;
+          } else if ((ev.type === "tool_start" || ev.type === "tool_end") && ev.tool) {
+            aiCard.waitingEl.hidden = true;
+            aiCard.upsertTool(ev.tool);
+          } else if (ev.type === "usage" && ev.usage) {
+            lastUsage = ev.usage;
+            const txt = formatUsageText(lastUsage, Date.now() - startedAt);
+            if (txt) {
+              aiCard.footer.hidden = false;
+              aiCard.footer.textContent = txt;
             }
-          } catch { /* ignore */ }
+          } else if (ev.type === "error" && ev.error) {
+            hadError = true;
+            aiCard.waitingEl.hidden = true;
+            aiCard.errBox.hidden = false;
+            aiCard.errBox.textContent = ev.error;
+          } else if (ev.type === "done") {
+            aiCard.waitingEl.hidden = true;
+            aiCard.statusEl.textContent = hadError ? "失败" : "完成";
+            const txt = formatUsageText(lastUsage, Date.now() - startedAt);
+            if (txt) {
+              aiCard.footer.hidden = false;
+              aiCard.footer.textContent = txt;
+            }
+            if (!accText && !hadError) {
+              renderSafeMarkdown(aiCard.textBody, "已完成。");
+            }
+            await loadCatalog();
+            await refreshLobby();
+            await loadSessions(false);
+            if (!el("panel-art")?.hidden) await loadArtGaps();
+          }
+          el("chat-messages").scrollTop = el("chat-messages").scrollHeight;
         }
       }
     } catch (err) {
-      if (err.name === "AbortError") aiMsg.textContent += "\n[已停止]";
-      else aiMsg.textContent = `请求失败：${err.message}`;
+      aiCard.waitingEl.hidden = true;
+      if (err.name === "AbortError") {
+        aiCard.statusEl.textContent = "已中止";
+      } else {
+        aiCard.statusEl.textContent = "失败";
+        aiCard.errBox.hidden = false;
+        aiCard.errBox.textContent = `请求失败：${err.message}`;
+      }
     } finally {
       el("btn-send").disabled = false;
       el("btn-abort").hidden = true;
@@ -1807,7 +2350,7 @@
   });
 
   // Init
-  loadRuntimes();
+  loadRuntimes().then(() => loadSessions(true));
   loadCatalog();
   refreshLobby();
 })();

@@ -38,7 +38,7 @@ func NewServer(cfg config.Config, store *registry.Store, tokens *auth.TokenServi
 		tokens: tokens,
 		logger: logger,
 		mux:    http.NewServeMux(),
-		ai:     newWorkbenchAIService(),
+		ai:     newWorkbenchAIService(cfg.StateDir),
 	}
 	s.registerRoutes()
 	return s
