@@ -728,6 +728,7 @@ func (svc *Service) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		"blocks (data/blocks.json), items (data/items.json), recipes (data/recipes.json), entities (data/entities.json), biomes (data/biomes.json), maps (data/maps/*.json), structures (data/structures/*.json), workbench config (data/workbench.json), sprites/icons (assets/sprites/, assets/icons/items/, assets/manifest.json), 3D character models/blueprints/concepts (assets/models/entities/*.glb, assets/models/entities/*.blueprint.json, assets/concepts/entities/*.png, via `entity_generate_3d_voxel`, `entity_upsert_blueprint_and_build`, `entity_inspect_3d_model`, `entity_get_3d_status`, or CC0 props/textures via `cc0_search_assets` and `cc0_import_asset`), Godot scenes/scripts (godot/scenes/*.tscn, godot/scripts/*.gd), Rust crates (rust/crates/), and Go services (services/multiplayer/). " +
 		"When Godot Editor (:18085) is closed, `godot_get_scene_tree`, `godot_add_node`, `godot_update_node_properties`, `godot_delete_node`, `godot_reimport_assets`, and `godot_get_runtime_errors` automatically run via Godot 4.8 headless fallback and save `.tscn` files directly. " +
 		"For missing art or icons, call `art_scan_gaps` (or `python3 tools/assets/create_art_bridge.py scan`) and generate via CreateArt (`art_enqueue_create_art` + `art_sync_create_art` or `art_generate_via_gateway`). " +
+		"When designing or refactoring game HUDs, menus, inventory, crafting, or shop UIs, query `gamref` MCP (`https://gamref.com/api/mcp`) for shipped game UI/UX references and specs if available. " +
 		"After editing data/code, run `python3 scripts/verify.py --fast` (or `./scripts/verify.sh --full` when modifying Godot scenes/scripts or Rust crates). Reply concisely in Chinese."
 
 	cmd, stdinPayload := buildAICommand(ctx, runtimeID, selectedRT.Path, svc.rootDir(), permission, model, selectedRT.ConfigDir, nativeID, sysPrompt, prompt)
@@ -881,7 +882,26 @@ var agyReadOnlyDenyRules = []string{
 	"command(git stash)", "command(git push)",
 }
 
+var agyReadOnlyMCPAllowRules = []string{
+	"mcp(everyones-game/eg_get_catalog)",
+	"mcp(everyones-game/art_scan_gaps)",
+	"mcp(everyones-game/audio_scan_gaps)",
+	"mcp(everyones-game/entity_get_3d_status)",
+	"mcp(everyones-game/entity_inspect_3d_model)",
+	"mcp(everyones-game/godot_get_status)",
+	"mcp(everyones-game/godot_get_scene_tree)",
+	"mcp(everyones-game/godot_get_runtime_errors)",
+	"mcp(everyones-game/cc0_search_assets)",
+	"mcp(gamref/*)",
+}
+
 func buildAgyReadOnlySettingsJSON(configDir string) string {
+	allow := append([]string(nil), agyReadOnlyAllowRules...)
+	allow = append(allow, agyReadOnlyMCPAllowRules...)
+	return buildAgySettingsJSON(configDir, allow, agyReadOnlyDenyRules)
+}
+
+func buildAgySettingsJSON(configDir string, extraAllow, extraDeny []string) string {
 	base := map[string]any{}
 	trimmed := strings.TrimSpace(configDir)
 	if trimmed != "" {
@@ -892,6 +912,10 @@ func buildAgyReadOnlySettingsJSON(configDir string) string {
 			}
 		}
 		_ = json.Unmarshal([]byte(raw), &base)
+	} else if home, err := os.UserHomeDir(); err == nil {
+		if b, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")); err == nil {
+			_ = json.Unmarshal(b, &base)
+		}
 	}
 	perms, _ := base["permissions"].(map[string]any)
 	if perms == nil {
@@ -919,8 +943,12 @@ func buildAgyReadOnlySettingsJSON(configDir string) string {
 		}
 		return out
 	}
-	perms["allow"] = mergeList(perms["allow"], agyReadOnlyAllowRules)
-	perms["deny"] = mergeList(perms["deny"], agyReadOnlyDenyRules)
+	if len(extraAllow) > 0 {
+		perms["allow"] = mergeList(perms["allow"], extraAllow)
+	}
+	if len(extraDeny) > 0 {
+		perms["deny"] = mergeList(perms["deny"], extraDeny)
+	}
 	base["permissions"] = perms
 	b, _ := json.Marshal(base)
 	return string(b)
@@ -948,10 +976,11 @@ func buildAICommand(
 				args = append(args, "--settings", strings.TrimSpace(configDir))
 			}
 		default:
-			args = append(args, "--mode", "auto", "--sandbox")
-			if strings.TrimSpace(configDir) != "" {
-				args = append(args, "--settings", strings.TrimSpace(configDir))
+			extraAllow := []string{"mcp(everyones-game/*)", "mcp(gamref/*)"}
+			if absWorkdir := strings.TrimSpace(workdir); absWorkdir != "" {
+				extraAllow = append(extraAllow, "write_file("+filepath.Clean(absWorkdir)+")")
 			}
+			args = append(args, "--mode", "auto", "--sandbox", "--settings", buildAgySettingsJSON(configDir, extraAllow, nil))
 		}
 		if nativeID != "" {
 			args = append(args, "--resume", nativeID)

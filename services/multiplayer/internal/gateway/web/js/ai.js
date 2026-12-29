@@ -531,7 +531,11 @@ async function handleSSEEvent(ev, aiCard, ctx) {
     ctx.hadError = true;
     aiCard.waitingEl.hidden = true;
     aiCard.errBox.hidden = false;
-    aiCard.errBox.textContent = ev.error;
+    let errText = ev.error;
+    if (el("select-permission")?.value === "read-only" && /denied|permission/i.test(errText)) {
+      errText += "\n提示：当前会话处于「只读规划」模式，请将上方「权限」切换为「工作区编辑」后重试。";
+    }
+    aiCard.errBox.textContent = errText;
   } else if (ev.type === "done") {
     aiCard.waitingEl.hidden = true;
     aiCard.statusEl.textContent = ctx.hadError ? "失败" : "完成";

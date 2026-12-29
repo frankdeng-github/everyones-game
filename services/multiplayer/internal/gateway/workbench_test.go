@@ -813,6 +813,9 @@ func TestWorkbenchWebUIScopedTabsEBOAndToastWrap(t *testing.T) {
 	if !strings.Contains(cssStr, "white-space: nowrap") || !strings.Contains(cssStr, "flex-shrink: 0") {
 		t.Fatalf("web/styles.css .tool-name must prevent mid-word wrapping")
 	}
+	if !strings.Contains(cssStr, "[hidden] { display: none !important; }") {
+		t.Fatalf("web/styles.css must enforce [hidden] { display: none !important; }")
+	}
 
 	stateJS, err := fs.ReadFile(workbenchFS, "web/js/state.js")
 	if err != nil {

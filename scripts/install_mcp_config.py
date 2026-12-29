@@ -15,6 +15,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SERVER_SCRIPT = REPO_ROOT / "tools" / "mcp" / "everyones_game_mcp.py"
+GAMREF_MCP_URL = "https://gamref.com/api/mcp"
 
 
 def build_server_entry() -> dict[str, Any]:
@@ -22,6 +23,12 @@ def build_server_entry() -> dict[str, Any]:
         "command": "python3",
         "args": [str(SERVER_SCRIPT)],
         "cwd": str(REPO_ROOT),
+    }
+
+
+def build_gamref_server_entry() -> dict[str, Any]:
+    return {
+        "serverUrl": GAMREF_MCP_URL,
     }
 
 
@@ -58,6 +65,7 @@ def upsert_json_mcp_config(config_path: Path, dry_run: bool = False) -> dict[str
         servers = {}
         existing["mcpServers"] = servers
     servers["everyones-game"] = build_server_entry()
+    servers["gamref"] = build_gamref_server_entry()
     rendered = json.dumps(existing, indent=2, ensure_ascii=False) + "\n"
 
     if not dry_run:
@@ -66,17 +74,23 @@ def upsert_json_mcp_config(config_path: Path, dry_run: bool = False) -> dict[str
             shutil.copy2(config_path, config_path.with_suffix(config_path.suffix + ".bak"))
         _atomic_write_text(config_path, rendered)
 
-    return {"target": str(config_path), "dry_run": dry_run, "server": "everyones-game"}
+    return {
+        "target": str(config_path),
+        "dry_run": dry_run,
+        "server": "everyones-game",
+        "servers": ["everyones-game", "gamref"],
+    }
 
 
 def upsert_codex_toml_config(config_path: Path, dry_run: bool = False) -> dict[str, Any]:
-    section_name = "mcp_servers.everyones-game"
-    section_header = f"[{section_name}]"
+    section_names = ("mcp_servers.everyones-game", "mcp_servers.gamref")
     block = (
-        f'{section_header}\n'
+        f'[mcp_servers.everyones-game]\n'
         f'command = "python3"\n'
         f'args = ["{SERVER_SCRIPT}"]\n'
-        f'cwd = "{REPO_ROOT}"\n'
+        f'cwd = "{REPO_ROOT}"\n\n'
+        f'[mcp_servers.gamref]\n'
+        f'url = "{GAMREF_MCP_URL}"\n'
     )
     content = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
     lines = content.splitlines()
@@ -87,7 +101,7 @@ def upsert_codex_toml_config(config_path: Path, dry_run: bool = False) -> dict[s
         m = re.match(r"^\[([^\]]+)\]\s*(?:#.*)?$", stripped)
         if m:
             hdr = m.group(1).strip()
-            skip = hdr == section_name or hdr.startswith(f"{section_name}.")
+            skip = any(hdr == s or hdr.startswith(f"{s}.") for s in section_names)
         if not skip:
             out_lines.append(line)
 
@@ -103,7 +117,12 @@ def upsert_codex_toml_config(config_path: Path, dry_run: bool = False) -> dict[s
             shutil.copy2(config_path, config_path.with_suffix(config_path.suffix + ".bak"))
         _atomic_write_text(config_path, new_content)
 
-    return {"target": str(config_path), "dry_run": dry_run, "server": "everyones-game"}
+    return {
+        "target": str(config_path),
+        "dry_run": dry_run,
+        "server": "everyones-game",
+        "servers": ["everyones-game", "gamref"],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
