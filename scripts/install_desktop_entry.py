@@ -82,7 +82,7 @@ def build_desktop_entry(
             "Name=Everyone's Game 工作台",
             "GenericName=AI Game Workbench",
             "Comment=一键启动后端与 AI 编辑工作台（可对话改游戏并一键拉起 Godot）",
-            f"Exec={python_bin} {launcher} workbench",
+            f'Exec="{python_bin}" "{launcher}" workbench',
             f"Path={repo_root}",
             f"Icon={icon_path}",
             "Terminal=false",
@@ -92,19 +92,19 @@ def build_desktop_entry(
             "",
             "[Desktop Action workbench]",
             "Name=打开 AI 编辑工作台",
-            f"Exec={python_bin} {launcher} workbench",
+            f'Exec="{python_bin}" "{launcher}" workbench',
             "",
             "[Desktop Action editor]",
             "Name=打开 Godot 编辑器（含后端）",
-            f"Exec={python_bin} {launcher} editor",
+            f'Exec="{python_bin}" "{launcher}" editor',
             "",
             "[Desktop Action play]",
             "Name=直接试玩游戏（含后端）",
-            f"Exec={python_bin} {launcher} start",
+            f'Exec="{python_bin}" "{launcher}" start',
             "",
             "[Desktop Action stop]",
             "Name=停止后端与前端",
-            f"Exec={python_bin} {launcher} stop",
+            f'Exec="{python_bin}" "{launcher}" stop',
             "",
         ]
     )
@@ -181,9 +181,12 @@ def main() -> int:
         regen_icon=args.regen_icon,
     )
 
-    subprocess.run(["gio", "set", str(paths["user_desktop"]), "metadata::trusted", "true"], check=False)
-    subprocess.run(["update-desktop-database", str(applications_dir)], check=False)
-    subprocess.run(["gtk-update-icon-cache", "-f", "-t", str(icons_dir / "hicolor")], check=False)
+    if shutil.which("gio"):
+        subprocess.run(["gio", "set", str(paths["user_desktop"]), "metadata::trusted", "true"], check=False)
+    if shutil.which("update-desktop-database"):
+        subprocess.run(["update-desktop-database", str(applications_dir)], check=False)
+    if shutil.which("gtk-update-icon-cache"):
+        subprocess.run(["gtk-update-icon-cache", "-f", "-t", str(icons_dir / "hicolor")], check=False)
 
     print(f"Installed desktop icon: {paths['user_desktop']}")
     print(f"Installed app entry:    {paths['app_desktop']}")

@@ -8,9 +8,9 @@ import base64
 import io
 import json
 import os
+import re
 import subprocess
 import sys
-import tempfile
 import urllib.error
 import urllib.request
 from collections import deque
@@ -20,11 +20,16 @@ from typing import Any
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CREATE_ART_URL = os.environ.get("CREATE_ART_URL", "http://127.0.0.1:4173")
+DEFAULT_CREATE_ART_URL = (
+    os.environ.get("EG_CREATE_ART_URL")
+    or os.environ.get("CREATE_ART_URL")
+    or "http://127.0.0.1:43215"
+)
 DEFAULT_MODEL = "gemini-3.1-flash-image-preview"
+_VERSION_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sync_assets import find_pixelfixer  # noqa: E402
+from sync_assets import atomic_write_bytes, find_pixelfixer, load_manifest, save_manifest  # noqa: E402
 
 
 def _http_json(url: str, method: str = "GET", payload: dict[str, Any] | None = None, timeout: float = 30.0) -> Any:
@@ -44,20 +49,8 @@ def _http_bytes(url: str, timeout: float = 30.0) -> bytes:
         return resp.read()
 
 
-def _load_manifest(root: Path) -> dict[str, list[dict[str, Any]]]:
-    manifest_path = root / "assets" / "manifest.json"
-    manifest: dict[str, list[dict[str, Any]]] = {"textures": [], "sprites": [], "icons": [], "audio": []}
-    if manifest_path.is_file():
-        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for key in ("textures", "sprites", "icons", "audio"):
-            if isinstance(loaded.get(key), list):
-                manifest[key] = loaded[key]
-    return manifest
-
-
 def _save_manifest_entry(root: Path, section: str, name: str, rel_path: str, size: list[int], source: str = "create_art") -> None:
-    manifest_path = root / "assets" / "manifest.json"
-    manifest = _load_manifest(root)
+    manifest = load_manifest(root)
     by_name = {item["name"]: item for item in manifest.get(section, [])}
     by_name[name] = {
         "name": name,
@@ -65,29 +58,8 @@ def _save_manifest_entry(root: Path, section: str, name: str, rel_path: str, siz
         "size": size,
         "source": source,
     }
-    manifest[section] = sorted(by_name.values(), key=lambda x: x["name"])
-    out: dict[str, Any] = {
-        "textures": manifest["textures"],
-        "sprites": manifest["sprites"],
-    }
-    if manifest["icons"]:
-        out["icons"] = manifest["icons"]
-    if manifest["audio"]:
-        out["audio"] = manifest["audio"]
-    _atomic_write_bytes(manifest_path, (json.dumps(out, indent=2) + "\n").encode("utf-8"))
-
-
-def _atomic_write_bytes(target: Path, data: bytes) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp_name, target)
-    except BaseException:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
+    manifest[section] = list(by_name.values())
+    save_manifest(root, manifest)
 
 
 def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
@@ -144,7 +116,7 @@ def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
                 "kind": "item_icon",
                 "section": "icons",
                 "group": "eg_items",
-                "target_path": f"assets/icons/{key}.png",
+                "target_path": f"assets/icons/items/{key}.png",
                 "target_size": [16, 16],
             }
 
@@ -152,7 +124,7 @@ def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
 
 
 def scan_assets(root: Path, create_art_url: str | None = None) -> dict[str, Any]:
-    manifest = _load_manifest(root)
+    manifest = load_manifest(root)
     by_section = {
         sec: {entry["name"]: entry for entry in manifest.get(sec, [])}
         for sec in ("textures", "sprites", "icons")
@@ -174,7 +146,7 @@ def scan_assets(root: Path, create_art_url: str | None = None) -> dict[str, Any]
             else:
                 status = "placeholder"
         counts[status] += 1
-        items.append({**asset, "status": status, "source": source})
+        items.append({**asset, "key": asset["id"], "prompt": build_prompt(asset), "status": status, "source": source})
 
     jobs: list[Any] = []
     if create_art_url:
@@ -196,6 +168,7 @@ def scan_assets(root: Path, create_art_url: str | None = None) -> dict[str, Any]
             "total": len(items),
         },
         "items": items,
+        "gaps": items,
         "jobs": jobs,
     }
 
@@ -220,7 +193,7 @@ def build_prompt(item: dict[str, Any]) -> str:
 
 
 def _reference_files(root: Path) -> list[str]:
-    manifest = _load_manifest(root)
+    manifest = load_manifest(root)
     refs: list[str] = []
     for sec in ("textures", "sprites", "icons"):
         for entry in manifest.get(sec, []):
@@ -243,7 +216,7 @@ def _load_state(root: Path) -> dict[str, Any]:
 
 
 def _save_state(root: Path, state: dict[str, Any]) -> None:
-    _atomic_write_bytes(_state_path(root), (json.dumps(state, indent=2) + "\n").encode("utf-8"))
+    atomic_write_bytes(_state_path(root), (json.dumps(state, indent=2) + "\n").encode("utf-8"))
 
 
 def enqueue_assets(
@@ -353,7 +326,7 @@ def _edge_flood_fill_transparent(img: Image.Image, tolerance: int = 24) -> Image
 
 
 def postprocess_image(raw_bytes: bytes, raw_out: Path, target_path: Path, kind: str, target_size: list[int], root: Path) -> None:
-    _atomic_write_bytes(raw_out, raw_bytes)
+    atomic_write_bytes(raw_out, raw_bytes)
 
     pixelfixer = find_pixelfixer(root)
     working_path = raw_out
@@ -364,6 +337,7 @@ def postprocess_image(raw_bytes: bytes, raw_out: Path, target_path: Path, kind: 
             [str(pixelfixer), "process", str(raw_out), str(fixed_tmp), "fast"],
             capture_output=True,
             text=True,
+            timeout=30,
         )
         if res.returncode == 0 and fixed_tmp.is_file():
             working_path = fixed_tmp
@@ -378,7 +352,7 @@ def postprocess_image(raw_bytes: bytes, raw_out: Path, target_path: Path, kind: 
                 processed = processed.resize((tw, th), Image.Resampling.NEAREST)
             buf = io.BytesIO()
             processed.save(buf, format="PNG")
-            _atomic_write_bytes(target_path, buf.getvalue())
+            atomic_write_bytes(target_path, buf.getvalue())
     finally:
         if fixed_tmp is not None and fixed_tmp.exists():
             fixed_tmp.unlink(missing_ok=True)
@@ -424,7 +398,9 @@ def sync_from_create_art(
                 skipped.append(asset_id)
                 continue
 
-            version = chosen.get("version", 1)
+            version = str(chosen.get("version", 1))
+            if not _VERSION_RE.fullmatch(version):
+                raise ValueError(f"Invalid candidate version: {version!r}")
             raw_bytes = _http_bytes(f"{base_url}/api/candidates/{jid}/{tid}/{version}")
             raw_out = root / "outputs" / "art-raw" / f"{asset_id}_v{version}.png"
             target_path = root / meta["target_path"]

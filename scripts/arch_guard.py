@@ -108,7 +108,7 @@ def check_repo(root: Path) -> list[str]:
                         errors.append(
                             f"data/blocks.json block '{b.get('key')}' references missing texture '{tname}' in assets/manifest.json"
                         )
-            for section in ("textures", "sprites", "audio"):
+            for section in ("textures", "sprites", "icons", "audio"):
                 for entry in manifest.get(section, []):
                     rel = entry.get("path", "")
                     if not rel or not (root / rel).is_file():
