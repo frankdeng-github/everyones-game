@@ -1,15 +1,10 @@
-use godot::classes::mesh::{ArrayType, PrimitiveType};
-use godot::classes::{
-    ArrayMesh, CollisionShape3D, ConcavePolygonShape3D, Material, Mesh, MeshInstance3D,
-    ShaderMaterial, Shape3D, StaticBody3D,
-};
+use godot::classes::mesh::ArrayType;
 use godot::prelude::*;
-use voxel_core::{ChunkPos, CHUNK_SIZE_I32};
 use voxel_mesher::ChunkMeshData;
 
-/// Build a Godot `ArrayMesh` from `ChunkMeshData`.
-/// Returns `None` if the mesh has no indices.
-pub fn build_array_mesh(data: &ChunkMeshData) -> Option<Gd<ArrayMesh>> {
+/// Build Godot surface arrays (`VarArray`) from `ChunkMeshData`.
+/// Returns `None` if the mesh has no indices or positions.
+pub fn build_surface_arrays(data: &ChunkMeshData) -> Option<VarArray> {
     if data.indices.is_empty() || data.positions.is_empty() {
         return None;
     }
@@ -42,58 +37,5 @@ pub fn build_array_mesh(data: &ChunkMeshData) -> Option<Gd<ArrayMesh>> {
     arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
     arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
 
-    let mut mesh = ArrayMesh::new_gd();
-    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
-    Some(mesh)
-}
-
-/// Build a `ConcavePolygonShape3D` from `collision_triangles`.
-pub fn build_collision_shape(data: &ChunkMeshData) -> Option<Gd<ConcavePolygonShape3D>> {
-    if data.collision_triangles.is_empty() {
-        return None;
-    }
-    let faces: PackedVector3Array = data
-        .collision_triangles
-        .iter()
-        .map(|p| Vector3::new(p[0], p[1], p[2]))
-        .collect();
-    let mut shape = ConcavePolygonShape3D::new_gd();
-    shape.set_faces(&faces);
-    Some(shape)
-}
-
-/// Create or update a per-chunk `MeshInstance3D` + `StaticBody3D` + `CollisionShape3D`.
-pub fn create_chunk_node(
-    pos: ChunkPos,
-    data: &ChunkMeshData,
-    material: Option<&Gd<ShaderMaterial>>,
-) -> Option<Gd<MeshInstance3D>> {
-    let array_mesh = build_array_mesh(data)?;
-
-    let mut mesh_inst = MeshInstance3D::new_alloc();
-    mesh_inst.set_name(&format!("Chunk_{}_{}_{}", pos.x, pos.y, pos.z));
-    mesh_inst.set_position(Vector3::new(
-        (pos.x * CHUNK_SIZE_I32) as f32,
-        (pos.y * CHUNK_SIZE_I32) as f32,
-        (pos.z * CHUNK_SIZE_I32) as f32,
-    ));
-    mesh_inst.set_mesh(&array_mesh.upcast::<Mesh>());
-
-    if let Some(mat) = material {
-        mesh_inst.set_material_override(&mat.clone().upcast::<Material>());
-    }
-
-    if let Some(col_shape) = build_collision_shape(data) {
-        let mut body = StaticBody3D::new_alloc();
-        body.set_name("StaticBody3D");
-
-        let mut shape_node = CollisionShape3D::new_alloc();
-        shape_node.set_name("CollisionShape3D");
-        shape_node.set_shape(&col_shape.upcast::<Shape3D>());
-
-        body.add_child(&shape_node);
-        mesh_inst.add_child(&body);
-    }
-
-    Some(mesh_inst)
+    Some(arrays)
 }
