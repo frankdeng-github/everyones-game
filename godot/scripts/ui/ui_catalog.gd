@@ -103,6 +103,8 @@ static func get_item_texture(item_id: String) -> Texture2D:
 	if _texture_cache.has(item_id):
 		return _texture_cache[item_id]
 	var candidates := [
+		"res://../assets/icons/items/%s.png" % item_id,
+		"assets/icons/items/%s.png" % item_id,
 		"res://../assets/textures/blocks/%s.png" % item_id,
 		"assets/textures/blocks/%s.png" % item_id,
 	]

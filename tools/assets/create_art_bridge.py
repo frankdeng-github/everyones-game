@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""CreateArt Gemini bridge for Everyone's Game: scan, enqueue, sync, and generate."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CREATE_ART_URL = os.environ.get("CREATE_ART_URL", "http://127.0.0.1:4173")
+DEFAULT_MODEL = "gemini-3.1-flash-image-preview"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sync_assets import find_pixelfixer  # noqa: E402
+
+
+def _http_json(url: str, method: str = "GET", payload: dict[str, Any] | None = None, timeout: float = 30.0) -> Any:
+    data = None
+    headers = {"Accept": "application/json"}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _http_bytes(url: str, timeout: float = 30.0) -> bytes:
+    req = urllib.request.Request(url, method="GET")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _load_manifest(root: Path) -> dict[str, list[dict[str, Any]]]:
+    manifest_path = root / "assets" / "manifest.json"
+    manifest: dict[str, list[dict[str, Any]]] = {"textures": [], "sprites": [], "icons": [], "audio": []}
+    if manifest_path.is_file():
+        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for key in ("textures", "sprites", "icons", "audio"):
+            if isinstance(loaded.get(key), list):
+                manifest[key] = loaded[key]
+    return manifest
+
+
+def _save_manifest_entry(root: Path, section: str, name: str, rel_path: str, size: list[int], source: str = "create_art") -> None:
+    manifest_path = root / "assets" / "manifest.json"
+    manifest = _load_manifest(root)
+    by_name = {item["name"]: item for item in manifest.get(section, [])}
+    by_name[name] = {
+        "name": name,
+        "path": rel_path,
+        "size": size,
+        "source": source,
+    }
+    manifest[section] = sorted(by_name.values(), key=lambda x: x["name"])
+    out: dict[str, Any] = {
+        "textures": manifest["textures"],
+        "sprites": manifest["sprites"],
+    }
+    if manifest["icons"]:
+        out["icons"] = manifest["icons"]
+    if manifest["audio"]:
+        out["audio"] = manifest["audio"]
+    _atomic_write_bytes(manifest_path, (json.dumps(out, indent=2) + "\n").encode("utf-8"))
+
+
+def _atomic_write_bytes(target: Path, data: bytes) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp_name, target)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
+    data_dir = root / "data"
+    blocks = json.loads((data_dir / "blocks.json").read_text(encoding="utf-8"))
+    entities = json.loads((data_dir / "entities.json").read_text(encoding="utf-8"))
+    items = json.loads((data_dir / "items.json").read_text(encoding="utf-8"))
+
+    expected: dict[str, dict[str, Any]] = {}
+
+    for block in blocks:
+        if block.get("key") == "air":
+            continue
+        textures = block.get("textures") or {}
+        for tex_name in textures.values():
+            if not tex_name or tex_name == "air":
+                continue
+            if tex_name not in expected:
+                expected[tex_name] = {
+                    "id": tex_name,
+                    "name": block.get("name", tex_name),
+                    "kind": "block_texture",
+                    "section": "textures",
+                    "group": "eg_blocks",
+                    "target_path": f"assets/textures/blocks/{tex_name}.png",
+                    "target_size": [16, 16],
+                }
+
+    for ent in entities:
+        spr = ent.get("sprite")
+        if not spr:
+            continue
+        if spr not in expected:
+            expected[spr] = {
+                "id": spr,
+                "name": ent.get("name", spr),
+                "kind": "entity_sprite",
+                "section": "sprites",
+                "group": "eg_sprites",
+                "target_path": f"assets/sprites/{spr}.png",
+                "target_size": [16, 24],
+            }
+
+    for item in items:
+        if item.get("place_block") is not None:
+            continue
+        key = item.get("key")
+        if not key:
+            continue
+        if key not in expected:
+            expected[key] = {
+                "id": key,
+                "name": item.get("name", key),
+                "kind": "item_icon",
+                "section": "icons",
+                "group": "eg_items",
+                "target_path": f"assets/icons/{key}.png",
+                "target_size": [16, 16],
+            }
+
+    return list(expected.values())
+
+
+def scan_assets(root: Path, create_art_url: str | None = None) -> dict[str, Any]:
+    manifest = _load_manifest(root)
+    by_section = {
+        sec: {entry["name"]: entry for entry in manifest.get(sec, [])}
+        for sec in ("textures", "sprites", "icons")
+    }
+
+    items: list[dict[str, Any]] = []
+    counts = {"missing": 0, "placeholder": 0, "ready": 0}
+
+    for asset in _collect_expected_assets(root):
+        entry = by_section[asset["section"]].get(asset["id"])
+        file_exists = (root / asset["target_path"]).is_file()
+        if entry is None or not file_exists:
+            status = "missing"
+            source = None
+        else:
+            source = entry.get("source")
+            if source in ("create_art", "manual"):
+                status = "ready"
+            else:
+                status = "placeholder"
+        counts[status] += 1
+        items.append({**asset, "status": status, "source": source})
+
+    jobs: list[Any] = []
+    if create_art_url:
+        try:
+            resp = _http_json(f"{create_art_url.rstrip('/')}/api/jobs", timeout=5.0)
+            if isinstance(resp, dict) and isinstance(resp.get("jobs"), list):
+                jobs = resp["jobs"]
+            elif isinstance(resp, list):
+                jobs = resp
+        except Exception:
+            jobs = []
+
+    return {
+        "ok": True,
+        "summary": {
+            "missing": counts["missing"],
+            "placeholder": counts["placeholder"],
+            "ready": counts["ready"],
+            "total": len(items),
+        },
+        "items": items,
+        "jobs": jobs,
+    }
+
+
+def build_prompt(item: dict[str, Any]) -> str:
+    kind = item["kind"]
+    name = item.get("name") or item["id"]
+    if kind == "block_texture":
+        return (
+            f"HD-2D pixel art seamless 16x16 block texture for '{name}' ({item['id']}), "
+            "crisp pixel grid, rich shading, orthographic flat tile, no text, no border."
+        )
+    if kind == "entity_sprite":
+        return (
+            f"HD-2D pixel art character sprite for '{name}' ({item['id']}), "
+            "16x24 proportions, front-facing idle pose, crisp pixel grid, solid flat background, no text."
+        )
+    return (
+        f"HD-2D pixel art 16x16 inventory item icon for '{name}' ({item['id']}), "
+        "centered silhouette, crisp pixel grid, solid flat background, no text."
+    )
+
+
+def _reference_files(root: Path) -> list[str]:
+    manifest = _load_manifest(root)
+    refs: list[str] = []
+    for sec in ("textures", "sprites", "icons"):
+        for entry in manifest.get(sec, []):
+            if entry.get("source") == "create_art":
+                p = root / entry["path"]
+                if p.is_file():
+                    refs.append(str(p))
+    return refs
+
+
+def _state_path(root: Path) -> Path:
+    return root / "outputs" / "art-raw" / "bridge-state.json"
+
+
+def _load_state(root: Path) -> dict[str, Any]:
+    p = _state_path(root)
+    if p.is_file():
+        return json.loads(p.read_text(encoding="utf-8"))
+    return {"jobs": {}}
+
+
+def _save_state(root: Path, state: dict[str, Any]) -> None:
+    _atomic_write_bytes(_state_path(root), (json.dumps(state, indent=2) + "\n").encode("utf-8"))
+
+
+def enqueue_assets(
+    root: Path,
+    create_art_url: str,
+    asset_ids: list[str] | None = None,
+    include_placeholders: bool = False,
+    job_name: str = "everyones-game-missing-art",
+) -> dict[str, Any]:
+    scan = scan_assets(root)
+    selected: list[dict[str, Any]] = []
+    id_filter = set(asset_ids) if asset_ids else None
+
+    for item in scan["items"]:
+        if id_filter is not None:
+            if item["id"] in id_filter:
+                selected.append(item)
+        elif item["status"] == "missing" or (include_placeholders and item["status"] == "placeholder"):
+            selected.append(item)
+
+    output_dir = root / "outputs" / "art-raw"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    refs = _reference_files(root)
+
+    tasks = [
+        {
+            "id": item["id"],
+            "assetId": item["id"],
+            "kind": item["kind"],
+            "group": item["group"],
+            "prompt": build_prompt(item),
+            "targetPath": item["target_path"],
+            "targetSize": item["target_size"],
+        }
+        for item in selected
+    ]
+
+    payload = {
+        "name": job_name,
+        "outputDir": str(output_dir),
+        "reuseChatByGroup": True,
+        "lockReferenceStyle": True,
+        "referenceFiles": refs,
+        "tasks": tasks,
+    }
+
+    resp = _http_json(f"{create_art_url.rstrip('/')}/api/jobs/from-generic", method="POST", payload=payload)
+    job_id = resp.get("jobId") or resp.get("id") or resp.get("job_id")
+
+    state = _load_state(root)
+    if job_id:
+        state["jobs"][str(job_id)] = {
+            "job_id": str(job_id),
+            "job_name": job_name,
+            "create_art_url": create_art_url,
+            "assets": {item["id"]: item for item in selected},
+        }
+        _save_state(root, state)
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "job_name": job_name,
+        "enqueued": len(tasks),
+        "create_art_url": create_art_url,
+        "assets": [item["id"] for item in selected],
+    }
+
+
+def _edge_flood_fill_transparent(img: Image.Image, tolerance: int = 24) -> Image.Image:
+    rgba = img.convert("RGBA")
+    w, h = rgba.size
+    if w == 0 or h == 0:
+        return rgba
+    px = rgba.load()
+    bg = px[0, 0]
+    visited = set()
+    q: deque[tuple[int, int]] = deque()
+
+    for x in range(w):
+        q.append((x, 0))
+        q.append((x, h - 1))
+    for y in range(h):
+        q.append((0, y))
+        q.append((w - 1, y))
+
+    def _close(c: tuple[int, int, int, int]) -> bool:
+        return (
+            abs(c[0] - bg[0]) <= tolerance
+            and abs(c[1] - bg[1]) <= tolerance
+            and abs(c[2] - bg[2]) <= tolerance
+        )
+
+    while q:
+        x, y = q.popleft()
+        if (x, y) in visited or not (0 <= x < w and 0 <= y < h):
+            continue
+        visited.add((x, y))
+        c = px[x, y]
+        if c[3] == 0 or _close(c):
+            px[x, y] = (0, 0, 0, 0)
+            q.append((x + 1, y))
+            q.append((x - 1, y))
+            q.append((x, y + 1))
+            q.append((x, y - 1))
+    return rgba
+
+
+def postprocess_image(raw_bytes: bytes, raw_out: Path, target_path: Path, kind: str, target_size: list[int], root: Path) -> None:
+    _atomic_write_bytes(raw_out, raw_bytes)
+
+    pixelfixer = find_pixelfixer(root)
+    working_path = raw_out
+    fixed_tmp: Path | None = None
+    if pixelfixer is not None:
+        fixed_tmp = raw_out.with_name(f"{raw_out.stem}_fixed.png")
+        res = subprocess.run(
+            [str(pixelfixer), "process", str(raw_out), str(fixed_tmp), "fast"],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and fixed_tmp.is_file():
+            working_path = fixed_tmp
+
+    try:
+        with Image.open(working_path) as img:
+            processed = img.convert("RGBA")
+            if kind in ("entity_sprite", "item_icon"):
+                processed = _edge_flood_fill_transparent(processed)
+            tw, th = int(target_size[0]), int(target_size[1])
+            if processed.size != (tw, th):
+                processed = processed.resize((tw, th), Image.Resampling.NEAREST)
+            buf = io.BytesIO()
+            processed.save(buf, format="PNG")
+            _atomic_write_bytes(target_path, buf.getvalue())
+    finally:
+        if fixed_tmp is not None and fixed_tmp.exists():
+            fixed_tmp.unlink(missing_ok=True)
+
+
+def sync_from_create_art(
+    root: Path,
+    create_art_url: str,
+    job_id: str | None = None,
+    allow_unapproved: bool = False,
+) -> dict[str, Any]:
+    base_url = create_art_url.rstrip("/")
+    resp = _http_json(f"{base_url}/api/jobs")
+    jobs = resp.get("jobs", []) if isinstance(resp, dict) else resp
+    if job_id is not None:
+        jobs = [j for j in jobs if str(j.get("id") or j.get("jobId")) == str(job_id)]
+
+    state = _load_state(root)
+    scan_by_id = {item["id"]: item for item in scan_assets(root)["items"]}
+
+    synced: list[str] = []
+    skipped: list[str] = []
+
+    for job in jobs:
+        jid = str(job.get("id") or job.get("jobId"))
+        job_state_assets = state.get("jobs", {}).get(jid, {}).get("assets", {})
+        for task in job.get("tasks", []):
+            tid = str(task.get("id") or task.get("taskId"))
+            asset_id = str(task.get("assetId") or tid)
+            meta = job_state_assets.get(asset_id) or scan_by_id.get(asset_id)
+            if not meta:
+                skipped.append(asset_id)
+                continue
+
+            candidates = task.get("candidates") or []
+            chosen = None
+            for cand in candidates:
+                if cand.get("approved") is True or cand.get("status") == "approved":
+                    chosen = cand
+            if chosen is None and allow_unapproved and candidates:
+                chosen = candidates[-1]
+            if chosen is None:
+                skipped.append(asset_id)
+                continue
+
+            version = chosen.get("version", 1)
+            raw_bytes = _http_bytes(f"{base_url}/api/candidates/{jid}/{tid}/{version}")
+            raw_out = root / "outputs" / "art-raw" / f"{asset_id}_v{version}.png"
+            target_path = root / meta["target_path"]
+            postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root)
+            _save_manifest_entry(root, meta["section"], asset_id, meta["target_path"], meta["target_size"], source="create_art")
+            synced.append(asset_id)
+
+    return {"ok": True, "synced": synced, "skipped": skipped}
+
+
+def generate_single(
+    root: Path,
+    create_art_url: str,
+    asset_id: str,
+    prompt: str | None = None,
+    model: str = DEFAULT_MODEL,
+) -> dict[str, Any]:
+    scan_by_id = {item["id"]: item for item in scan_assets(root)["items"]}
+    meta = scan_by_id.get(asset_id)
+    if meta is None:
+        raise ValueError(f"Unknown asset_id: {asset_id}")
+
+    used_prompt = prompt or build_prompt(meta)
+    url = f"{create_art_url.rstrip('/')}/v1beta/models/{model}:generateContent"
+    payload = {"contents": [{"parts": [{"text": used_prompt}]}]}
+    resp = _http_json(url, method="POST", payload=payload)
+
+    b64_data = None
+    for cand in resp.get("candidates", []):
+        parts = (cand.get("content") or {}).get("parts", [])
+        for part in parts:
+            inline = part.get("inlineData") or part.get("inline_data")
+            if inline and inline.get("data"):
+                b64_data = inline["data"]
+                break
+        if b64_data:
+            break
+
+    if not b64_data:
+        raise ValueError("No inline image data returned from generateContent")
+
+    raw_bytes = base64.b64decode(b64_data)
+    raw_out = root / "outputs" / "art-raw" / f"{asset_id}_gen.png"
+    target_path = root / meta["target_path"]
+    postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root)
+    _save_manifest_entry(root, meta["section"], asset_id, meta["target_path"], meta["target_size"], source="create_art")
+
+    return {
+        "ok": True,
+        "asset_id": asset_id,
+        "target_path": meta["target_path"],
+        "size": meta["target_size"],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="CreateArt Gemini bridge for Everyone's Game.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_scan = sub.add_parser("scan")
+    p_scan.add_argument("--root", type=Path, default=ROOT)
+    p_scan.add_argument("--create-art-url", default=DEFAULT_CREATE_ART_URL)
+
+    p_enq = sub.add_parser("enqueue")
+    p_enq.add_argument("--root", type=Path, default=ROOT)
+    p_enq.add_argument("--create-art-url", default=DEFAULT_CREATE_ART_URL)
+    p_enq.add_argument("--asset-ids", default="")
+    p_enq.add_argument("--include-placeholders", action="store_true")
+    p_enq.add_argument("--job-name", default="everyones-game-missing-art")
+
+    p_sync = sub.add_parser("sync")
+    p_sync.add_argument("--root", type=Path, default=ROOT)
+    p_sync.add_argument("--create-art-url", default=DEFAULT_CREATE_ART_URL)
+    p_sync.add_argument("--job-id", default=None)
+    p_sync.add_argument("--allow-unapproved", action="store_true")
+
+    p_gen = sub.add_parser("generate")
+    p_gen.add_argument("--root", type=Path, default=ROOT)
+    p_gen.add_argument("--create-art-url", default=DEFAULT_CREATE_ART_URL)
+    p_gen.add_argument("--asset-id", required=True)
+    p_gen.add_argument("--prompt", default=None)
+    p_gen.add_argument("--model", default=DEFAULT_MODEL)
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "scan":
+            result = scan_assets(args.root, args.create_art_url)
+        elif args.command == "enqueue":
+            ids = [x.strip() for x in args.asset_ids.split(",") if x.strip()] or None
+            result = enqueue_assets(args.root, args.create_art_url, ids, args.include_placeholders, args.job_name)
+        elif args.command == "sync":
+            result = sync_from_create_art(args.root, args.create_art_url, args.job_id, args.allow_unapproved)
+        else:
+            result = generate_single(args.root, args.create_art_url, args.asset_id, args.prompt, args.model)
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

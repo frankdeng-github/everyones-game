@@ -341,7 +341,9 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	emit(aiStreamEvent{Type: "session", NativeSessionID: nativeID})
 
 	sysPrompt := "You are the AI assistant inside Everyone's Game Workbench (" + s.cfg.WorkbenchRoot + "). " +
-		"Key files: data/blocks.json, data/items.json, data/recipes.json, data/entities.json, data/biomes.json, data/maps/*.json, data/structures/*.json, data/workbench.json, assets/sprites/, assets/manifest.json, godot/scripts/, rust/crates/, services/multiplayer/. " +
+		"You can inspect and edit all workbench sectors: blocks (data/blocks.json), items (data/items.json), recipes (data/recipes.json), entities (data/entities.json), biomes (data/biomes.json), maps (data/maps/*.json), structures (data/structures/*.json), workbench config (data/workbench.json), sprites/icons (assets/sprites/, assets/icons/items/, assets/manifest.json), Godot scripts/scenes (godot/), Rust crates (rust/crates/), and Go services (services/multiplayer/). " +
+		"For missing art or icons, use tools/assets/create_art_bridge.py or art_* endpoints via CreateArt (Gemini). " +
+		"For Godot scene inspection and edits, use the godot_* MCP tools when available. " +
 		"After editing code or data, run `python3 scripts/verify.py --fast` to verify. Reply concisely in Chinese."
 
 	cmd, stdinPayload := buildAICommand(ctx, runtimeID, execPath, s.cfg.WorkbenchRoot, req.Permission, nativeID, sysPrompt, prompt)
@@ -488,13 +490,16 @@ func buildAICommand(
 		if nativeID != "" {
 			args = append(args, "--resume", nativeID)
 		}
+		mcpConfigPath := filepath.Join(workdir, ".mcp.json")
+		if info, err := os.Stat(mcpConfigPath); err == nil && !info.IsDir() {
+			args = append(args, "--mcp-config", mcpConfigPath)
+		}
 		cmd = exec.CommandContext(ctx, execPath, args...)
 		cmd.Env = append(os.Environ(),
 			"CLAUDE_CODE_ENTRYPOINT=everyones-game-workbench",
 			"CLAUDE_CODE_DISABLE_ARTIFACT=1",
 			"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1",
 			"CLAUDE_CODE_DISABLE_CRON=1",
-			"STUDIO_EXTERNAL_MCP_DISABLED=1",
 		)
 		stdinPayload = prompt
 	case "codex":
@@ -514,9 +519,6 @@ func buildAICommand(
 		stdinPayload = body
 	}
 	cmd.Dir = workdir
-	if len(cmd.Env) == 0 {
-		cmd.Env = append(os.Environ(), "STUDIO_EXTERNAL_MCP_DISABLED=1")
-	}
 	return cmd, stdinPayload
 }
 

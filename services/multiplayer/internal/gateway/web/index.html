@@ -57,6 +57,8 @@
           <button type="button" class="chip" data-prompt="新增一位营地 NPC 同伴，包含对话台词与友好阵营设定">新增 NPC</button>
           <button type="button" class="chip" data-prompt="创建一个新的地图预设与生态群系参数，包含出生点与怪物营哨标记">新增群系/地图</button>
           <button type="button" class="chip" data-prompt="设计一个 5x5x5 的体素建筑结构蓝图并保存到 data/structures/">新增结构蓝图</button>
+          <button type="button" class="chip" data-prompt="扫描 assets/manifest.json 与 data/，找出缺失或占位美术资源，并通过 CreateArt 伴随队列或网关直出补齐">扫描并补齐缺失美术</button>
+          <button type="button" class="chip" data-prompt="使用 Godot MCP 工具检查当前主场景与节点树，排查运行时错误并优化场景结构">用 Godot MCP 检查并优化场景</button>
           <button type="button" class="chip" data-prompt="检查并修复当前工作区问题">体检与修复</button>
         </div>
       </div>
@@ -84,6 +86,7 @@
         <button type="button" role="tab" id="tab-entities" aria-selected="false">角色与生物</button>
         <button type="button" role="tab" id="tab-maps" aria-selected="false">地图设计</button>
         <button type="button" role="tab" id="tab-lobby" aria-selected="false">联机大厅</button>
+        <button type="button" role="tab" id="tab-art" aria-selected="false">美术工坊</button>
         <button type="button" role="tab" id="tab-engine" aria-selected="false">引擎与体检</button>
       </div>
 
@@ -111,7 +114,10 @@
 
         <div class="section-head">
           <h3>物品与武器</h3>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-add-item">+ 新增物品/武器</button>
+          <div class="section-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-ask-ai-items">让 AI 调整</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-add-item">+ 新增物品/武器</button>
+          </div>
         </div>
         <div tabindex="0" role="region" aria-label="物品列表" class="table-wrapper">
           <table class="data-table">
@@ -158,7 +164,10 @@
             <button type="button" class="pill" data-cat="creature">生态生物</button>
             <button type="button" class="pill" data-cat="monster">敌对怪物</button>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-add-entity">+ 新增角色/生物</button>
+          <div class="section-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-ask-ai-entities">让 AI 调整</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-add-entity">+ 新增角色/生物</button>
+          </div>
         </div>
         <div tabindex="0" role="region" aria-label="角色与生物列表" class="table-wrapper">
           <table class="data-table">
@@ -190,6 +199,7 @@
             <button type="button" class="btn btn-danger btn-sm" id="btn-map-del">删除</button>
             <button type="button" class="btn btn-sage btn-sm" id="btn-map-set-active">设为当前</button>
             <button type="button" class="btn btn-primary btn-sm" id="btn-map-save">保存预设</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-ask-ai-map">让 AI 调整</button>
           </div>
         </div>
 
@@ -224,7 +234,10 @@
 
           <div class="section-head">
             <h3>生态群系配置</h3>
-            <span class="muted">勾选启用该群系，点击编辑调整地形与方块</span>
+            <div class="section-actions">
+              <span class="muted">勾选启用该群系，点击编辑调整地形与方块</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-ask-ai-biomes">让 AI 调整</button>
+            </div>
           </div>
           <div tabindex="0" role="region" aria-label="生态群系列表" class="table-wrapper">
             <table class="data-table">
@@ -348,7 +361,41 @@
         </div>
       </div>
 
-      <!-- Panel 5: Engine & Verify -->
+      <!-- Panel 5: Art Workshop -->
+      <div role="tabpanel" id="panel-art" aria-labelledby="tab-art" class="tabpanel" hidden>
+        <div class="art-status-bar">
+          <div class="art-badges">
+            <span class="art-badge" id="art-badge-createart">CreateArt :43215 · 检测中</span>
+            <span class="art-badge" id="art-badge-extension">Chrome 伴随插件 · 检测中</span>
+            <span class="art-badge" id="art-badge-godot">Godot MCP :18085 · 检测中</span>
+          </div>
+          <a href="http://127.0.0.1:43215" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">打开 CreateArt 控制台 ↗</a>
+        </div>
+
+        <div class="section-head">
+          <div class="filter-pills" id="art-filter-pills" role="group" aria-label="美术资源筛选">
+            <button type="button" class="pill active" data-art-filter="all">全部缺口</button>
+            <button type="button" class="pill" data-art-filter="missing">缺失 (missing)</button>
+            <button type="button" class="pill" data-art-filter="placeholder">占位 (placeholder)</button>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-art-refresh">扫描缺口</button>
+          </div>
+        </div>
+
+        <div class="art-actions-bar">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-art-enqueue">推送到 CreateArt 伴随队列</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-art-sync">拉取已采纳图入库</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-art-generate">网关单张直出</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-art-reimport">通知 Godot 重导素材</button>
+        </div>
+
+        <div class="art-gaps-list" id="art-gaps-list">
+          <p class="muted">点击「扫描缺口」或等待自动加载...</p>
+        </div>
+      </div>
+
+      <!-- Panel 6: Engine & Verify -->
       <div role="tabpanel" id="panel-engine" aria-labelledby="tab-engine" class="tabpanel" hidden>
         <div class="engine-cards" id="engine-cards"></div>
         <div class="section-head">

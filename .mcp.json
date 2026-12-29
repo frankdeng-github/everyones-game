@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "everyones-game": {
+      "command": "python3",
+      "args": [
+        "tools/mcp/everyones_game_mcp.py"
+      ]
+    }
+  }
+}

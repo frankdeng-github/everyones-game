@@ -275,7 +275,12 @@ def main() -> None:
     for name in tex_names:
         out = TEX_DIR / f"{name}.png"
         make_block_texture(name, out)
-        textures.append({"name": name, "path": f"assets/textures/blocks/{name}.png", "size": [16, 16]})
+        textures.append({
+            "name": name,
+            "path": f"assets/textures/blocks/{name}.png",
+            "size": [16, 16],
+            "source": "starter",
+        })
 
     make_hero_sprite(SPRITE_DIR / "hero.png")
     make_companion_sprite(SPRITE_DIR / "companion.png")
@@ -284,16 +289,26 @@ def main() -> None:
     make_goblin_sprite(SPRITE_DIR / "goblin.png")
     make_golem_sprite(SPRITE_DIR / "golem.png")
 
+    existing_icons: list[dict] = []
+    if MANIFEST_PATH.is_file():
+        try:
+            old = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+            if isinstance(old.get("icons"), list):
+                existing_icons = old["icons"]
+        except Exception:
+            existing_icons = []
+
     manifest = {
         "textures": textures,
         "sprites": [
-            {"name": "hero", "path": "assets/sprites/hero.png", "size": [16, 24]},
-            {"name": "companion", "path": "assets/sprites/companion.png", "size": [16, 24]},
-            {"name": "elder_npc", "path": "assets/sprites/elder_npc.png", "size": [16, 24]},
-            {"name": "slime", "path": "assets/sprites/slime.png", "size": [16, 24]},
-            {"name": "goblin", "path": "assets/sprites/goblin.png", "size": [16, 24]},
-            {"name": "golem", "path": "assets/sprites/golem.png", "size": [16, 24]},
+            {"name": "hero", "path": "assets/sprites/hero.png", "size": [16, 24], "source": "starter"},
+            {"name": "companion", "path": "assets/sprites/companion.png", "size": [16, 24], "source": "starter"},
+            {"name": "elder_npc", "path": "assets/sprites/elder_npc.png", "size": [16, 24], "source": "starter"},
+            {"name": "slime", "path": "assets/sprites/slime.png", "size": [16, 24], "source": "starter"},
+            {"name": "goblin", "path": "assets/sprites/goblin.png", "size": [16, 24], "source": "starter"},
+            {"name": "golem", "path": "assets/sprites/golem.png", "size": [16, 24], "source": "starter"},
         ],
+        "icons": existing_icons,
     }
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Generated {len(textures)} block textures and 2 sprites.")

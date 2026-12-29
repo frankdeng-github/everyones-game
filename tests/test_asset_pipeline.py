@@ -25,7 +25,14 @@ def test_starter_assets_exist_and_valid() -> None:
         p = ROOT / spr["path"]
         assert p.is_file()
         with Image.open(p) as img:
-            assert img.size == (16, 24)
+            w, h = img.size
+            assert (w == 16 and h == 24) or (sync_assets.is_power_of_two(w) and sync_assets.is_power_of_two(h) and w <= 128 and h <= 128)
+    for icon in manifest.get("icons", []):
+        p = ROOT / icon["path"]
+        assert p.is_file()
+        with Image.open(p) as img:
+            w, h = img.size
+            assert (w == 16 and h == 16) or (sync_assets.is_power_of_two(w) and sync_assets.is_power_of_two(h) and w <= 64 and h <= 64)
     assert (ROOT / "assets" / "LICENSE-ASSETS.md").is_file()
 
 

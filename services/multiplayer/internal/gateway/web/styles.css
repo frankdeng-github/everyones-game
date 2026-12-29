@@ -762,3 +762,21 @@ input:user-invalid {
   background: repeating-conic-gradient(#EAE2D5 0% 25%, #FAF7F2 0% 50%) 50% / 16px 16px;
   cursor: crosshair;
 }
+
+/* M4: Section actions, 16x16 item icons & Art Workshop */
+.section-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.item-cell-name { display: inline-flex; align-items: center; gap: 6px; }
+.item-icon-16 { width: 16px; height: 16px; image-rendering: pixelated; border-radius: 2px; border: 1px solid var(--border); background: var(--surface-alt); flex-shrink: 0; }
+
+.art-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; background: var(--surface-alt); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 12px; }
+.art-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.art-badge { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); }
+.art-badge.ok { border-color: var(--sage); color: var(--sage); background: color-mix(in srgb, var(--sage) 10%, transparent); }
+.art-badge.warn { border-color: var(--amber); color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, transparent); }
+.art-actions-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.art-gaps-list { display: flex; flex-direction: column; gap: 10px; }
+.art-gap-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
+.art-gap-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.art-gap-title { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+.art-gap-meta { font-size: 12px; color: var(--text-muted); }
+.art-gap-prompt { width: 100%; font-family: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); color: var(--text); resize: vertical; min-height: 44px; }
