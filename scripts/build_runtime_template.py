@@ -140,6 +140,20 @@ def build_template(
     _copy_tree(godot_src / "runtime", runtime_godot / "runtime")
     _copy_tree(godot_src / "shaders", runtime_godot / "shaders")
 
+    # 4b. Copy compliance & legal notices into runtime_godot/licenses/
+    licenses_dir = runtime_godot / "licenses"
+    licenses_dir.mkdir(parents=True, exist_ok=True)
+    for src_rel, dst_name in (
+        ("LICENSE", "LICENSE"),
+        ("THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.txt"),
+        ("AI_DISCLOSURE.md", "AI_DISCLOSURE.md"),
+        ("assets/LICENSE-ASSETS.md", "LICENSE-ASSETS.md"),
+        ("assets/CC0_ATTRIBUTION.md", "CC0_ATTRIBUTION.md"),
+    ):
+        src_p = repo_root / src_rel
+        if src_p.is_file():
+            shutil.copy2(src_p, licenses_dir / dst_name)
+
     # 5. Collect manifest files
     files = sorted(
         p.relative_to(runtime_godot).as_posix()

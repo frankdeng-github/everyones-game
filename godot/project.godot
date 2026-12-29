@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="Everyone's Game"
+config/name="everyones-game"
 run/main_scene="res://scenes/OurWorld.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 

@@ -1,4 +1,4 @@
-# Everyone's Game — Multiplayer Control Plane (Go)
+# everyones-game — Multiplayer Control Plane (Go)
 
 Stdlib-only Go control-plane service (`services/multiplayer/`) following the **Go Control Plane ↔ Rust `voxel-core` Data Plane** architecture:
 

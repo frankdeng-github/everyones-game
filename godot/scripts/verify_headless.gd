@@ -513,6 +513,30 @@ func _init() -> void:
 
 	hud.open_workbench()
 	hud.open_menu()
+	hud.open_licenses()
+	if not hud._licenses_open or not hud._licenses_text.text.contains("Godot") or not hud._licenses_text.text.contains("MPL-2.0"):
+		printerr("[HEADLESS_VERIFY] FAIL: licenses modal did not load Godot / MPL-2.0 notices")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	hud._show_licenses_tab("ai")
+	if not hud._licenses_text.text.contains("audiocpp-stable-audio-3-sfx"):
+		printerr("[HEADLESS_VERIFY] FAIL: licenses modal AI tab missing audiocpp-stable-audio-3-sfx disclosure")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	hud._unhandled_input(esc_ev)
+	if hud._licenses_open:
+		printerr("[HEADLESS_VERIFY] FAIL: Esc did not close licenses modal")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
 	hud.close_all_modals()
 
 	# M2 RID rendering assertions
@@ -677,6 +701,21 @@ func _init() -> void:
 		await process_frame
 		quit(1)
 		return
+	var rt_hud := rt_root.get_node_or_null("HudAndMenus")
+	if rt_hud == null:
+		printerr("[HEADLESS_VERIFY] FAIL: Missing HudAndMenus in main_runtime.tscn")
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	rt_hud.open_licenses_modal()
+	if not str(rt_hud.get_licenses_text()).contains("Godot"):
+		printerr("[HEADLESS_VERIFY] FAIL: RuntimeHudAndMenus licenses text missing Godot")
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	rt_hud.close_licenses_modal()
 	rt_root.queue_free()
 	await process_frame
 

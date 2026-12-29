@@ -1,6 +1,6 @@
-# Everyone's Game (Voxel Studio)
+# everyones-game
 
-A voxel studio & sandbox engine built with a **5-Crate Rust Engine + Godot 4.7 (`gdext` 0.5.6) + Go Multiplayer Control Plane**.
+A voxel sandbox & game creation engine built with a **5-Crate Rust Engine + Godot 4.7 (`gdext` 0.5.6) + Go Multiplayer Control Plane**.
 
 ## Architecture
 
@@ -29,13 +29,15 @@ python3 scripts/verify.py --fast
 ./scripts/run_game.sh
 ```
 
-## License Split
+## License & Disclosures
 
 - **Code (`rust/`, `godot/`, `services/`, `scripts/`, `tools/`)**: GNU GPL v3.0 ([LICENSE](LICENSE))
-- **Assets (`assets/`)**: All Rights Reserved ([assets/LICENSE-ASSETS.md](assets/LICENSE-ASSETS.md))
+- **Third-Party Software Notices**: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)
+- **Assets (`assets/`)**: [assets/LICENSE-ASSETS.md](assets/LICENSE-ASSETS.md)
+- **AI Content & Asset Provenance Disclosure**: [AI_DISCLOSURE.md](AI_DISCLOSURE.md)
 
 
-## Voxel Studio (M0–M5)
+## Editor & Export (M0–M5)
 - **Studio**: Launch `godot/studio/main_window.tscn` (Project Hub, 3D RID Viewport, Trigger Graph & Rhai Editor, Schema Inspector, AI Dock, and Export Game dialog).
 - **Export**: Click **Export Game** in the top toolbar to export `game_data` or `pck` bundles via `studio_daemon`.
 - **Multiplayer Control Plane**: `services/multiplayer/` provides lobby, node registry, and signed join tickets.

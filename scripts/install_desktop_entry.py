@@ -79,7 +79,7 @@ def build_desktop_entry(
             "[Desktop Entry]",
             "Version=1.0",
             "Type=Application",
-            "Name=Everyone's Game 工作台",
+            "Name=everyones-game 工作台",
             "GenericName=AI Game Workbench",
             "Comment=一键启动后端与 AI 编辑工作台（可对话改游戏并一键拉起 Godot）",
             f'Exec="{python_bin}" "{launcher}" workbench',

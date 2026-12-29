@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// ProjectRecord represents a registered Voxel Studio project.
+// ProjectRecord represents a registered everyones-game project.
 type ProjectRecord struct {
 	ID              string `json:"id"`
 	Name            string `json:"name"`

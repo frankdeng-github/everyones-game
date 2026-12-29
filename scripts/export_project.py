@@ -18,6 +18,15 @@ from build_runtime_template import build_template, default_out_dir
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXCLUDED_PROJECT_DIRS = {".studio", ".git", ".jj", "target", "__pycache__"}
+EXCLUDED_ASSET_DIRS = {"concepts", "__pycache__"}
+EXCLUDED_ASSET_SUFFIXES = (".sheet.png", ".blueprint.json", ".inspect.json")
+LEGAL_FILES = (
+    ("LICENSE", "LICENSE"),
+    ("THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.txt"),
+    ("AI_DISCLOSURE.md", "AI_DISCLOSURE.md"),
+    ("assets/LICENSE-ASSETS.md", "LICENSE-ASSETS.md"),
+    ("assets/CC0_ATTRIBUTION.md", "CC0_ATTRIBUTION.md"),
+)
 
 
 def find_godot_cmd(filesystem_paths: list[Path] | None = None) -> list[str]:
@@ -86,7 +95,12 @@ def validate_project(project_dir: Path, repo_root: Path = REPO_ROOT) -> dict:
     return data
 
 
-def _overlay_copy(src: Path, dst: Path, exclude_names: set[str] | None = None) -> None:
+def _overlay_copy(
+    src: Path,
+    dst: Path,
+    exclude_names: set[str] | None = None,
+    exclude_suffixes: tuple[str, ...] = (),
+) -> None:
     """Recursively copy src into dst, overwriting existing files."""
     if not src.exists():
         return
@@ -97,7 +111,21 @@ def _overlay_copy(src: Path, dst: Path, exclude_names: set[str] | None = None) -
         target_root = dst / rel_root
         target_root.mkdir(parents=True, exist_ok=True)
         for fname in files:
+            if exclude_suffixes and fname.endswith(exclude_suffixes):
+                continue
             shutil.copy2(Path(root) / fname, target_root / fname)
+
+
+def _copy_legal_files(repo_root: Path, dest_dir: Path) -> list[str]:
+    """Copy existing legal/compliance files into dest_dir and return copied filenames."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    copied: list[str] = []
+    for src_rel, dst_name in LEGAL_FILES:
+        src_p = repo_root / src_rel
+        if src_p.is_file():
+            shutil.copy2(src_p, dest_dir / dst_name)
+            copied.append(dst_name)
+    return sorted(copied)
 
 
 def materialize_game_data(
@@ -115,7 +143,12 @@ def materialize_game_data(
     if project_meta.get("extends_base_pack", False):
         _overlay_copy(base_pack_dir, dest_dir)
         if assets_dir.exists():
-            _overlay_copy(assets_dir, dest_dir / "assets")
+            _overlay_copy(
+                assets_dir,
+                dest_dir / "assets",
+                exclude_names=EXCLUDED_ASSET_DIRS,
+                exclude_suffixes=EXCLUDED_ASSET_SUFFIXES,
+            )
 
     _overlay_copy(project_dir, dest_dir, exclude_names=EXCLUDED_PROJECT_DIRS)
     return dest_dir
@@ -208,6 +241,8 @@ def export_project(
 
     launcher_path = out_dir / f"run_{project_id}.sh"
     _write_launcher(launcher_path, mode=mode, project_id=project_id)
+    legal_files = _copy_legal_files(repo_root, out_dir)
+    _copy_legal_files(repo_root, bundle_runtime / "licenses")
 
     smoke_passed: bool | None = None
     if smoke_test:
@@ -235,6 +270,7 @@ def export_project(
         "includes_studio": False,
         "pck_file": pck_path.name if pck_path else None,
         "launcher": launcher_path.name,
+        "legal_files": legal_files,
     }
     (out_dir / "export_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 

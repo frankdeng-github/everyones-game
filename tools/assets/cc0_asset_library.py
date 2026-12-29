@@ -27,7 +27,7 @@ from sync_assets import atomic_write_bytes, is_power_of_two, load_manifest, save
 
 POLYHAVEN_API_BASE = os.environ.get("EG_POLYHAVEN_API_URL", "https://api.polyhaven.com").rstrip("/")
 AMBIENTCG_API_BASE = os.environ.get("EG_AMBIENTCG_API_URL", "https://ambientcg.com/api/v2").rstrip("/")
-USER_AGENT = "EveryonesGame-VoxelStudio/1.0 (https://github.com/everyones-game)"
+USER_AGENT = "everyones-game/1.0 (https://github.com/everyones-game)"
 MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 _CACHE_TTL_SEC = 900.0
 _SLUG_RE = re.compile(r"^[a-z0-9_]+$")

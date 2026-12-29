@@ -1,4 +1,4 @@
-# Everyone's Game — Design System (`Sunlit Cedar & Terracotta Fieldcraft`)
+# everyones-game — Design System (`Sunlit Cedar & Terracotta Fieldcraft`)
 
 ## Part A: Visual Direction & Anti-Cliché Stance
 - **Theme**: Sunlit Cedar & Terracotta Fieldcraft — warm, tactile, daylight-first voxel sandbox UI inspired by hand-planed cedar wood, unglazed terracotta, and clean field-journal typography.

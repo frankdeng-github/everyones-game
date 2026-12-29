@@ -1,4 +1,4 @@
-# AGENTS.md — Everyone's Game (Voxel Studio)
+# AGENTS.md — everyones-game
 
 ## 1. Authoritative Verification Commands
 Fast check (local & Forgejo CI):

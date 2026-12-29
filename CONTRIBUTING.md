@@ -1,6 +1,6 @@
-# Contributing to Everyone's Game
+# Contributing to everyones-game
 
-Welcome! Everyone's Game uses a 3-plane architecture so contributors can work on
+Welcome! everyones-game uses a 3-plane architecture so contributors can work on
 data (`data/*.json`), Godot presentation (`godot/scripts/`), or Rust engine
 crates (`rust/crates/*`) independently.
 

@@ -1,6 +1,6 @@
 # Sunlit Demo (`sample_project/`)
 
-Official Voxel Studio sample project (`schema_version: 3`, `extends_base_pack: true`).
+Official everyones-game sample project (`schema_version: 3`, `extends_base_pack: true`).
 
 ## Contents
 - `project.json`: Project manifest targeting `sunlit_grove`.

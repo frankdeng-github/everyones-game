@@ -1,6 +1,6 @@
-# Everyone's Game — 5-Crate Voxel Studio Architecture
+# everyones-game — 5-Crate Architecture
 
-> **Status**: 5-Crate Voxel Studio architecture (`voxel-schema`, `voxel-core`, `voxel-mesher`, `voxel-scripting`, `voxel-godot`).
+> **Status**: 5-Crate architecture (`voxel-schema`, `voxel-core`, `voxel-mesher`, `voxel-scripting`, `voxel-godot`).
 
 ## 1. Schema Plane (`data/*.json`, `data/tags/*.json` + `voxel-schema`)
 
@@ -20,7 +20,7 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 
 ---
 
-## 2. 5-Crate Voxel Studio Contracts
+## 2. 5-Crate Contracts
 
 ### `voxel-core` (simulation, world, physics, protocol; NO meshing, NO scripting, NO Godot)
 - `DimensionId(ResourceId)` (default `everyones_game:overworld`), `DimChunkPos { dim, pos }`.
@@ -81,7 +81,7 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 - **Dynamic Runtime Container HUD (`godot/runtime/hud_and_menus.gd`)**: `RuntimeHudAndMenus.open_container_from_schema(container_json)` dynamically builds `cols × rows` container slots from `ContainerManager.snapshot_json` / `ContainerLayoutDef` and handles `world_bridge.ui_event` (`toast`, `open_container`) without any `res://studio/` imports.
 
 
-## M0–M5 Voxel Studio Architecture Summary
+## M0–M5 Architecture Summary
 
 - **M0 (5-Crate Foundation & Arch Guard)**: `voxel-schema`, `voxel-core`, `voxel-mesher`, `voxel-scripting`, `voxel-godot` with strict dependency boundaries enforced by `scripts/arch_guard.py`.
 - **M1 (Project Hub & Schema Inspector)**: `studio_daemon` HTTP API (`/api/v1/projects`), `ProjectHubPanel`, `SchemaFormBuilder`, and `InspectorPanel` for schema-driven editing.

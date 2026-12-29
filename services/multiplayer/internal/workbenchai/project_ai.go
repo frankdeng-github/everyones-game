@@ -210,7 +210,7 @@ func WriteProjectMCPConfig(projectPath, repoRoot string) (string, error) {
 // BuildProjectSystemPrompt builds a project-sandboxed system prompt with sector and target_id.
 func BuildProjectSystemPrompt(proj ProjectInfo, sector, targetID string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are the Voxel Studio AI assistant for project %q (id: %s).\n", proj.Name, proj.ID)
+	fmt.Fprintf(&b, "You are the everyones-game AI assistant for project %q (id: %s).\n", proj.Name, proj.ID)
 	fmt.Fprintf(&b, "STRICT SANDBOX RULE: You may ONLY read or modify files inside %s. Never access or modify files outside this project directory.\n", proj.Path)
 	if sector != "" {
 		fmt.Fprintf(&b, "Active Sector: %s\n", sector)
