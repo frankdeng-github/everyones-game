@@ -35,7 +35,7 @@ const DEFAULT_UNLOAD_GRACE_TICKS: u32 = 40;
 struct DimensionWorld {
     chunks: HashMap<ChunkPos, Arc<ChunkData>>,
     dirty_storage: HashSet<ChunkPos>,
-    beacons: Vec<[i32; 3]>,
+    beacons: HashMap<[i32; 3], u64>,
 }
 
 pub struct IntegratedServer {
@@ -52,6 +52,7 @@ pub struct IntegratedServer {
     pending_gen: HashSet<DimChunkPos>,
     gen_pool: GenPool,
     storage_io: Option<StorageIo>,
+    meta_load_error: Option<String>,
     pub player_pos: [f32; 3],
     pub spawn_pos: [f32; 3],
     pub player_hp: f32,
@@ -108,9 +109,21 @@ impl IntegratedServer {
         let workers = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 4))
             .unwrap_or(2);
-        let loaded_meta = save_dir
-            .as_ref()
-            .and_then(|dir| DataFixer::load_world_meta(dir).ok().flatten());
+        let mut meta_load_error = None;
+        let loaded_meta = match save_dir.as_ref() {
+            Some(dir) => match DataFixer::load_world_meta(dir) {
+                Ok(meta) => meta,
+                Err(e) => {
+                    let msg = format!("Failed to load world_meta.json: {e}");
+                    transport.send(ServerPacket::Error {
+                        message: msg.clone(),
+                    });
+                    meta_load_error = Some(msg);
+                    None
+                }
+            },
+            None => None,
+        };
         let effective_preset_key = match &loaded_meta {
             Some(meta) => preset_key.or_else(|| meta.map_preset.clone()),
             None => preset_key,
@@ -132,7 +145,9 @@ impl IntegratedServer {
         let mut active_dimension = DimensionId::overworld();
         let mut player_pos = if let Some(ref preset) = active_preset {
             let height_noise = GradientNoise::new(effective_seed);
-            let biome_noise = GradientNoise::new(effective_seed.wrapping_add(1));
+            let biome_noise = GradientNoise::new(
+                effective_seed.wrapping_add(voxel_world::BIOME_NOISE_SEED_OFFSET),
+            );
             let col = sample_column(
                 preset.spawn[0],
                 preset.spawn[2],
@@ -152,6 +167,7 @@ impl IntegratedServer {
         let mut selected_hotbar = 0usize;
         let mut inventory = Vec::new();
         let mut camp_stockpile = Vec::new();
+        let mut tickets = ChunkTicketManager::new(DEFAULT_UNLOAD_GRACE_TICKS);
         let mut tick_count = 0u64;
         let mut companions: Vec<Box<dyn CompanionBrain>> = Vec::new();
         let mut dimensions: HashMap<DimensionId, DimensionWorld> = HashMap::new();
@@ -178,7 +194,19 @@ impl IntegratedServer {
             tick_count = meta.tick_count;
             for b in meta.beacons {
                 let bdim = DimensionId(b.dimension);
-                dimensions.entry(bdim).or_default().beacons.push(b.pos);
+                let (cpos, _) =
+                    world_to_chunk_and_local(WorldVoxelPos::new(b.pos[0], b.pos[1], b.pos[2]));
+                let ticket_id = tickets.add_ticket(
+                    TicketKind::CampBeacon,
+                    DimChunkPos::new(bdim.clone(), cpos),
+                    1,
+                    1,
+                );
+                dimensions
+                    .entry(bdim)
+                    .or_default()
+                    .beacons
+                    .insert(b.pos, ticket_id);
             }
             for c in meta.companions {
                 let mut brain = DeterministicGatherBrain::new(
@@ -204,7 +232,6 @@ impl IntegratedServer {
         dimensions.entry(active_dimension.clone()).or_default();
 
         let pchunk = voxel_to_chunk_pos(player_pos);
-        let mut tickets = ChunkTicketManager::new(DEFAULT_UNLOAD_GRACE_TICKS);
         let player_ticket_id = tickets.add_ticket(
             TicketKind::Player,
             DimChunkPos::new(active_dimension.clone(), pchunk),
@@ -226,6 +253,7 @@ impl IntegratedServer {
             pending_gen: HashSet::new(),
             gen_pool,
             storage_io,
+            meta_load_error,
             player_pos,
             spawn_pos,
             player_hp,
@@ -322,13 +350,19 @@ impl IntegratedServer {
         };
         for (dim, dw) in &mut self.dimensions {
             let mut batch = Vec::new();
-            for (&cpos, chunk) in &dw.chunks {
-                batch.push((cpos, chunk.to_dense()));
+            for &cpos in &dw.dirty_storage {
+                if let Some(chunk) = dw.chunks.get(&cpos) {
+                    batch.push((cpos, chunk.to_dense()));
+                }
             }
             dw.dirty_storage.clear();
-            storage.request_save_batch(dim.clone(), batch);
+            if !batch.is_empty() {
+                storage.request_save_batch(dim.clone(), batch);
+            }
         }
-        storage.request_save_meta(self.build_world_meta());
+        if self.meta_load_error.is_none() {
+            storage.request_save_meta(self.build_world_meta());
+        }
     }
 
     pub fn execute_command_direct(&mut self, line: &str) -> CommandResult {
@@ -401,7 +435,10 @@ impl IntegratedServer {
                         });
                     }
                     StorageResult::Saved { .. } | StorageResult::MetaSaved => {}
-                    StorageResult::Error { message, .. } => {
+                    StorageResult::Error { pos, message } => {
+                        if let Some(p) = pos {
+                            self.pending_gen.remove(&p);
+                        }
                         self.transport.send(ServerPacket::Error { message });
                     }
                 }
@@ -468,7 +505,7 @@ impl IntegratedServer {
                 let Some(dw) = dw_opt else {
                     return false;
                 };
-                dw.chunks.contains_key(&ChunkPos::new(cx, 0, cz))
+                (-1..=3).any(|cy| dw.chunks.contains_key(&ChunkPos::new(cx, cy, cz)))
             };
             let ground_y_at = |x: i32, z: i32| -> Option<f32> {
                 let dw = dw_opt?;
@@ -490,7 +527,8 @@ impl IntegratedServer {
                 None
             };
             let height_noise = GradientNoise::new(seed);
-            let biome_noise = GradientNoise::new(seed.wrapping_add(1));
+            let biome_noise =
+                GradientNoise::new(seed.wrapping_add(voxel_world::BIOME_NOISE_SEED_OFFSET));
             let preset_ref = self.active_preset.as_deref();
             let biome_at = |x: i32, z: i32| -> Option<String> {
                 let col = sample_column(x, z, registry, preset_ref, &height_noise, &biome_noise);
@@ -619,7 +657,7 @@ impl IntegratedServer {
             .get(&self.active_dimension)
             .map(|dw| {
                 dw.beacons
-                    .iter()
+                    .keys()
                     .map(|&[x, y, z]| BeaconPosSnapshot { x, y, z })
                     .collect()
             })
@@ -705,14 +743,18 @@ impl IntegratedServer {
     fn handle_sim_command(&mut self, cmd: SimCommand) {
         match cmd {
             SimCommand::MovePlayer { dx, dy, dz } => {
-                self.set_player_pos_internal([
-                    self.player_pos[0] + dx,
-                    self.player_pos[1] + dy,
-                    self.player_pos[2] + dz,
-                ]);
+                if dx.is_finite() && dy.is_finite() && dz.is_finite() {
+                    self.set_player_pos_internal([
+                        self.player_pos[0] + dx,
+                        self.player_pos[1] + dy,
+                        self.player_pos[2] + dz,
+                    ]);
+                }
             }
             SimCommand::SetPlayerPos { x, y, z } => {
-                self.set_player_pos_internal([x, y, z]);
+                if x.is_finite() && y.is_finite() && z.is_finite() {
+                    self.set_player_pos_internal([x, y, z]);
+                }
             }
             SimCommand::SelectHotbar { slot } => {
                 if slot < HOTBAR_SIZE {
@@ -725,7 +767,12 @@ impl IntegratedServer {
                 let dw = self.dimensions.entry(dim.clone()).or_default();
                 if let Some((drop_item, delta)) = break_voxel(&self.registry, &dim, dw, x, y, z) {
                     self.transport.send(delta);
-                    add_item_stack(&mut self.inventory, &drop_item, 1);
+                    if let Some(item) = drop_item {
+                        add_item_stack(&mut self.inventory, &item, 1);
+                    }
+                    if let Some(ticket_id) = dw.beacons.remove(&[x, y, z]) {
+                        self.tickets.remove_ticket(ticket_id);
+                    }
                     self.snapshot_dirty = true;
                 }
             }
@@ -748,6 +795,9 @@ impl IntegratedServer {
                     });
                     return;
                 };
+                let dim = self.active_dimension.clone();
+                let (bchunk, _) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+                self.ensure_chunk_loaded(&dim, bchunk);
                 if !consume_item_stack(&mut self.inventory, &item_def.key, 1) {
                     self.transport.send(ServerPacket::Error {
                         message: format!("Insufficient {item_key}"),
@@ -755,7 +805,6 @@ impl IntegratedServer {
                     return;
                 }
 
-                let dim = self.active_dimension.clone();
                 let dw = self.dimensions.entry(dim.clone()).or_default();
                 let delta = set_voxel(dw, &dim, x, y, z, block_id);
                 self.transport.send(delta);
@@ -764,17 +813,18 @@ impl IntegratedServer {
                     .map(|r| r.short_key() == "camp_beacon")
                     .unwrap_or(false)
                 {
-                    if !dw.beacons.contains(&[x, y, z]) {
-                        dw.beacons.push([x, y, z]);
+                    if let std::collections::hash_map::Entry::Vacant(e) =
+                        dw.beacons.entry([x, y, z])
+                    {
+                        let ticket_id = self.tickets.add_ticket(
+                            TicketKind::CampBeacon,
+                            DimChunkPos::new(dim, bchunk),
+                            1,
+                            1,
+                        );
+                        e.insert(ticket_id);
+                        self.spawn_companions_at([x, y, z]);
                     }
-                    let (bchunk, _) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
-                    self.tickets.add_ticket(
-                        TicketKind::CampBeacon,
-                        DimChunkPos::new(dim, bchunk),
-                        1,
-                        1,
-                    );
-                    self.spawn_companions_at([x, y, z]);
                 }
 
                 self.snapshot_dirty = true;
@@ -917,7 +967,13 @@ impl IntegratedServer {
             }
             SimCommand::RespawnPlayer => {
                 self.player_hp = self.player_max_hp;
-                self.player_pos = self.spawn_pos;
+                if self.active_dimension != DimensionId::overworld() {
+                    self.active_dimension = DimensionId::overworld();
+                    self.dimensions
+                        .entry(self.active_dimension.clone())
+                        .or_default();
+                }
+                self.set_player_pos_internal(self.spawn_pos);
                 self.snapshot_dirty = true;
             }
             SimCommand::SummonEntity {
@@ -956,6 +1012,8 @@ impl IntegratedServer {
                     return CommandResult::err(format!("Unknown block: {block}"));
                 };
                 let dim = self.active_dimension.clone();
+                let (cpos, _) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+                self.ensure_chunk_loaded(&dim, cpos);
                 let dw = self.dimensions.entry(dim.clone()).or_default();
                 let delta = set_voxel(dw, &dim, x, y, z, block_id);
                 self.transport.send(delta);
@@ -1143,7 +1201,10 @@ impl IntegratedServer {
             if let Err(e) = std::fs::create_dir_all(&dir) {
                 return CommandResult::err(format!("Failed to create structures dir: {e}"));
             }
-            let json = structure_to_json(&structure);
+            let json = match serde_json::to_string_pretty(&structure) {
+                Ok(j) => j,
+                Err(e) => return CommandResult::err(format!("Failed to serialize structure: {e}")),
+            };
             let target = dir.join(format!("{key}.json"));
             let tmp = dir.join(format!(".{key}.json.tmp"));
             if let Err(e) = std::fs::write(&tmp, json) {
@@ -1216,7 +1277,7 @@ impl IntegratedServer {
 
         let mut beacons = Vec::new();
         for (dim, dw) in &self.dimensions {
-            for &pos in &dw.beacons {
+            for &pos in dw.beacons.keys() {
                 beacons.push(BeaconSaveState {
                     dimension: dim.resource_id().clone(),
                     pos,
@@ -1368,7 +1429,7 @@ fn break_voxel(
     x: i32,
     y: i32,
     z: i32,
-) -> Option<(String, ServerPacket)> {
+) -> Option<(Option<String>, ServerPacket)> {
     let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
     let arc_chunk = dw.chunks.get_mut(&cpos)?;
     let old_id = arc_chunk.get(local.x as usize, local.y as usize, local.z as usize);
@@ -1376,7 +1437,7 @@ fn break_voxel(
     if old_id == air_id {
         return None;
     }
-    let drop_item = registry.block(old_id).and_then(|b| b.drop_item.clone())?;
+    let drop_item = registry.block(old_id).and_then(|b| b.drop_item.clone());
     let chunk_mut = Arc::make_mut(arc_chunk);
     chunk_mut.set(local.x as usize, local.y as usize, local.z as usize, air_id);
     dw.dirty_storage.insert(cpos);
@@ -1418,63 +1479,10 @@ impl<'a> WorldAccess for ServerWorldAccess<'a> {
     fn break_block_for_companion(&mut self, x: i32, y: i32, z: i32) -> Option<String> {
         let (drop_item, delta) = break_voxel(self.registry, self.dim, self.dw, x, y, z)?;
         self.deltas.push(delta);
-        Some(drop_item)
+        drop_item
     }
 
     fn deposit_to_camp(&mut self, item_key: String, count: u16) {
         add_item_stack(self.camp_stockpile, &item_key, count);
     }
-}
-
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-fn structure_to_json(s: &StructureDef) -> String {
-    let mut out = String::from("{\n");
-    out.push_str(&format!("  \"key\": {},\n", json_escape(&s.key)));
-    out.push_str(&format!("  \"name\": {},\n", json_escape(&s.name)));
-    out.push_str(&format!(
-        "  \"size\": [{}, {}, {}],\n",
-        s.size[0], s.size[1], s.size[2]
-    ));
-    out.push_str(&format!(
-        "  \"anchor\": [{}, {}, {}],\n",
-        s.anchor[0], s.anchor[1], s.anchor[2]
-    ));
-    let biomes: Vec<String> = s.biomes.iter().map(|b| json_escape(b)).collect();
-    out.push_str(&format!("  \"biomes\": [{}],\n", biomes.join(", ")));
-    out.push_str("  \"palette\": {\n");
-    let palette_entries: Vec<String> = s
-        .palette
-        .iter()
-        .map(|(k, v)| format!("    {}: {}", json_escape(k), json_escape(v)))
-        .collect();
-    out.push_str(&palette_entries.join(",\n"));
-    out.push_str("\n  },\n  \"layers\": [\n");
-    let layer_strs: Vec<String> = s
-        .layers
-        .iter()
-        .map(|layer| {
-            let rows: Vec<String> = layer.iter().map(|r| json_escape(r)).collect();
-            format!("    [{}]", rows.join(", "))
-        })
-        .collect();
-    out.push_str(&layer_strs.join(",\n"));
-    out.push_str("\n  ]\n}\n");
-    out
 }

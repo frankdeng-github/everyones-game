@@ -82,6 +82,7 @@ impl ClientWorld {
                     self.chunks.remove(&pos);
                     self.dirty_chunks.remove(&pos);
                     self.pending_mesh.remove(&pos);
+                    self.ready_meshes.retain(|(p, _)| p != &pos);
                     self.unloaded_chunks.push_back(pos);
                 }
                 ServerPacket::BlockDelta {
@@ -146,10 +147,15 @@ impl ClientWorld {
         let dirty: Vec<DimChunkPos> = self.dirty_chunks.drain().collect();
         for pos in dirty {
             if pos.dim != self.active_dimension {
+                self.dirty_chunks.insert(pos);
                 continue;
             }
             if let Some(chunk) = self.chunks.get(&pos).cloned() {
-                if self.pending_mesh.insert(pos.clone()) {
+                if !self.pending_mesh.insert(pos.clone()) {
+                    self.dirty_chunks.insert(pos);
+                    continue;
+                }
+                {
                     let dim = pos.dim.clone();
                     let cp = pos.pos;
                     let neighbors = Box::new(OwnedNeighbors {

@@ -18,8 +18,14 @@ pub fn raycast_voxel<F>(
 where
     F: FnMut(WorldVoxelPos) -> BlockId,
 {
+    if !origin.iter().all(|v| v.is_finite())
+        || !dir.iter().all(|v| v.is_finite())
+        || !max_dist.is_finite()
+    {
+        return None;
+    }
     let len_sq = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2];
-    if len_sq < 1e-12 || max_dist <= 0.0 {
+    if !len_sq.is_finite() || len_sq < 1e-12 || max_dist <= 0.0 {
         return None;
     }
     let inv_len = 1.0 / len_sq.sqrt();
@@ -134,4 +140,16 @@ where
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raycast_rejects_non_finite_inputs() {
+        assert!(raycast_voxel([f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], 5.0, |_| 1).is_none());
+        assert!(raycast_voxel([0.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], 5.0, |_| 1).is_none());
+        assert!(raycast_voxel([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], f32::NAN, |_| 1).is_none());
+    }
 }

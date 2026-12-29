@@ -9,3 +9,4 @@ voxel-data = { path = "../voxel-data" }
 voxel-world = { path = "../voxel-world" }
 voxel-protocol = { path = "../voxel-protocol" }
 serde.workspace = true
+serde_json.workspace = true

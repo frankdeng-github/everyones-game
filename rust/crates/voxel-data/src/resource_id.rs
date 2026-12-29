@@ -109,6 +109,12 @@ fn validate_namespace(ns: &str, raw: &str) -> Result<(), DataError> {
             reason: "empty namespace".to_string(),
         });
     }
+    if ns == "." || ns == ".." || ns.contains("..") {
+        return Err(DataError::InvalidResourceId {
+            raw: raw.to_string(),
+            reason: "invalid path traversal in namespace".to_string(),
+        });
+    }
     if !ns
         .bytes()
         .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.'))
@@ -144,4 +150,17 @@ fn validate_path(path: &str, raw: &str) -> Result<(), DataError> {
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_dot_and_dotdot_namespaces() {
+        assert!(ResourceId::parse(".:air").is_err());
+        assert!(ResourceId::parse("..:escape").is_err());
+        assert!(ResourceId::parse("foo..bar:air").is_err());
+        assert!(ResourceId::parse("everyones_game:air").is_ok());
+    }
 }

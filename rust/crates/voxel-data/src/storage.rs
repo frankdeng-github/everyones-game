@@ -127,7 +127,11 @@ impl ChunkBinaryCodec {
             let val = *palette
                 .get(pidx as usize)
                 .ok_or(StorageError::InvalidPaletteIndex(pidx))?;
-            out.resize(out.len() + run, val);
+            let new_len = out.len().saturating_add(run);
+            if new_len > CHUNK_VOLUME {
+                return Err(StorageError::InvalidVolume(new_len));
+            }
+            out.resize(new_len, val);
         }
 
         if out.len() != CHUNK_VOLUME {
@@ -182,5 +186,24 @@ mod tests {
         encoded[6] ^= 0xFF;
         let err = ChunkBinaryCodec::decode(&encoded).unwrap_err();
         assert!(matches!(err, StorageError::CrcMismatch { .. }));
+    }
+
+    #[test]
+    fn rejects_rle_overflow_volume() {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(MAGIC);
+        payload.push(VERSION);
+        payload.extend_from_slice(&1u16.to_le_bytes()); // palette_len = 1
+        payload.extend_from_slice(&1u16.to_le_bytes()); // palette[0] = 1
+                                                        // Two runs of 30000 -> 60000 > CHUNK_VOLUME (32768)
+        payload.extend_from_slice(&30000u16.to_le_bytes());
+        payload.extend_from_slice(&0u16.to_le_bytes());
+        payload.extend_from_slice(&30000u16.to_le_bytes());
+        payload.extend_from_slice(&0u16.to_le_bytes());
+        let crc = crc32fast::hash(&payload);
+        payload.extend_from_slice(&crc.to_le_bytes());
+
+        let err = ChunkBinaryCodec::decode(&payload).unwrap_err();
+        assert!(matches!(err, StorageError::InvalidVolume(30000)));
     }
 }

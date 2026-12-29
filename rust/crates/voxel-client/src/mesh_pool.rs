@@ -152,7 +152,7 @@ fn mesh_loop(
                     Err(_) => return,
                 };
             }
-            if guard.shutdown && guard.heap.is_empty() {
+            if guard.shutdown {
                 return;
             }
             guard.heap.pop().map(|p| p.task)

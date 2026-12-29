@@ -18,4 +18,4 @@ pub use noise::GradientNoise;
 pub use phys::{is_aabb_colliding, sweep_aabb, Aabb, SweepResult};
 pub use raycast::{raycast_voxel, RaycastHit};
 pub use structure::{extract_structure_from_voxels, plan_structure_blocks, StructureBlockWrite};
-pub use terrain::{generate_chunk, TerrainGenerator};
+pub use terrain::{generate_chunk, TerrainGenerator, BIOME_NOISE_SEED_OFFSET};

@@ -82,34 +82,6 @@ impl GameDataRegistry {
         DataPackLoader::load(base_dir, overlay_dirs)
     }
 
-    #[allow(dead_code, clippy::too_many_arguments)]
-    pub(crate) fn from_raw(
-        blocks: Vec<BlockDef>,
-        items: Vec<ItemDef>,
-        recipes: Vec<RecipeDef>,
-        biomes: Vec<BiomeDef>,
-        entities: Vec<EntityDef>,
-        raw_block_tags: HashMap<ResourceId, Vec<String>>,
-        raw_item_tags: HashMap<ResourceId, Vec<String>>,
-        raw_biome_tags: HashMap<ResourceId, Vec<String>>,
-        raw_entity_tags: HashMap<ResourceId, Vec<String>>,
-    ) -> Result<Self, DataError> {
-        Self::from_raw_v2(
-            blocks,
-            items,
-            recipes,
-            biomes,
-            entities,
-            Vec::new(),
-            Vec::new(),
-            "sunlit_grove".to_string(),
-            raw_block_tags,
-            raw_item_tags,
-            raw_biome_tags,
-            raw_entity_tags,
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_raw_v2(
         blocks: Vec<BlockDef>,
