@@ -4,6 +4,7 @@ Everyone's Game — Workbench Launcher (Go Control Plane + Rust GDExtension + Go
 
 Usage:
   python3 scripts/launcher.py start [--backend-only] [--keep-backend] [--no-build] [--notify] [--addr 127.0.0.1:18080]
+  python3 scripts/launcher.py studio [--keep-backend] [--no-build] [--addr 127.0.0.1:18080]
   python3 scripts/launcher.py editor [--no-build] [--addr 127.0.0.1:18080]
   python3 scripts/launcher.py stop [--quiet]
   python3 scripts/launcher.py status [--json] [--notify] [--addr 127.0.0.1:18080]
@@ -300,6 +301,7 @@ def _launch_godot(
     no_build: bool,
     map_preset: str | None = None,
     reset_save: bool = False,
+    scene: str | None = None,
 ) -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     lock_fh = LOCK_FILE.open("w", encoding="utf-8")
@@ -320,8 +322,8 @@ def _launch_godot(
         started_backend, _ = ensure_backend(addr, env, rebuild=not no_build)
         ensure_gdext_and_import(env, rebuild=not no_build)
 
-        mode_label = "Godot 编辑工作台" if editor else "游戏前端"
-        title_label = "Everyone's Game 编辑工作台已就绪" if editor else "Everyone's Game 工作台已就绪"
+        mode_label = "Godot 编辑工作台" if editor else ("Godot Studio" if scene else "游戏前端")
+        title_label = "Everyone's Game 编辑工作台已就绪" if editor else ("Everyone's Game Studio 已就绪" if scene else "Everyone's Game 工作台已就绪")
         notify(title_label, f"后端 http://{addr} 运行中，正在打开{mode_label}...")
 
         cmd = [
@@ -334,6 +336,8 @@ def _launch_godot(
         ]
         if editor:
             cmd.append("--editor")
+        elif scene:
+            cmd.append(scene)
         _log(f"Spawning Godot: {' '.join(cmd)}")
 
         log_f = FRONTEND_LOG.open("a", encoding="utf-8")
@@ -454,6 +458,18 @@ def cmd_workbench(args: argparse.Namespace) -> int:
             lock_fh.close()
 
 
+def cmd_studio(args: argparse.Namespace) -> int:
+    return _launch_godot(
+        editor=False,
+        addr=args.addr,
+        keep_backend=args.keep_backend,
+        no_build=args.no_build,
+        map_preset=args.map_preset,
+        reset_save=args.reset_save,
+        scene="res://studio/main_window.tscn",
+    )
+
+
 def cmd_editor(args: argparse.Namespace) -> int:
     return _launch_godot(
         editor=True,
@@ -515,6 +531,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_wb.add_argument("--no-build", action="store_true", help="Skip Go/Rust incremental rebuild checks")
     p_wb.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
 
+    p_studio = sub.add_parser("studio", help="Start backend + Godot Native Studio")
+    p_studio.add_argument("--keep-backend", action="store_true", help="Keep backend running after Godot exits")
+    p_studio.add_argument("--no-build", action="store_true", help="Skip Go/Rust incremental rebuild checks")
+    p_studio.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
+    p_studio.add_argument("--map", dest="map_preset", default=None, help="Map preset key (sets EVERYONES_GAME_MAP_PRESET)")
+    p_studio.add_argument("--reset-save", action="store_true", help="Reset save on startup (sets EVERYONES_GAME_RESET_SAVE=1)")
+
     p_editor = sub.add_parser("editor", help="Start backend + Godot Editor")
     p_editor.add_argument("--keep-backend", action="store_true", help="Keep backend running after Godot exits")
     p_editor.add_argument("--no-build", action="store_true", help="Skip Go/Rust incremental rebuild checks")
@@ -539,6 +562,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_workbench(args)
     if cmd == "start":
         return cmd_start(args)
+    if cmd == "studio":
+        return cmd_studio(args)
     if cmd == "editor":
         return cmd_editor(args)
     if cmd == "stop":
