@@ -62,11 +62,35 @@ def _save_manifest_entry(root: Path, section: str, name: str, rel_path: str, siz
     save_manifest(root, manifest)
 
 
+def _load_project_records(root: Path, kind: str) -> list[dict[str, Any]]:
+    """Load block/entity/item records from <root>/<kind>/*.json or <root>/data/<kind>.json."""
+    dir_path = root / kind
+    if dir_path.is_dir():
+        records: list[dict[str, Any]] = []
+        for p in sorted(dir_path.glob("*.json")):
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                records.extend(item for item in data if isinstance(item, dict))
+            elif isinstance(data, dict):
+                records.append(data)
+        return records
+    file_path = root / "data" / f"{kind}.json"
+    if file_path.is_file():
+        data = json.loads(file_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    return []
+
+
 def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
     data_dir = root / "data"
-    blocks = json.loads((data_dir / "blocks.json").read_text(encoding="utf-8"))
-    entities = json.loads((data_dir / "entities.json").read_text(encoding="utf-8"))
-    items = json.loads((data_dir / "items.json").read_text(encoding="utf-8"))
+    if (data_dir / "blocks.json").is_file():
+        blocks = json.loads((data_dir / "blocks.json").read_text(encoding="utf-8"))
+        entities = json.loads((data_dir / "entities.json").read_text(encoding="utf-8"))
+        items = json.loads((data_dir / "items.json").read_text(encoding="utf-8"))
+    else:
+        blocks = _load_project_records(root, "blocks")
+        entities = _load_project_records(root, "entities")
+        items = _load_project_records(root, "items")
 
     expected: dict[str, dict[str, Any]] = {}
 
@@ -495,10 +519,12 @@ def main(argv: list[str] | None = None) -> int:
 
     p_scan = sub.add_parser("scan")
     p_scan.add_argument("--root", type=Path, default=ROOT)
+    p_scan.add_argument("--project", type=Path, default=None)
     p_scan.add_argument("--create-art-url", default=DEFAULT_CREATE_ART_URL)
 
     p_enq = sub.add_parser("enqueue")
     p_enq.add_argument("--root", type=Path, default=ROOT)
+    p_enq.add_argument("--project", type=Path, default=None)
     p_enq.add_argument("--create-art-url", default=DEFAULT_CREATE_ART_URL)
     p_enq.add_argument("--asset-ids", default="")
     p_enq.add_argument("--include-placeholders", action="store_true")
@@ -508,21 +534,24 @@ def main(argv: list[str] | None = None) -> int:
 
     p_sync = sub.add_parser("sync")
     p_sync.add_argument("--root", type=Path, default=ROOT)
+    p_sync.add_argument("--project", type=Path, default=None)
     p_sync.add_argument("--create-art-url", default=DEFAULT_CREATE_ART_URL)
     p_sync.add_argument("--job-id", default=None)
     p_sync.add_argument("--allow-unapproved", action="store_true")
 
     p_gen = sub.add_parser("generate")
     p_gen.add_argument("--root", type=Path, default=ROOT)
+    p_gen.add_argument("--project", type=Path, default=None)
     p_gen.add_argument("--create-art-url", default=DEFAULT_CREATE_ART_URL)
     p_gen.add_argument("--asset-id", required=True)
     p_gen.add_argument("--prompt", default=None)
     p_gen.add_argument("--model", default=DEFAULT_MODEL)
 
     args = parser.parse_args(argv)
+    target_root = args.project.resolve() if args.project is not None else args.root
     try:
         if args.command == "scan":
-            result = scan_assets(args.root, args.create_art_url)
+            result = scan_assets(target_root, args.create_art_url)
         elif args.command == "enqueue":
             ids = [x.strip() for x in args.asset_ids.split(",") if x.strip()] or None
             overrides: dict[str, str] = {}
@@ -532,11 +561,11 @@ def main(argv: list[str] | None = None) -> int:
                     overrides.update({str(k): str(v) for k, v in parsed_p.items() if v})
             if args.prompt and ids and len(ids) == 1:
                 overrides[ids[0]] = args.prompt
-            result = enqueue_assets(args.root, args.create_art_url, ids, args.include_placeholders, args.job_name, overrides)
+            result = enqueue_assets(target_root, args.create_art_url, ids, args.include_placeholders, args.job_name, overrides)
         elif args.command == "sync":
-            result = sync_from_create_art(args.root, args.create_art_url, args.job_id, args.allow_unapproved)
+            result = sync_from_create_art(target_root, args.create_art_url, args.job_id, args.allow_unapproved)
         else:
-            result = generate_single(args.root, args.create_art_url, args.asset_id, args.prompt, args.model)
+            result = generate_single(target_root, args.create_art_url, args.asset_id, args.prompt, args.model)
     except Exception as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1

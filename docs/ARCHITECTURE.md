@@ -46,3 +46,15 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 
 ### `voxel-gdext` (`OurWorld` Node3D; ONLY crate importing `godot 0.5.6`)
 - Connects `IntegratedServer` ↔ `LocalTransport` ↔ `ClientWorld`, throttles GPU mesh uploads (`<= 4 chunks/frame`), frees unloaded chunk nodes, and exposes `execute_command` + `command_output` signal.
+
+---
+
+## 3. M1 Project API, Snapshot & Project-Sandboxed AI/MCP Contracts
+
+### Project API & Snapshots
+- **Project Directory Layout**: A self-contained project `<project>/` holds `blocks/*.json`, `entities/*.json`, `items/*.json`, and `assets/` (including `assets/manifest.json`, `assets/textures/blocks/`, `assets/sprites/`, `assets/concepts/entities/`, `assets/models/entities/`).
+- **Snapshot Contract**: Project snapshots capture immutable point-in-time copies of project metadata, definitions (`blocks/`, `entities/`), and `assets/` without mutating repo-level `data/` or `assets/`.
+
+### Project-Sandboxed AI / Asset Pipelines / Godot MCP Bridge
+- **Asset Pipelines (`--project <path>`)**: `tools/assets/create_art_bridge.py` and `tools/assets/entity_3d_pipeline.py` accept optional `--project <path>`. When provided, all scanning, enqueueing, syncing, 2D/3D generation, and `manifest.json` updates are strictly sandboxed under `<project>/` (`<project>/assets/`, `<project>/blocks/`, `<project>/entities/`) without touching repo-level `assets/` or `data/`. When omitted, default `--root` behavior is preserved.
+- **Godot Editor Bridge (`reload_project`)**: `godot/addons/eg_mcp_bridge/plugin.gd` & `bridge_ops.gd` expose `reload_project` (`args: {project_path?: string}`), which triggers `EditorFileSystem.scan()` and, if the edited scene root (or descendant `OurWorld`) implements `init_project`, invokes hot reload and returns `{ok: true, op: "reload_project", project_path, reloaded_world}`.

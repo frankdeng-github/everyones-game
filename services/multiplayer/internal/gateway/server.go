@@ -15,9 +15,11 @@ import (
 
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/auth"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/config"
+	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/projects"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/protocol"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/registry"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/workbench"
+	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/workbenchai"
 )
 
 const maxBodyBytes = 64 << 10 // 64 KiB
@@ -69,6 +71,37 @@ func (s *Server) registerRoutes() {
 
 	s.mux.HandleFunc("POST /api/v1/tickets/verify", s.handleVerifyTicket)
 	workbench.New(s.cfg.WorkbenchRoot, s.cfg.StateDir, workbenchFS, s.logger).RegisterRoutes(s.mux)
+	projectsSvc := projects.NewService(s.cfg.WorkbenchRoot, s.cfg.StateDir, s.logger)
+	projectsSvc.RegisterRoutes(s.mux)
+	workbenchai.NewService(s.cfg.StateDir).RegisterProjectRoutes(s.mux, &projectProviderAdapter{svc: projectsSvc})
+}
+
+type projectProviderAdapter struct {
+	svc *projects.Service
+}
+
+func (a *projectProviderAdapter) RequireLocal(w http.ResponseWriter, r *http.Request, checkOrigin bool) bool {
+	return a.svc.RequireLocal(w, r, checkOrigin)
+}
+
+func (a *projectProviderAdapter) GetProject(id string) (workbenchai.ProjectInfo, bool) {
+	rec, ok := a.svc.GetProject(id)
+	if !ok {
+		return workbenchai.ProjectInfo{}, false
+	}
+	return workbenchai.ProjectInfo{ID: rec.ID, Name: rec.Name, Path: rec.Path}, true
+}
+
+func (a *projectProviderAdapter) CreateSnapshot(projectID, label string) (string, error) {
+	meta, err := a.svc.CreateSnapshot(projectID, label)
+	if err != nil {
+		return "", err
+	}
+	return meta.ID, nil
+}
+
+func (a *projectProviderAdapter) RepoRoot() string {
+	return a.svc.RepoRoot()
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {

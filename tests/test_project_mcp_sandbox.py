@@ -1,0 +1,151 @@
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "tools" / "mcp"))
+
+import everyones_game_mcp as mcp
+
+
+class TestProjectMcpSandbox(unittest.TestCase):
+    def setUp(self) -> None:
+        self._orig_project = mcp.PROJECT_ROOT
+        self._orig_base = mcp.BASE_PACK
+
+    def tearDown(self) -> None:
+        mcp.PROJECT_ROOT = self._orig_project
+        mcp.BASE_PACK = self._orig_base
+
+    def test_project_isolation_and_tools_list(self) -> None:
+        mcp.configure_project(None)
+        resp_legacy = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        self.assertEqual(len(resp_legacy["result"]["tools"]), 24)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            proj.mkdir()
+            (proj / "items.json").write_text("[]", encoding="utf-8")
+            mcp.configure_project(proj)
+
+            resp_proj = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+            names = {t["name"] for t in resp_proj["result"]["tools"]}
+            self.assertIn("project_get_manifest", names)
+            self.assertIn("project_validate", names)
+            self.assertIn("godot_reload_project", names)
+            self.assertGreater(len(names), 24)
+
+            res = mcp.dispatch_tool("eg_upsert_item", {"key": "sandbox_gem", "name": "Sandbox Gem"})
+            self.assertTrue(res["ok"], msg=res)
+            items = json.loads((proj / "items.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["key"], "sandbox_gem")
+
+    def test_path_traversal_and_symlink_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            outside = Path(tmp) / "outside"
+            proj.mkdir()
+            outside.mkdir()
+            (outside / "secret.txt").write_text("secret", encoding="utf-8")
+            (proj / "escape_link").symlink_to(outside)
+
+            with self.assertRaises(ValueError):
+                mcp._resolve_in_project(proj, "../outside/secret.txt")
+            with self.assertRaises(ValueError):
+                mcp._resolve_in_project(proj, str(outside / "secret.txt"))
+            with self.assertRaises(ValueError):
+                mcp._resolve_in_project(proj, "escape_link/secret.txt")
+
+            ok_path = mcp._resolve_in_project(proj, "blocks/stone.json")
+            self.assertEqual(ok_path, proj.resolve() / "blocks" / "stone.json")
+
+    def test_project_upserts_and_rhai_script(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            proj.mkdir()
+            mcp.configure_project(proj)
+
+            b = mcp.dispatch_tool("project_upsert_block", {"key": "glow_stone", "data": {"name": "Glow Stone"}})
+            self.assertTrue(b["ok"], msg=b)
+            self.assertTrue((proj / "blocks" / "glow_stone.json").exists())
+
+            c = mcp.dispatch_tool("project_upsert_container", {"id": "chest_small", "data": {"slots": 9}})
+            self.assertTrue(c["ok"], msg=c)
+            self.assertTrue((proj / "containers" / "chest_small.json").exists())
+
+            g = mcp.dispatch_tool("project_upsert_trigger_graph", {"key": "door_open", "data": {"nodes": []}})
+            self.assertTrue(g["ok"], msg=g)
+            self.assertTrue((proj / "graphs" / "door_open.json").exists())
+
+            s = mcp.dispatch_tool("project_write_rhai_script", {"name": "on_use", "content": "let x = 1;\n"})
+            self.assertTrue(s["ok"], msg=s)
+            self.assertEqual((proj / "scripts" / "on_use.rhai").read_text(encoding="utf-8"), "let x = 1;\n")
+
+            bad = mcp.dispatch_tool("project_upsert_block", {"key": "../bad", "data": {}})
+            self.assertFalse(bad["ok"])
+
+    def test_project_validate_sample_project(self) -> None:
+        sample = REPO_ROOT / "sample_project"
+        mcp.configure_project(sample, REPO_ROOT / "data")
+        manifest = mcp.dispatch_tool("project_get_manifest", {})
+        self.assertTrue(manifest["ok"], msg=manifest)
+        res = mcp.dispatch_tool("project_validate", {})
+        self.assertTrue(res["ok"], msg=res)
+        self.assertIn("OK:", res["stdout"])
+
+    def test_project_validate_python_fallback_without_cargo(self) -> None:
+        sample = REPO_ROOT / "sample_project"
+        mcp.configure_project(sample, REPO_ROOT / "data")
+        orig_cmd = mcp._voxel_schema_cli_cmd
+        mcp._voxel_schema_cli_cmd = lambda _subargs: None
+        try:
+            res = mcp.dispatch_tool("project_validate", {})
+            self.assertTrue(res["ok"], msg=res)
+            self.assertEqual(res.get("validator"), "python_fallback")
+            self.assertIn("OK:", res["stdout"])
+
+            with tempfile.TemporaryDirectory() as tmp:
+                broken = Path(tmp) / "broken_proj"
+                (broken / "blocks").mkdir(parents=True)
+                (broken / "project.json").write_text('{"id": "broken", "name": "Broken"}', encoding="utf-8")
+                (broken / "blocks" / "broken.json").write_text("{not valid json", encoding="utf-8")
+                mcp.configure_project(broken, REPO_ROOT / "data")
+                bad = mcp.dispatch_tool("project_validate", {})
+                self.assertFalse(bad["ok"], msg=bad)
+                self.assertEqual(bad.get("validator"), "python_fallback")
+        finally:
+            mcp._voxel_schema_cli_cmd = orig_cmd
+
+    def test_snapshot_and_byte_exact_restore(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            shutil.copytree(REPO_ROOT / "sample_project", proj)
+            mcp.configure_project(proj)
+
+            target_script = proj / "scripts" / "test_snap.rhai"
+            original_bytes = b"fn hello() { 42 }\n"
+            target_script.write_bytes(original_bytes)
+
+            created = mcp.dispatch_tool("project_create_snapshot", {"id": "snap_1", "label": "before edit"})
+            self.assertTrue(created["ok"], msg=created)
+
+            listed = mcp.dispatch_tool("project_list_snapshots", {})
+            self.assertTrue(listed["ok"], msg=listed)
+            self.assertEqual([s["id"] for s in listed["snapshots"]], ["snap_1"])
+
+            target_script.write_bytes(b"corrupted\n")
+            (proj / "extra_file.txt").write_text("remove me", encoding="utf-8")
+
+            restored = mcp.dispatch_tool("project_restore_snapshot", {"id": "snap_1"})
+            self.assertTrue(restored["ok"], msg=restored)
+            self.assertEqual(target_script.read_bytes(), original_bytes)
+            self.assertFalse((proj / "extra_file.txt").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
