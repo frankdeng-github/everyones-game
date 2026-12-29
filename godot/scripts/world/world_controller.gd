@@ -119,6 +119,8 @@ func _setup_world_node() -> void:
 		world_node.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 	if world_node.has_signal("sim_error"):
 		world_node.connect("sim_error", Callable(self, "_on_sim_error"))
+	if world_node.has_signal("project_reloaded"):
+		world_node.connect("project_reloaded", Callable(self, "_on_project_reloaded"))
 
 	var active_preset := _resolve_active_preset()
 	var env_save := OS.get_environment("EVERYONES_GAME_SAVE_DIR").strip_edges()
@@ -217,6 +219,13 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 
 func _on_sim_error(message: String) -> void:
 	push_warning("[OurWorldSim] " + message)
+
+func _on_project_reloaded() -> void:
+	if _terrain_material == null:
+		return
+	var tex_array := _build_texture_array()
+	if tex_array != null:
+		_terrain_material.set_shader_parameter("block_textures", tex_array)
 
 func get_chunk_count() -> int:
 	if world_node != null and world_node.has_method("get_chunk_count"):

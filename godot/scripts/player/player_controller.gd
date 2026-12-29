@@ -31,6 +31,7 @@ var _voxel_cursor: Node3D
 var _world_node: Node
 var _walk_time: float = 0.0
 var _attack_anim_timer: float = 0.0
+var _on_ground: bool = false
 var _last_synced_pos: Vector3 = Vector3.INF
 var _ui_blocking: bool = false
 var _move_speed: float = MOVE_SPEED
@@ -296,10 +297,13 @@ func _apply_camera_mode() -> void:
 		_apply_player_visual(_current_player_visual_type, _current_player_model)
 
 func _physics_process(delta: float) -> void:
-	if not is_on_floor():
+	var use_rust_aabb := _world_node != null and _world_node.has_method("move_player_aabb")
+	var grounded := _on_ground if use_rust_aabb else is_on_floor()
+	if not grounded:
 		velocity.y -= GRAVITY * delta
 	elif not _ui_blocking and Input.is_action_just_pressed("jump"):
 		velocity.y = JUMP_VELOCITY
+		_on_ground = false
 
 	var input_dir := Vector2.ZERO
 	if not _ui_blocking:
@@ -331,7 +335,18 @@ func _physics_process(delta: float) -> void:
 	if _hero_model_root != null and _hero_model_holder != null and _hero_model_holder.visible:
 		ModelLoader.animate_model(_hero_model_root, _walk_time if is_moving else Time.get_ticks_msec() / 1000.0, is_moving, _attack_anim_timer > 0.0, false)
 
-	move_and_slide()
+	if use_rust_aabb:
+		var res: Dictionary = _world_node.move_player_aabb(global_position, 0.7, 1.75, velocity * delta)
+		global_position = res.get("pos", global_position)
+		_on_ground = bool(res.get("on_ground", false))
+		if bool(res.get("collided_x", false)):
+			velocity.x = 0.0
+		if bool(res.get("collided_y", false)):
+			velocity.y = 0.0
+		if bool(res.get("collided_z", false)):
+			velocity.z = 0.0
+	else:
+		move_and_slide()
 	_sync_player_pos_to_sim(false)
 	_update_voxel_cursor()
 
