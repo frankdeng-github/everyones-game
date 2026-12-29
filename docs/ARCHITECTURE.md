@@ -58,3 +58,10 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 ### Project-Sandboxed AI / Asset Pipelines / Godot MCP Bridge
 - **Asset Pipelines (`--project <path>`)**: `tools/assets/create_art_bridge.py` and `tools/assets/entity_3d_pipeline.py` accept optional `--project <path>`. When provided, all scanning, enqueueing, syncing, 2D/3D generation, and `manifest.json` updates are strictly sandboxed under `<project>/` (`<project>/assets/`, `<project>/blocks/`, `<project>/entities/`) without touching repo-level `assets/` or `data/`. When omitted, default `--root` behavior is preserved.
 - **Godot Editor Bridge (`reload_project`)**: `godot/addons/eg_mcp_bridge/plugin.gd` & `bridge_ops.gd` expose `reload_project` (`args: {project_path?: string}`), which triggers `EditorFileSystem.scan()` and, if the edited scene root (or descendant `OurWorld`) implements `init_project`, invokes hot reload and returns `{ok: true, op: "reload_project", project_path, reloaded_world}`.
+
+---
+
+## 4. M2 Standalone Runtime Shell & RID-Only Rendering
+- **Self-Contained `godot/runtime/`**: `main_runtime.tscn` with `VoxelWorldBridge`, `RuntimeWorldRenderer` (`world_renderer.gd`), `RuntimePlayerController` (`player_controller.gd`), and `RuntimeHudAndMenus` (`hud_and_menus.gd`). Zero `res://studio/` imports, zero `OS.execute`, zero hardcoded `/tmp/`.
+- **RID-Only Rendering & Rust AABB Physics**: `VoxelWorldBridge` renders chunks via `RenderingServer` RIDs (`get_chunk_node_count() == 0`). Player movement in both `RuntimePlayerController` and `PlayerController` steps through `move_player_aabb(pos, 0.7, 1.75, delta_move)` when available.
+- **Hot-Reload**: `RuntimeWorldRenderer` and `WorldController` connect to `project_reloaded` to rebuild `Texture2DArray` on `_terrain_material` live.

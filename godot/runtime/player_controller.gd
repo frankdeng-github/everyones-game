@@ -1,0 +1,153 @@
+extends Node3D
+class_name RuntimePlayerController
+
+signal hotbar_selected(slot_index: int)
+
+const MOVE_SPEED: float = 6.5
+const JUMP_VELOCITY: float = 6.2
+const GRAVITY: float = 18.0
+const MOUSE_SENSITIVITY: float = 0.0025
+const REACH_DISTANCE: float = 5.5
+const PLAYER_WIDTH: float = 0.7
+const PLAYER_HEIGHT: float = 1.75
+
+@export var world_bridge_path: NodePath = NodePath("../VoxelWorldBridge")
+
+var world_bridge: Node
+var velocity: Vector3 = Vector3.ZERO
+var selected_hotbar_index: int = 0
+var _on_ground: bool = false
+var _yaw: float = 0.0
+var _pitch: float = -0.25
+var _camera: Camera3D
+var _last_synced_pos: Vector3 = Vector3.INF
+
+func _ready() -> void:
+	world_bridge = get_node_or_null(world_bridge_path)
+	if world_bridge == null:
+		world_bridge = get_node_or_null("../OurWorld")
+	_camera = get_node_or_null("Camera3D")
+	if _camera == null:
+		_camera = Camera3D.new()
+		_camera.name = "Camera3D"
+		_camera.position = Vector3(0.0, 1.5, 0.0)
+		add_child(_camera)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	call_deferred("_snap_to_surface")
+
+func _snap_to_surface() -> void:
+	if world_bridge != null and world_bridge.has_method("get_surface_height"):
+		var sy: int = world_bridge.get_surface_height(int(floor(global_position.x)), int(floor(global_position.z)))
+		global_position.y = float(sy) + 1.5
+	_sync_player_pos(true)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_yaw -= event.relative.x * MOUSE_SENSITIVITY
+		_pitch = clamp(_pitch - event.relative.y * MOUSE_SENSITIVITY, -1.45, 1.45)
+		rotation.y = _yaw
+		if _camera != null:
+			_camera.rotation.x = _pitch
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode >= KEY_1 and event.keycode <= KEY_9:
+			selected_hotbar_index = event.keycode - KEY_1
+			emit_signal("hotbar_selected", selected_hotbar_index)
+		elif event.keycode == KEY_ESCAPE:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			_dig_target()
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			_place_target()
+	elif event.is_action_pressed("interact"):
+		_interact_target()
+
+func _physics_process(delta: float) -> void:
+	if not _on_ground:
+		velocity.y -= GRAVITY * delta
+	elif Input.is_action_just_pressed("jump"):
+		velocity.y = JUMP_VELOCITY
+		_on_ground = false
+
+	var input_dir := Vector2.ZERO
+	if Input.is_action_pressed("move_forward"):
+		input_dir.y -= 1.0
+	if Input.is_action_pressed("move_back"):
+		input_dir.y += 1.0
+	if Input.is_action_pressed("move_left"):
+		input_dir.x -= 1.0
+	if Input.is_action_pressed("move_right"):
+		input_dir.x += 1.0
+
+	var move_dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
+	if move_dir.length() > 0.01:
+		velocity.x = move_dir.x * MOVE_SPEED
+		velocity.z = move_dir.z * MOVE_SPEED
+	else:
+		velocity.x = move_toward(velocity.x, 0.0, MOVE_SPEED)
+		velocity.z = move_toward(velocity.z, 0.0, MOVE_SPEED)
+
+	if world_bridge != null and world_bridge.has_method("move_player_aabb"):
+		var res: Dictionary = world_bridge.move_player_aabb(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta)
+		global_position = res.get("pos", global_position)
+		_on_ground = bool(res.get("on_ground", false))
+		if bool(res.get("collided_x", false)):
+			velocity.x = 0.0
+		if bool(res.get("collided_y", false)):
+			velocity.y = 0.0
+		if bool(res.get("collided_z", false)):
+			velocity.z = 0.0
+	else:
+		global_position += velocity * delta
+
+	_sync_player_pos(false)
+
+func _sync_player_pos(force: bool) -> void:
+	if world_bridge == null or not world_bridge.has_method("send_command_json"):
+		return
+	if force or global_position.distance_squared_to(_last_synced_pos) > 0.0025:
+		_last_synced_pos = global_position
+		world_bridge.send_command_json(JSON.stringify({
+			"type": "set_player_pos",
+			"x": global_position.x,
+			"y": global_position.y,
+			"z": global_position.z
+		}))
+
+func _raycast_target() -> Dictionary:
+	if _camera == null or world_bridge == null or not world_bridge.has_method("raycast_voxel"):
+		return {}
+	var origin := _camera.global_position
+	var dir := -_camera.global_transform.basis.z.normalized()
+	return world_bridge.raycast_voxel(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, REACH_DISTANCE)
+
+func _dig_target() -> void:
+	var hit := _raycast_target()
+	if hit.get("hit", false) and world_bridge.has_method("send_command_json"):
+		world_bridge.send_command_json(JSON.stringify({
+			"type": "dig_voxel",
+			"x": int(hit.get("x", 0)),
+			"y": int(hit.get("y", 0)),
+			"z": int(hit.get("z", 0))
+		}))
+
+func _place_target() -> void:
+	var hit := _raycast_target()
+	if hit.get("hit", false) and world_bridge.has_method("send_command_json"):
+		world_bridge.send_command_json(JSON.stringify({
+			"type": "place_voxel",
+			"x": int(hit.get("x", 0)) + int(hit.get("nx", 0)),
+			"y": int(hit.get("y", 0)) + int(hit.get("ny", 0)),
+			"z": int(hit.get("z", 0)) + int(hit.get("nz", 0)),
+			"slot": selected_hotbar_index
+		}))
+
+func _interact_target() -> void:
+	var hit := _raycast_target()
+	if hit.get("hit", false) and world_bridge.has_method("send_command_json"):
+		world_bridge.send_command_json(JSON.stringify({
+			"type": "interact_at",
+			"x": int(hit.get("x", 0)),
+			"y": int(hit.get("y", 0)),
+			"z": int(hit.get("z", 0))
+		}))

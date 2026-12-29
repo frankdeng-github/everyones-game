@@ -1,0 +1,116 @@
+extends CanvasLayer
+class_name RuntimeHudAndMenus
+
+@export var world_bridge_path: NodePath = NodePath("../VoxelWorldBridge")
+
+var _hp_label: Label
+var _hotbar_container: HBoxContainer
+var _hotbar_slots: Array[PanelContainer] = []
+var _toast_label: Label
+var _toast_timer: float = 0.0
+var _container_panel: PanelContainer
+var _container_grid: GridContainer
+var _selected_slot: int = 0
+
+func _ready() -> void:
+	_build_ui()
+	var world_bridge := get_node_or_null(world_bridge_path)
+	if world_bridge != null and world_bridge.has_signal("snapshot_updated"):
+		world_bridge.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
+	var player := get_node_or_null("../RuntimePlayerController")
+	if player != null and player.has_signal("hotbar_selected"):
+		player.connect("hotbar_selected", Callable(self, "set_selected_slot"))
+
+func _build_ui() -> void:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	_hp_label = Label.new()
+	_hp_label.text = "HP: 100 / 100"
+	_hp_label.position = Vector2(20, 20)
+	root.add_child(_hp_label)
+
+	_toast_label = Label.new()
+	_toast_label.visible = false
+	_toast_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_label.position = Vector2(0, 24)
+	root.add_child(_toast_label)
+
+	_hotbar_container = HBoxContainer.new()
+	_hotbar_container.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_hotbar_container.alignment = BoxContainer.ALIGNMENT_CENTER
+	_hotbar_container.offset_top = -68
+	_hotbar_container.offset_bottom = -16
+	root.add_child(_hotbar_container)
+
+	for i in range(9):
+		var slot := PanelContainer.new()
+		slot.custom_minimum_size = Vector2(48, 48)
+		var lbl := Label.new()
+		lbl.name = "SlotLabel"
+		lbl.text = str(i + 1)
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		slot.add_child(lbl)
+		_hotbar_container.add_child(slot)
+		_hotbar_slots.append(slot)
+
+	_container_panel = PanelContainer.new()
+	_container_panel.visible = false
+	_container_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_container_panel.custom_minimum_size = Vector2(260, 180)
+	root.add_child(_container_panel)
+
+	_container_grid = GridContainer.new()
+	_container_grid.columns = 4
+	_container_panel.add_child(_container_grid)
+
+func _process(delta: float) -> void:
+	if _toast_timer > 0.0:
+		_toast_timer -= delta
+		if _toast_timer <= 0.0 and _toast_label != null:
+			_toast_label.visible = false
+
+func set_selected_slot(idx: int) -> void:
+	_selected_slot = clamp(idx, 0, _hotbar_slots.size() - 1)
+	for i in range(_hotbar_slots.size()):
+		_hotbar_slots[i].modulate = Color(1.2, 1.2, 0.7) if i == _selected_slot else Color(1, 1, 1)
+
+func show_toast(msg: String, duration: float = 2.5) -> void:
+	if _toast_label == null:
+		return
+	_toast_label.text = msg
+	_toast_label.visible = true
+	_toast_timer = duration
+
+func open_container_grid(items: Array) -> void:
+	if _container_panel == null or _container_grid == null:
+		return
+	for c in _container_grid.get_children():
+		c.queue_free()
+	for entry in items:
+		var lbl := Label.new()
+		lbl.text = str(entry)
+		lbl.custom_minimum_size = Vector2(56, 36)
+		_container_grid.add_child(lbl)
+	_container_panel.visible = true
+
+func close_container_grid() -> void:
+	if _container_panel != null:
+		_container_panel.visible = false
+
+func _on_snapshot_updated(snapshot_json: String) -> void:
+	var parsed = JSON.parse_string(snapshot_json)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	if parsed.has("player_hp") and parsed.has("player_max_hp"):
+		_hp_label.text = "HP: %d / %d" % [int(parsed["player_hp"]), int(parsed["player_max_hp"])]
+	if parsed.has("hotbar") and typeof(parsed["hotbar"]) == TYPE_ARRAY:
+		var hb: Array = parsed["hotbar"]
+		for i in range(min(hb.size(), _hotbar_slots.size())):
+			var lbl := _hotbar_slots[i].get_node_or_null("SlotLabel") as Label
+			if lbl != null:
+				lbl.text = str(hb[i]) if not str(hb[i]).is_empty() else str(i + 1)
