@@ -257,3 +257,26 @@ def test_open_browser_prefers_native_chrome_dev_and_supports_override_and_fallba
         ["google-chrome-unstable", "http://127.0.0.1:18080/"],
         ["gio", "open", "http://127.0.0.1:18080/"],
     ]
+
+
+def test_studio_subcommand_launches_studio_main_window(monkeypatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_launch_godot(**kwargs) -> int:
+        calls.append(kwargs)
+        return 0
+
+    monkeypatch.setattr(launcher, "_launch_godot", fake_launch_godot)
+    rc = launcher.main(["studio", "--no-build", "--keep-backend", "--addr", "127.0.0.1:19090"])
+    assert rc == 0
+    assert calls == [
+        {
+            "editor": False,
+            "addr": "127.0.0.1:19090",
+            "keep_backend": True,
+            "no_build": True,
+            "map_preset": None,
+            "reset_save": False,
+            "scene": "res://studio/main_window.tscn",
+        }
+    ]

@@ -65,3 +65,11 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 - **Self-Contained `godot/runtime/`**: `main_runtime.tscn` with `VoxelWorldBridge`, `RuntimeWorldRenderer` (`world_renderer.gd`), `RuntimePlayerController` (`player_controller.gd`), and `RuntimeHudAndMenus` (`hud_and_menus.gd`). Zero `res://studio/` imports, zero `OS.execute`, zero hardcoded `/tmp/`.
 - **RID-Only Rendering & Rust AABB Physics**: `VoxelWorldBridge` renders chunks via `RenderingServer` RIDs (`get_chunk_node_count() == 0`). Player movement in both `RuntimePlayerController` and `PlayerController` steps through `move_player_aabb(pos, 0.7, 1.75, delta_move)` when available.
 - **Hot-Reload**: `RuntimeWorldRenderer` and `WorldController` connect to `project_reloaded` to rebuild `Texture2DArray` on `_terrain_material` live.
+
+---
+
+## 5. M3 Godot Native Studio Workbench & AI Dock
+- **Studio Shell (`godot/studio/main_window.{tscn,gd}`)**: Docks `ProjectHubPanel`, `ViewportPanel`, `InspectorPanel`, and `AiDockPanel` with a top Studio toolbar (project badge, Switch Project, Hot Reload, Run Validate, Play Runtime notice, Export M5 placeholder) and defaults to `sample_project`.
+- **Editor Bridge & Schema-Driven Inspector**: `EditorToolBridge` exposes `export_schemas_json()` (all 10 `voxel-schema` types) and `SchemaFormBuilder` builds/round-trips JSON forms without `OS.execute`.
+- **RID Studio Viewport & AI SSE Dock**: `ViewportPanel` uses RID-only chunk rendering (`get_chunk_node_count() == 0`) with box brush + undo/redo; `AiDockPanel` + `StudioApiClient` stream SSE updates for sector generation.
+- **Launcher & Headless E2E**: `python3 scripts/launcher.py studio` starts the Go backend and opens `res://studio/main_window.tscn`; `godot/scripts/verify_studio_headless.gd` verifies the Studio shell, schemas, RID viewport, and SSE parsing headlessly.

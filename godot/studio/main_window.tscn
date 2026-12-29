@@ -1,0 +1,100 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://studio/main_window.gd" id="1_main"]
+
+[node name="StudioMainWindow" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_main")
+
+[node name="RootVBox" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="TopToolbar" type="HBoxContainer" parent="RootVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+
+[node name="ProjectBadge" type="Label" parent="RootVBox/TopToolbar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Project: sample_project"
+
+[node name="SwitchProjectButton" type="Button" parent="RootVBox/TopToolbar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Switch Project"
+
+[node name="HotReloadButton" type="Button" parent="RootVBox/TopToolbar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Hot Reload"
+
+[node name="RunValidateButton" type="Button" parent="RootVBox/TopToolbar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Run Validate"
+
+[node name="PlayRuntimeButton" type="Button" parent="RootVBox/TopToolbar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Play Runtime"
+
+[node name="ExportPlaceholderButton" type="Button" parent="RootVBox/TopToolbar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Export (M5)"
+
+[node name="StatusLabel" type="Label" parent="RootVBox/TopToolbar"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+horizontal_alignment = 2
+text = "Studio Ready"
+
+[node name="MainSplit" type="HSplitContainer" parent="RootVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="LeftDock" type="TabContainer" parent="RootVBox/MainSplit"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(280, 0)
+layout_mode = 2
+
+[node name="ProjectHubHost" type="Control" parent="RootVBox/MainSplit/LeftDock"]
+unique_name_in_owner = true
+layout_mode = 2
+metadata/_tab_index = 0
+
+[node name="CenterRightSplit" type="HSplitContainer" parent="RootVBox/MainSplit"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="ViewportHost" type="PanelContainer" parent="RootVBox/MainSplit/CenterRightSplit"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="RightDock" type="VSplitContainer" parent="RootVBox/MainSplit/CenterRightSplit"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(360, 0)
+layout_mode = 2
+
+[node name="InspectorHost" type="PanelContainer" parent="RootVBox/MainSplit/CenterRightSplit/RightDock"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="AiDockHost" type="PanelContainer" parent="RootVBox/MainSplit/CenterRightSplit/RightDock"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
