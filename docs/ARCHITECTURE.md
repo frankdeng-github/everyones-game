@@ -92,6 +92,14 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 
 ---
 
+## 7. Local AI Audio Pipeline (Mirli + Stable Audio 3.0 SFX & `RuntimeAudioManager`)
+- **Asset Bridge (`tools/assets/audio_bridge.py`)**: Connects to local Mirli (`mirli-ai/soundbox`) HTTP API (`http://127.0.0.1:17494`, MCP at `http://127.0.0.1:17494/mcp`) running `audiocpp-stable-audio-3-sfx`, plus a deterministic pure-Python procedural transient synthesizer for sub-20ms attack layers (`hybrid_mirli_procedural`, `mirli_stable_audio_3`, `procedural_sfx`).
+- **QA & Manifest (`assets/manifest.json["audio"]`)**: Trims leading silence, normalizes peak/RMS, crossfades ambient loops, exports `.ogg` (Vorbis via `ffmpeg`) or `.wav`, and registers cues in `assets/manifest.json` (with `--project` sandboxing).
+- **MCP Tools (`tools/mcp/everyones_game_mcp.py`)**: Exposes `audio_get_status`, `audio_scan_gaps`, and `audio_generate_sfx`.
+- **Godot Runtime (`godot/runtime/audio_manager.gd`)**: Sibling `RuntimeAudioManager` node (never a child of `OurWorld` / `VoxelWorldBridge`) loading `.ogg`/`.wav` cues from `assets/manifest.json`, wrapping SFX in `AudioStreamRandomizer` (pitch/volume jitter + no-repeat), and playing 2D/3D/ambient audio.
+
+---
+
 ## 7. 3D Model Blueprint UV, 4-View Inspection & CC0 Asset Library
 - **Pixel-Textured Voxel Blueprints**: `tools/assets/blender_voxel_builder.py` and pure-Python `entity_3d_pipeline.py` support `textures` maps, per-box/per-face `texture`, `uv` `[u0, v0, u1, v1]`, and `uv_pixels` `[px, py, pw, ph]` with nearest-neighbor (`9728`) glTF samplers.
 - **Zero-GPU 4-View Inspection (`tools/assets/model_inspector.py`)**: Every generated or normalized `.glb` can be audited for structural defects (`floating_part`, `not_grounded`, `bounds_exceeded`, `off_center_xz`, `triangle_budget_exceeded`, `asymmetry_warning`, `missing_texture_file`, `invalid_uv`) and rendered to a 4-view (`FRONT +Z`, `RIGHT +X`, `BACK -Z`, `ISO 45`) `.sheet.png` contact sheet.

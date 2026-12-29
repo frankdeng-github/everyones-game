@@ -635,6 +635,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "entity_upsert_blueprint_and_build", "description": "Atomically write an entity voxel blueprint JSON (supporting pixel textures & UVs), build .glb, and return defect audit + 4-view contact sheet.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "blueprint": {"type": "object"}, "style": {"type": "string"}, "activate": {"type": "boolean", "default": True}, "use_blender": {"type": "boolean", "default": True}, "max_tris": {"type": "integer", "default": 3000}, "include_image": {"type": "boolean", "default": True}}, "required": ["entity_key", "blueprint"]}},
     {"name": "cc0_search_assets", "description": "Search CC0 3D models and textures across Poly Haven, ambientCG, Kenney, and local CC0 catalogs.", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "kind": {"type": "string", "enum": ["model", "texture", "all"], "default": "model"}, "source": {"type": "string", "enum": ["all", "polyhaven", "ambientcg", "kenney", "local_catalog"], "default": "all"}, "limit": {"type": "integer", "default": 10}}, "required": ["query"]}},
     {"name": "cc0_import_asset", "description": "Download a CC0 asset, normalize & inspect it (3D) or resize to power-of-two (texture), update manifest.json, and record CC0 attribution.", "inputSchema": {"type": "object", "properties": {"source": {"type": "string", "enum": ["polyhaven", "ambientcg", "kenney", "local_catalog"]}, "asset_id": {"type": "string"}, "kind": {"type": "string", "enum": ["model", "texture"], "default": "model"}, "entity_key": {"type": "string"}, "prop_slug": {"type": "string"}, "texture_slug": {"type": "string"}, "target_height": {"type": "number", "default": 1.6}, "target_tris": {"type": "integer", "default": 2000}, "yaw_deg": {"type": "number", "default": 0.0}, "voxel_size": {"type": "number", "default": 0.0}, "texture_size": {"type": "integer", "default": 16}, "activate": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": True}}, "required": ["source", "asset_id"]}},
+    {"name": "audio_get_status", "description": "Get local Mirli (Soundbox) + Stable Audio 3.0 audio pipeline status.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "audio_scan_gaps", "description": "Scan assets/manifest.json for missing or present audio cues via audio_bridge.py.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "audio_generate_sfx", "description": "Generate an audio cue via Mirli/Stable Audio 3.0, hybrid, or procedural synthesizer and register it in assets/manifest.json.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "prompt": {"type": "string"}, "category": {"type": "string", "enum": ["sfx", "ui", "ambient"]}, "duration": {"type": "number"}, "loop": {"type": "boolean"}, "provider": {"type": "string", "enum": ["auto", "mirli", "hybrid", "procedural"], "default": "auto"}, "fallback_procedural": {"type": "boolean", "default": False}, "model": {"type": "string"}, "format": {"type": "string", "enum": ["ogg", "wav"], "default": "ogg"}}, "required": ["asset_id"]}},
     {"name": "godot_get_status", "description": "Get Godot EditorPlugin bridge status (with headless fallback).", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "godot_get_scene_tree", "description": "Get current Godot scene tree (with headless Flatpak fallback).", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "godot_get_runtime_errors", "description": "Get recorded Godot EditorPlugin runtime errors.", "inputSchema": {"type": "object", "properties": {}}},
@@ -822,6 +825,47 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if args.get("include_image", True) and res.get("sheet_path"):
             res["_mcp_image_path"] = res["sheet_path"]
         return res
+
+    if name == "audio_get_status":
+        cmd = [sys.executable, str(REPO_ROOT / "tools" / "assets" / "audio_bridge.py"), "status", "--root", str(REPO_ROOT)]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
+        return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+    if name == "audio_scan_gaps":
+        cmd = [sys.executable, str(REPO_ROOT / "tools" / "assets" / "audio_bridge.py"), "scan", "--root", str(REPO_ROOT)]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
+        return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+    if name == "audio_generate_sfx":
+        aid = str(args.get("asset_id") or "").strip()
+        if not re.fullmatch(r"[a-z0-9_]+", aid):
+            return {"ok": False, "error": f"Invalid asset_id {aid!r}"}
+        cmd = [
+            sys.executable, str(REPO_ROOT / "tools" / "assets" / "audio_bridge.py"),
+            "generate", "--root", str(REPO_ROOT), "--asset-id", aid,
+        ]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        if args.get("prompt"):
+            cmd.extend(["--prompt", str(args["prompt"])])
+        if args.get("category"):
+            cmd.extend(["--category", str(args["category"])])
+        if args.get("duration") is not None:
+            cmd.extend(["--duration", str(float(args["duration"]))])
+        if args.get("loop"):
+            cmd.append("--loop")
+        if args.get("provider"):
+            cmd.extend(["--provider", str(args["provider"])])
+        if args.get("fallback_procedural"):
+            cmd.append("--fallback-procedural")
+        if args.get("model"):
+            cmd.extend(["--model", str(args["model"])])
+        if args.get("format"):
+            cmd.extend(["--format", str(args["format"])])
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=180)
+        return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
 
     if name == "godot_get_status":
         return _godot_call("status", headless_fallback=True)

@@ -1,8 +1,9 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://runtime/world_renderer.gd" id="1_wr"]
 [ext_resource type="Script" path="res://runtime/player_controller.gd" id="2_pc"]
 [ext_resource type="Script" path="res://runtime/hud_and_menus.gd" id="3_hud"]
+[ext_resource type="Script" path="res://runtime/audio_manager.gd" id="4_am"]
 
 [sub_resource type="Environment" id="Environment_runtime"]
 background_mode = 1
@@ -31,3 +32,6 @@ script = ExtResource("2_pc")
 
 [node name="HudAndMenus" type="CanvasLayer" parent="."]
 script = ExtResource("3_hud")
+
+[node name="AudioManager" type="Node" parent="."]
+script = ExtResource("4_am")

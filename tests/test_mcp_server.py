@@ -16,12 +16,12 @@ import install_mcp_config as installer
 
 
 class TestEveryonesGameMcp(unittest.TestCase):
-    def test_tools_list_has_all_28_tools(self) -> None:
+    def test_tools_list_has_all_31_tools(self) -> None:
         resp = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
         self.assertIsNotNone(resp)
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 28)
+        self.assertEqual(len(tools), 31)
         self.assertIn("entity_get_3d_status", names)
         self.assertIn("entity_generate_3d_voxel", names)
         self.assertIn("entity_inspect_3d_model", names)
@@ -48,6 +48,9 @@ class TestEveryonesGameMcp(unittest.TestCase):
             "entity_upsert_blueprint_and_build",
             "cc0_search_assets",
             "cc0_import_asset",
+            "audio_get_status",
+            "audio_scan_gaps",
+            "audio_generate_sfx",
             "godot_get_status",
             "godot_get_scene_tree",
             "godot_get_runtime_errors",

@@ -39,12 +39,15 @@ var _current_player_sprite: String = "hero"
 var _current_player_visual_type: String = "sprite_2d"
 var _current_player_model: String = "hero"
 var _latest_entities: Array = []
+var _audio_manager: Node
+var _footstep_timer: float = 0.0
 
 func _ready() -> void:
 	_load_player_config()
 	_setup_collision()
 	_setup_hero_sprite()
 	_setup_camera_rig()
+	_audio_manager = get_node_or_null("../AudioManager")
 	_voxel_cursor = get_node_or_null("../VoxelCursor")
 	_build_cursor_wireframe()
 	_world_node = get_node_or_null("../OurWorld")
@@ -271,6 +274,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("hotbar_%d" % (i + 1)):
 			selected_hotbar_index = i
 			hotbar_selected.emit(i)
+			if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+				_audio_manager.play_sfx("ui_click", -4.0)
 			if _world_node != null and _world_node.has_method("send_command_json"):
 				_world_node.send_command_json(JSON.stringify({"type": "select_hotbar", "slot": i}))
 
@@ -304,6 +309,8 @@ func _physics_process(delta: float) -> void:
 	elif not _ui_blocking and Input.is_action_just_pressed("jump"):
 		velocity.y = JUMP_VELOCITY
 		_on_ground = false
+		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+			_audio_manager.play_sfx("player_jump", -3.0)
 
 	var input_dir := Vector2.ZERO
 	if not _ui_blocking:
@@ -325,10 +332,17 @@ func _physics_process(delta: float) -> void:
 		_hero_sprite.position.y = 0.66 + abs(sin(_walk_time)) * 0.07
 		if abs(input_dir.x) > 0.1:
 			_hero_sprite.flip_h = input_dir.x < 0.0
+		if grounded:
+			_footstep_timer -= delta
+			if _footstep_timer <= 0.0:
+				_footstep_timer = 0.38
+				if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+					_audio_manager.play_sfx("player_footstep", -8.0)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, _move_speed)
 		velocity.z = move_toward(velocity.z, 0.0, _move_speed)
 		_hero_sprite.position.y = 0.66
+		_footstep_timer = 0.0
 
 	if _attack_anim_timer > 0.0:
 		_attack_anim_timer = max(0.0, _attack_anim_timer - delta)
@@ -421,6 +435,8 @@ func _handle_left_click() -> void:
 			"dir": [attack_dir.x, attack_dir.y, attack_dir.z],
 			"max_dist": max_reach
 		}))
+		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+			_audio_manager.play_sfx_3d("combat_hit", target_pos)
 	else:
 		_send_voxel_action(true)
 
@@ -469,6 +485,8 @@ func _handle_interact() -> void:
 			"type": "interact_entity",
 			"entity_id": best_id
 		}))
+		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+			_audio_manager.play_sfx("interact_chime", -3.0)
 
 func _send_voxel_action(is_dig: bool) -> void:
 	if _world_node == null or not _world_node.has_method("send_command_json"):
@@ -479,9 +497,13 @@ func _send_voxel_action(is_dig: bool) -> void:
 	if is_dig:
 		var p: Vector3i = hit["pos"]
 		_world_node.send_command_json(JSON.stringify({"type": "break_block", "x": p.x, "y": p.y, "z": p.z}))
+		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+			_audio_manager.play_sfx_3d("block_break", Vector3(p.x + 0.5, p.y + 0.5, p.z + 0.5))
 	else:
 		var p: Vector3i = hit["place_pos"]
 		var item_key := hotbar_items[clamp(selected_hotbar_index, 0, hotbar_items.size() - 1)]
 		if item_key.is_empty():
 			return
 		_world_node.send_command_json(JSON.stringify({"type": "place_block", "x": p.x, "y": p.y, "z": p.z, "item_key": item_key}))
+		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+			_audio_manager.play_sfx_3d("block_place", Vector3(p.x + 0.5, p.y + 0.5, p.z + 0.5))
