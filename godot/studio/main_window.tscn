@@ -79,10 +79,20 @@ metadata/_tab_index = 0
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="ViewportHost" type="PanelContainer" parent="RootVBox/MainSplit/CenterRightSplit"]
+[node name="CenterTabs" type="TabContainer" parent="RootVBox/MainSplit/CenterRightSplit"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+
+[node name="ViewportHost" type="PanelContainer" parent="RootVBox/MainSplit/CenterRightSplit/CenterTabs"]
+unique_name_in_owner = true
+layout_mode = 2
+metadata/_tab_index = 0
+
+[node name="GraphEditorHost" type="PanelContainer" parent="RootVBox/MainSplit/CenterRightSplit/CenterTabs"]
+unique_name_in_owner = true
+layout_mode = 2
+metadata/_tab_index = 1
 
 [node name="RightDock" type="VSplitContainer" parent="RootVBox/MainSplit/CenterRightSplit"]
 unique_name_in_owner = true
