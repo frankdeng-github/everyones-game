@@ -362,7 +362,8 @@
         "LegR",
         "Torso"
       ],
-      "source": "local_voxel_blender"
+      "source": "local_voxel_blender",
+      "preview_path": "assets/models/entities/hero.sheet.png"
     },
     {
       "name": "slime",

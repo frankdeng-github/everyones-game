@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "passed": true,
+  "counts": {
+    "error": 0,
+    "warning": 0,
+    "info": 0
+  },
+  "metrics": {
+    "triangles": 132,
+    "bounds_min": [
+      -0.42,
+      0.0,
+      -0.25
+    ],
+    "bounds_max": [
+      0.42,
+      1.85,
+      0.48
+    ],
+    "dimensions": [
+      0.84,
+      1.85,
+      0.73
+    ],
+    "part_count": 6
+  },
+  "defects": [],
+  "glb_path": "/home/frank/Frank-vault/01-Projects/everyones-game/assets/models/entities/hero.glb",
+  "sheet_path": "/home/frank/Frank-vault/01-Projects/everyones-game/assets/models/entities/hero.sheet.png",
+  "sheet_size": [
+    512,
+    560
+  ]
+}

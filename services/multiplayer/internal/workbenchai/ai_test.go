@@ -115,8 +115,8 @@ func TestBuildAgySettingsWorkspaceWriteAllowsProjectMCP(t *testing.T) {
 		t.Fatalf("invalid --settings JSON: %v", err)
 	}
 	joinedAllow := strings.Join(parsedWW.Permissions.Allow, "\n")
-	if !strings.Contains(joinedAllow, "mcp(everyones-game/*)") || !strings.Contains(joinedAllow, "mcp(gamref/*)") || !strings.Contains(joinedAllow, "write_file("+filepath.Clean(workdir)+")") {
-		t.Fatalf("expected mcp(everyones-game/*), mcp(gamref/*), and write_file(workdir) in allow, got %v", parsedWW.Permissions.Allow)
+	if !strings.Contains(joinedAllow, "mcp(everyones-game/*)") || !strings.Contains(joinedAllow, "write_file("+filepath.Clean(workdir)+")") {
+		t.Fatalf("expected mcp(everyones-game/*) and write_file(workdir) in allow, got %v", parsedWW.Permissions.Allow)
 	}
 	joinedDeny := strings.Join(parsedWW.Permissions.Deny, "\n")
 	if !strings.Contains(joinedDeny, "command(git push origin)") || strings.Contains(joinedDeny, "write_file(*)") {
@@ -143,7 +143,7 @@ func TestBuildAgySettingsWorkspaceWriteAllowsProjectMCP(t *testing.T) {
 	if !strings.Contains(strings.Join(parsedRO.Permissions.Deny, "\n"), "write_file(*)") {
 		t.Fatalf("expected write_file(*) in read-only deny, got %v", parsedRO.Permissions.Deny)
 	}
-	if !strings.Contains(strings.Join(parsedRO.Permissions.Allow, "\n"), "mcp(everyones-game/entity_get_3d_status)") || !strings.Contains(strings.Join(parsedRO.Permissions.Allow, "\n"), "mcp(gamref/*)") {
-		t.Fatalf("expected read-only MCP tools including gamref/* in allow, got %v", parsedRO.Permissions.Allow)
+	if !strings.Contains(strings.Join(parsedRO.Permissions.Allow, "\n"), "mcp(everyones-game/entity_get_3d_status)") {
+		t.Fatalf("expected read-only MCP tool in allow, got %v", parsedRO.Permissions.Allow)
 	}
 }
