@@ -32,6 +32,41 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sync_assets import atomic_write_bytes, find_pixelfixer, load_manifest, save_manifest  # noqa: E402
 
 
+def _summarize_gateway_error(detail: str) -> str:
+    """Strip Playwright box-drawing banners and Chrome CLI flag spam from gateway errors."""
+    text = detail.strip()
+    if not text:
+        return ""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    cleaned: list[str] = []
+    err_hints: list[str] = []
+    in_call_log = False
+    for ln in lines:
+        if ln.startswith(("╔", "║", "╚", "═")):
+            continue
+        if ln.startswith("Browser logs:"):
+            continue
+        if ln.startswith("Call log:"):
+            in_call_log = True
+            continue
+        if in_call_log:
+            if "[err]" in ln and ("Missing X server" in ln or "Authorization required" in ln or "Failed" in ln or "ERROR:" in ln):
+                # Strip noisy timestamp/pid prefix if present
+                msg = re.sub(r"^-\s*\[pid=\d+\]\[err\]\s*", "", ln)
+                msg = re.sub(r"^\[\d+:\d+:[^\]]+\]\s*", "", msg)
+                if msg and msg not in err_hints:
+                    err_hints.append(msg)
+            continue
+        cleaned.append(ln)
+    summary = " ".join(cleaned).strip()
+    if err_hints:
+        hint = "; ".join(err_hints[:2])
+        summary = f"{summary} ({hint})" if summary else hint
+    if len(summary) > 400:
+        summary = summary[:397] + "..."
+    return summary or text[:400]
+
+
 def _http_json(url: str, method: str = "GET", payload: dict[str, Any] | None = None, timeout: float = 30.0) -> Any:
     data = None
     headers = {"Accept": "application/json"}
@@ -39,8 +74,25 @@ def _http_json(url: str, method: str = "GET", payload: dict[str, Any] | None = N
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace").strip()
+        detail = raw
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                err_val = parsed.get("error") if isinstance(parsed, dict) else None
+                if isinstance(err_val, dict):
+                    detail = str(err_val.get("message") or raw)
+                elif isinstance(err_val, str) and err_val.strip():
+                    detail = err_val.strip()
+            except json.JSONDecodeError:
+                pass
+        detail = _summarize_gateway_error(detail)
+        msg = f"HTTP {exc.code} {exc.reason}: {detail}" if detail else f"HTTP {exc.code} {exc.reason}"
+        raise RuntimeError(msg) from exc
 
 
 def _http_bytes(url: str, timeout: float = 30.0) -> bytes:
@@ -282,35 +334,50 @@ def enqueue_assets(
         elif item["status"] == "missing" or (include_placeholders and item["status"] == "placeholder"):
             selected.append(item)
 
+    if not selected:
+        raise ValueError("No matching assets selected to enqueue")
+
     output_dir = root / "outputs" / "art-raw"
     output_dir.mkdir(parents=True, exist_ok=True)
     refs = _reference_files(root)
 
     overrides = prompt_overrides or {}
-    tasks = [
-        {
-            "id": item["id"],
-            "assetId": item["id"],
-            "kind": item["kind"],
-            "group": item["group"],
+    items: list[dict[str, Any]] = []
+    for item in selected:
+        tw, th = int(item["target_size"][0]), int(item["target_size"][1])
+        aspect_ratio = "1:1" if tw == th else ("2:3" if (tw, th) == (16, 24) else None)
+        title = f"{item['name']} ({item['id']})" if item.get("name") and item["name"] != item["id"] else item["id"]
+        entry: dict[str, Any] = {
+            "key": item["id"],
+            "title": title,
             "prompt": overrides.get(item["id"]) or build_prompt(item),
-            "targetPath": item["target_path"],
-            "targetSize": item["target_size"],
+            "groupKey": item["group"],
+            "filenameStem": item["id"],
+            "recommendedSize": f"{tw}x{th}",
         }
-        for item in selected
-    ]
+        if aspect_ratio:
+            entry["aspectRatio"] = aspect_ratio
+        if refs and item["kind"] != "entity_concept":
+            entry["referenceFiles"] = refs
+        items.append(entry)
 
     payload = {
         "name": job_name,
         "outputDir": str(output_dir),
+        "format": "items",
         "reuseChatByGroup": True,
         "lockReferenceStyle": True,
-        "referenceFiles": refs,
-        "tasks": tasks,
+        "items": items,
     }
 
     resp = _http_json(f"{create_art_url.rstrip('/')}/api/jobs/from-generic", method="POST", payload=payload)
-    job_id = resp.get("jobId") or resp.get("id") or resp.get("job_id")
+    job_obj = resp.get("job") if isinstance(resp, dict) and isinstance(resp.get("job"), dict) else {}
+    job_id = (
+        job_obj.get("id")
+        or (resp.get("jobId") if isinstance(resp, dict) else None)
+        or (resp.get("id") if isinstance(resp, dict) else None)
+        or (resp.get("job_id") if isinstance(resp, dict) else None)
+    )
 
     state = _load_state(root)
     if job_id:
@@ -326,7 +393,7 @@ def enqueue_assets(
         "ok": True,
         "job_id": job_id,
         "job_name": job_name,
-        "enqueued": len(tasks),
+        "enqueued": len(items),
         "create_art_url": create_art_url,
         "assets": [item["id"] for item in selected],
     }
@@ -415,6 +482,44 @@ def postprocess_image(raw_bytes: bytes, raw_out: Path, target_path: Path, kind: 
             fixed_tmp.unlink(missing_ok=True)
 
 
+def _resolve_task_asset_id(task: dict[str, Any], tid: str) -> str:
+    source = task.get("source")
+    if isinstance(source, dict):
+        ext_key = source.get("externalKey")
+        if isinstance(ext_key, str) and ext_key.strip():
+            return ext_key.strip()
+        stem = source.get("filenameStem")
+        if isinstance(stem, str) and stem.strip():
+            return stem.strip()
+    asset_id = task.get("assetId")
+    if isinstance(asset_id, str) and asset_id.strip():
+        return asset_id.strip()
+    return tid
+
+
+def _pick_sync_candidate(task: dict[str, Any], allow_unapproved: bool) -> dict[str, Any] | None:
+    candidates = task.get("candidates") or []
+    if not candidates:
+        return None
+    selected_ver = task.get("selectedVersion")
+    if task.get("status") == "completed" or bool(task.get("approvedAt")):
+        if selected_ver is not None:
+            for cand in candidates:
+                if cand.get("version") == selected_ver:
+                    return cand
+        return candidates[-1]
+    for cand in candidates:
+        if cand.get("approved") is True or cand.get("status") == "approved":
+            return cand
+    if allow_unapproved:
+        if selected_ver is not None:
+            for cand in candidates:
+                if cand.get("version") == selected_ver:
+                    return cand
+        return candidates[-1]
+    return None
+
+
 def sync_from_create_art(
     root: Path,
     create_art_url: str,
@@ -431,26 +536,28 @@ def sync_from_create_art(
     scan_by_id = {item["id"]: item for item in scan_assets(root)["items"]}
 
     synced: list[str] = []
+    seen_synced: set[str] = set()
     skipped: list[str] = []
 
     for job in jobs:
         jid = str(job.get("id") or job.get("jobId"))
         job_state_assets = state.get("jobs", {}).get(jid, {}).get("assets", {})
         for task in job.get("tasks", []):
+            source = task.get("source")
+            if isinstance(source, dict) and source.get("kind") and source.get("kind") != "generic":
+                continue
+
             tid = str(task.get("id") or task.get("taskId"))
-            asset_id = str(task.get("assetId") or tid)
+            asset_id = _resolve_task_asset_id(task, tid)
+            if asset_id in seen_synced:
+                continue
+
             meta = job_state_assets.get(asset_id) or scan_by_id.get(asset_id)
             if not meta:
                 skipped.append(asset_id)
                 continue
 
-            candidates = task.get("candidates") or []
-            chosen = None
-            for cand in candidates:
-                if cand.get("approved") is True or cand.get("status") == "approved":
-                    chosen = cand
-            if chosen is None and allow_unapproved and candidates:
-                chosen = candidates[-1]
+            chosen = _pick_sync_candidate(task, allow_unapproved)
             if chosen is None:
                 skipped.append(asset_id)
                 continue
@@ -464,7 +571,9 @@ def sync_from_create_art(
             postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root)
             _save_manifest_entry(root, meta["section"], asset_id, meta["target_path"], meta["target_size"], source="create_art")
             synced.append(asset_id)
+            seen_synced.add(asset_id)
 
+    skipped = [x for x in skipped if x not in seen_synced]
     return {"ok": True, "synced": synced, "skipped": skipped}
 
 
@@ -483,7 +592,7 @@ def generate_single(
     used_prompt = prompt or build_prompt(meta)
     url = f"{create_art_url.rstrip('/')}/v1beta/models/{model}:generateContent"
     payload = {"contents": [{"parts": [{"text": used_prompt}]}]}
-    resp = _http_json(url, method="POST", payload=payload)
+    resp = _http_json(url, method="POST", payload=payload, timeout=150.0)
 
     b64_data = None
     for cand in resp.get("candidates", []):
@@ -567,10 +676,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             result = generate_single(target_root, args.create_art_url, args.asset_id, args.prompt, args.model)
     except Exception as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}))
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 1
 
-    print(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0
 
 

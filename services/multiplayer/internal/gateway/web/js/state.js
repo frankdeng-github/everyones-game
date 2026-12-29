@@ -69,9 +69,10 @@ export function showToast(msg) {
   const toast = el("toast");
   toast.textContent = msg;
   toast.hidden = false;
+  const delay = msg.length > 60 ? 7000 : 3500;
   setTimeout(() => {
     if (toast.textContent === msg) toast.hidden = true;
-  }, 3000);
+  }, delay);
 }
 
 export function sendPromptToAI(prompt) {

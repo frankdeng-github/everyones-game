@@ -8,8 +8,8 @@ import { initAI, loadRuntimes, loadSessions } from "./js/ai.js";
 import { initArt, loadArtGaps } from "./js/art.js";
 
 function initTabs() {
-  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-  const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+  const tabs = Array.from(document.querySelectorAll('.studio-pane > .tablist > [role="tab"]'));
+  const panels = Array.from(document.querySelectorAll('.studio-pane > [role="tabpanel"]'));
   tabs.forEach((tab) => {
     tab.addEventListener("click", () => {
       tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));

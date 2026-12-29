@@ -227,19 +227,27 @@ export function initEntity3D() {
     await renderSelectedEntity3D();
   });
 
-  el("btn-ent3d-concept-gen")?.addEventListener("click", async () => {
+  el("btn-ent3d-concept-gen")?.addEventListener("click", async (e) => {
     const ent = getSelectedEntity();
     if (!ent) return;
+    const btn = e.currentTarget;
     const prompt = el("ent3d-concept-prompt")?.value || "";
+    btn.disabled = true;
     showToast("正在通过 CreateArt 网关生成概念图...");
-    const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/concept/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt }),
-    });
-    const data = await res.json().catch(() => ({}));
-    showToast(res.ok ? "概念图已生成并入库" : `生成失败：${data.error?.message || data.error || res.status}`);
-    await renderSelectedEntity3D();
+    try {
+      const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/concept/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      });
+      const data = await res.json().catch(() => ({}));
+      showToast(res.ok ? "概念图已生成并入库" : `生成失败：${data.error?.message || data.error || res.status}`);
+      await renderSelectedEntity3D();
+    } catch (err) {
+      showToast(`生成异常：${err.message}`);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   el("ent3d-concept-upload")?.addEventListener("change", async (e) => {

@@ -548,21 +548,28 @@ func probeCreateArt() map[string]any {
 		"extension_connected":  false,
 		"browser_connected":    false,
 	}
-	client := &http.Client{Timeout: 200 * time.Millisecond}
-	resp, err := client.Get(baseURL + "/health")
+	client := &http.Client{Timeout: 1 * time.Second}
+	resp, err := client.Get(baseURL + "/api/health")
 	if err != nil {
 		return res
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 500 {
-		res["reachable"] = true
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		var body struct {
+			OK                 bool `json:"ok"`
 			ExtensionConnected bool `json:"extension_connected"`
 			BrowserConnected   bool `json:"browser_connected"`
+			Extension          *struct {
+				Connected bool `json:"connected"`
+			} `json:"extension"`
+			Browser *struct {
+				Connected bool `json:"connected"`
+			} `json:"browser"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 16*1024)).Decode(&body); err == nil {
-			res["extension_connected"] = body.ExtensionConnected
-			res["browser_connected"] = body.BrowserConnected
+			res["reachable"] = true
+			res["extension_connected"] = body.ExtensionConnected || (body.Extension != nil && body.Extension.Connected)
+			res["browser_connected"] = body.BrowserConnected || (body.Browser != nil && body.Browser.Connected)
 		}
 	}
 	return res
@@ -963,13 +970,17 @@ func (s *Service) handleItemIconAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) runCreateArtBridge(w http.ResponseWriter, r *http.Request, args ...string) {
+	s.runCreateArtBridgeWithTimeout(w, r, 30*time.Second, args...)
+}
+
+func (s *Service) runCreateArtBridgeWithTimeout(w http.ResponseWriter, r *http.Request, timeout time.Duration, args ...string) {
 	scriptPath := filepath.Join(s.root, "tools", "assets", "create_art_bridge.py")
 	if info, err := os.Stat(scriptPath); err != nil || info.IsDir() {
 		writeError(w, http.StatusServiceUnavailable, "bridge_unavailable", "tools/assets/create_art_bridge.py not found")
 		return
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(35 * time.Second))
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 10*time.Second))
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
 	cmdArgs := append([]string{scriptPath}, args...)
@@ -977,7 +988,18 @@ func (s *Service) runCreateArtBridge(w http.ResponseWriter, r *http.Request, arg
 	cmd.Dir = s.root
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "create_art_bridge_failed", strings.TrimSpace(string(out)))
+		if ctx.Err() == context.DeadlineExceeded {
+			writeError(w, http.StatusGatewayTimeout, "create_art_bridge_timeout", fmt.Sprintf("create_art_bridge timed out after %s", timeout))
+			return
+		}
+		errMsg := strings.TrimSpace(string(out))
+		var parsed struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(bytes.TrimSpace(out), &parsed) == nil && strings.TrimSpace(parsed.Error) != "" {
+			errMsg = strings.TrimSpace(parsed.Error)
+		}
+		writeError(w, http.StatusBadGateway, "create_art_bridge_failed", errMsg)
 		return
 	}
 	var parsed any
@@ -1151,7 +1173,7 @@ func (s *Service) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
 	if model := strings.TrimSpace(req.Model); model != "" {
 		args = append(args, "--model", model)
 	}
-	s.runCreateArtBridge(w, r, args...)
+	s.runCreateArtBridgeWithTimeout(w, r, 160*time.Second, args...)
 }
 
 func (s *Service) handleGodotStatus(w http.ResponseWriter, r *http.Request) {

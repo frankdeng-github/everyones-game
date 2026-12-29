@@ -51,14 +51,28 @@ class _MockCreateArtState:
                 "id": "job-1",
                 "tasks": [
                     {
-                        "id": "coal",
-                        "assetId": "coal",
-                        "candidates": [{"version": 1, "status": "approved", "approved": True}],
+                        "id": "task-aaa11111",
+                        "source": {"kind": "generic", "externalKey": "coal", "filenameStem": "coal"},
+                        "status": "completed",
+                        "selectedVersion": 1,
+                        "approvedAt": "2026-12-29T12:00:00.000Z",
+                        "candidates": [{"version": 1, "mimeType": "image/png"}],
                     },
                     {
-                        "id": "wood_sword",
-                        "assetId": "wood_sword",
-                        "candidates": [{"version": 2, "status": "pending", "approved": False}],
+                        "id": "task-bbb22222",
+                        "source": {"kind": "generic", "externalKey": "wood_sword", "filenameStem": "wood_sword"},
+                        "status": "awaiting_review",
+                        "selectedVersion": 2,
+                        "approvedAt": None,
+                        "candidates": [{"version": 2, "mimeType": "image/png"}],
+                    },
+                    {
+                        "id": "task-studio99",
+                        "source": {"kind": "studio-asset", "assetId": "coal", "assetKey": "coal"},
+                        "status": "completed",
+                        "selectedVersion": 1,
+                        "approvedAt": "2026-12-29T12:00:00.000Z",
+                        "candidates": [{"version": 1, "mimeType": "image/png"}],
                     },
                 ],
             }
@@ -92,9 +106,19 @@ def _start_mock_server(state: _MockCreateArtState) -> tuple[ThreadingHTTPServer,
             raw = self.rfile.read(length)
             payload = json.loads(raw.decode("utf-8"))
             if self.path == "/api/jobs/from-generic":
+                items = payload.get("items")
+                if payload.get("format") != "items" or not isinstance(items, list) or not any(
+                    isinstance(i, dict) and str(i.get("prompt") or "").strip() for i in items
+                ):
+                    body = json.dumps({"error": "未解析到任何有效提示词，请检查导入内容"}).encode("utf-8")
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 state.enqueued_payloads.append(payload)
-                body = json.dumps({"ok": True, "jobId": "job-99"}).encode("utf-8")
-                self.send_response(200)
+                body = json.dumps({"job": {"id": "job-99", "tasks": []}}).encode("utf-8")
+                self.send_response(201)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(body)
@@ -148,11 +172,15 @@ def test_enqueue_groups_and_records_bridge_state(tmp_path: Path) -> None:
     assert res["job_id"] == "job-99"
     assert res["enqueued"] == 2
     sent = state.enqueued_payloads[0]
+    assert sent["format"] == "items"
     assert sent["reuseChatByGroup"] is True
     assert sent["lockReferenceStyle"] is True
-    groups = {t["id"]: t["group"] for t in sent["tasks"]}
-    assert groups["coal"] == "eg_items"
-    assert groups["dirt"] == "eg_blocks"
+    items_by_key = {t["key"]: t for t in sent["items"]}
+    assert items_by_key["coal"]["groupKey"] == "eg_items"
+    assert items_by_key["coal"]["filenameStem"] == "coal"
+    assert items_by_key["dirt"]["groupKey"] == "eg_blocks"
+    assert items_by_key["dirt"]["filenameStem"] == "dirt"
+    assert items_by_key["coal"]["prompt"]
     bridge_state = json.loads((repo / "outputs" / "art-raw" / "bridge-state.json").read_text(encoding="utf-8"))
     assert "job-99" in bridge_state["jobs"]
 
@@ -268,7 +296,10 @@ def test_entity_concept_scan_enqueue_override_and_highres_postprocess(tmp_path: 
             prompt_overrides={"concept_hero": "custom voxel hero turnaround"},
         )
         assert enq["ok"] is True
-        assert state.enqueued_payloads[0]["tasks"][0]["prompt"] == "custom voxel hero turnaround"
+        assert enq["job_id"] == "job-99"
+        assert state.enqueued_payloads[0]["format"] == "items"
+        assert state.enqueued_payloads[0]["items"][0]["key"] == "concept_hero"
+        assert state.enqueued_payloads[0]["items"][0]["prompt"] == "custom voxel hero turnaround"
 
         gen = create_art_bridge.generate_single(repo, url, asset_id="concept_hero")
         assert gen["ok"] is True
@@ -317,3 +348,83 @@ def test_project_flag_sandboxes_scan_and_generate(tmp_path: Path, monkeypatch: p
     assert (proj / "assets" / "textures" / "blocks" / "moss_stone_top.png").is_file()
     assert (proj / "assets" / "manifest.json").is_file()
     assert not (repo / "assets" / "textures" / "blocks" / "moss_stone_top.png").exists()
+
+
+def test_http_json_surfaces_create_art_error_message() -> None:
+    state = _MockCreateArtState()
+    server, url = _start_mock_server(state)
+    try:
+        with pytest.raises(RuntimeError, match="未解析到任何有效提示词"):
+            create_art_bridge._http_json(f"{url}/api/jobs/from-generic", method="POST", payload={"tasks": []})
+    finally:
+        server.shutdown()
+
+
+def test_sync_skips_studio_tasks_and_keeps_newest_job_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+    state = _MockCreateArtState()
+    # Newer job-2 has coal completed; older job-1 also has coal completed (must not overwrite)
+    state.jobs.insert(
+        0,
+        {
+            "id": "job-2",
+            "tasks": [
+                {
+                    "id": "task-new11111",
+                    "source": {"kind": "generic", "externalKey": "coal", "filenameStem": "coal"},
+                    "status": "completed",
+                    "selectedVersion": 2,
+                    "approvedAt": "2026-12-29T12:05:00.000Z",
+                    "candidates": [{"version": 1}, {"version": 2}],
+                }
+            ],
+        },
+    )
+    server, url = _start_mock_server(state)
+    try:
+        res = create_art_bridge.sync_from_create_art(repo, url, allow_unapproved=False)
+    finally:
+        server.shutdown()
+
+    assert res["synced"] == ["coal"]
+    assert (repo / "outputs" / "art-raw" / "coal_v2.png").is_file()
+    assert not (repo / "outputs" / "art-raw" / "coal_v1.png").exists()
+
+
+def test_summarize_gateway_error_strips_playwright_banner() -> None:
+    raw = (
+        "browserType.launchPersistentContext: Target page, context or browser has been closed\n"
+        "Browser logs:\n\n"
+        "╔══════════════════════════════════════════════════════╗\n"
+        "║ Looks like you launched a headed browser without X   ║\n"
+        "╚══════════════════════════════════════════════════════╝\n"
+        "Call log:\n"
+        "  - <launching> /usr/bin/google-chrome --disable-field-trial-config --very-long-flag\n"
+        "  - [pid=123][err] Authorization required, but no authorization protocol specified\n"
+        "  - [pid=123][err] [123:123:1229/202204:ERROR:ozone_platform_x11.cc:259] Missing X server or $DISPLAY\n"
+    )
+    summary = create_art_bridge._summarize_gateway_error(raw)
+    assert "╔" not in summary
+    assert "--disable-field-trial-config" not in summary
+    assert "Target page, context or browser has been closed" in summary
+    assert "Missing X server or $DISPLAY" in summary or "Authorization required" in summary
+
+
+def test_generate_single_uses_long_timeout_and_utf8_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    seen_timeouts: list[float] = []
+
+    def fake_http_json(url: str, method: str = "GET", payload: dict[str, Any] | None = None, timeout: float = 30.0) -> Any:
+        seen_timeouts.append(timeout)
+        raise RuntimeError("网关需要登录")
+
+    monkeypatch.setattr(create_art_bridge, "_http_json", fake_http_json)
+    rc = create_art_bridge.main(["generate", "--root", str(repo), "--asset-id", "goblin_fang"])
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "网关需要登录" in out
+    assert "\\u7f51\\u5173" not in out
+    assert any(t >= 120.0 for t in seen_timeouts)
