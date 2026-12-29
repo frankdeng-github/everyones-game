@@ -104,6 +104,58 @@ func _run_checks() -> void:
 	ai_dock.call("apply_sse_event", {"type": "snapshot", "snapshot_id": "snap_test_1"})
 	_assert(str(ai_dock.call("get_last_snapshot_id")) == "snap_test_1", "AiDockPanel last_snapshot_id mismatch")
 
+	# 6. GraphEditorPanel loads smelter_interact.json, adds action_emit_toast, connects, and round-trips
+	var graph_panel: Variant = main_win.get("graph_editor_panel")
+	_assert(graph_panel != null, "GraphEditorPanel not docked in main_window")
+	var graph_file := FileAccess.open("res://../sample_project/graphs/smelter_interact.json", FileAccess.READ)
+	_assert(graph_file != null, "Failed to open sample_project/graphs/smelter_interact.json")
+	var graph_data: Variant = JSON.parse_string(graph_file.get_as_text())
+	graph_file.close()
+	_assert(typeof(graph_data) == TYPE_DICTIONARY, "smelter_interact.json is not a JSON object")
+	_assert(bool(graph_panel.call("load_trigger_graph", graph_data)), "load_trigger_graph failed")
+	_assert(bool(graph_panel.call("add_trigger_node", "toast_1", "action_emit_toast", {"message": "Smelting!"})), "add_trigger_node failed")
+	_assert(bool(graph_panel.call("connect_trigger_nodes", "open", "toast_1")), "connect_trigger_nodes failed")
+	var exported_graph: Variant = graph_panel.call("export_trigger_graph")
+	_assert(typeof(exported_graph) == TYPE_DICTIONARY, "export_trigger_graph did not return Dictionary")
+	var exported_json: String = JSON.stringify(exported_graph)
+
+	# 7. VoxelWorldBridge.validate_rhai_script & validate_trigger_graph_json
+	var rhai_ok_res: Variant = JSON.parse_string(str(wb.call("validate_rhai_script", "let x = 1; x + 2")))
+	_assert(typeof(rhai_ok_res) == TYPE_DICTIONARY and bool((rhai_ok_res as Dictionary).get("ok", false)), "validate_rhai_script should accept valid script")
+	var rhai_err_res: Variant = JSON.parse_string(str(wb.call("validate_rhai_script", "let x = (")))
+	_assert(typeof(rhai_err_res) == TYPE_DICTIONARY and not bool((rhai_err_res as Dictionary).get("ok", true)), "validate_rhai_script should reject syntax error")
+
+	var graph_ok_res: Variant = JSON.parse_string(str(wb.call("validate_trigger_graph_json", exported_json)))
+	_assert(typeof(graph_ok_res) == TYPE_DICTIONARY and bool((graph_ok_res as Dictionary).get("ok", false)), "validate_trigger_graph_json should accept exported graph")
+	var cyclic_graph := {
+		"id": "cyclic_test",
+		"nodes": [
+			{"id": "a", "kind": {"type": "on_block_interact"}},
+			{"id": "b", "kind": {"type": "action_emit_toast", "message": "loop"}}
+		],
+		"edges": [
+			{"from_node": "a", "to_node": "b"},
+			{"from_node": "b", "to_node": "a"}
+		]
+	}
+	var graph_cyc_res: Variant = JSON.parse_string(str(wb.call("validate_trigger_graph_json", JSON.stringify(cyclic_graph))))
+	_assert(typeof(graph_cyc_res) == TYPE_DICTIONARY and not bool((graph_cyc_res as Dictionary).get("ok", true)), "validate_trigger_graph_json should reject cyclic graph")
+
+	# 8. RuntimeHudAndMenus.open_container_from_schema builds exact 3 dynamic slots for smelter_3slot
+	var hud_script := load("res://runtime/hud_and_menus.gd") as GDScript
+	_assert(hud_script != null, "Failed to load res://runtime/hud_and_menus.gd")
+	var hud: Node = hud_script.new()
+	root.add_child(hud)
+	await process_frame
+	var smelter_container_file := FileAccess.open("res://../sample_project/containers/smelter_3slot.json", FileAccess.READ)
+	_assert(smelter_container_file != null, "Failed to open sample_project/containers/smelter_3slot.json")
+	var smelter_container_json: String = smelter_container_file.get_as_text()
+	smelter_container_file.close()
+	_assert(bool(hud.call("open_container_from_schema", smelter_container_json)), "open_container_from_schema failed")
+	var grid: GridContainer = hud.get("_container_grid") as GridContainer
+	_assert(grid != null and grid.get_child_count() == 3, "Expected exact 3 dynamic slots for smelter_3slot")
+	hud.queue_free()
+
 	main_win.queue_free()
 	await process_frame
 	print("[STUDIO_HEADLESS_VERIFY] PASS")

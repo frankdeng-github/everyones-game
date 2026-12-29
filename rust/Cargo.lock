@@ -630,6 +630,7 @@ name = "voxel-scripting"
 version = "0.1.0"
 dependencies = [
  "rhai",
+ "serde_json",
  "thiserror",
  "voxel-core",
  "voxel-schema",

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -7,9 +8,12 @@ use voxel_core::editor::{
     export_region_to_structure, plan_brush_box, plan_brush_replace, plan_brush_sphere, EditBatch,
     EditHistory,
 };
-use voxel_core::{IntegratedServer, LocalTransport, SimCommand};
+use voxel_core::{IntegratedServer, LocalTransport, SimCommand, WorldVoxelPos};
 use voxel_mesher::ClientWorld;
-use voxel_schema::GameDataRegistry;
+use voxel_schema::{
+    BlockComponent, ContainerLayoutDef, GameDataRegistry, ItemStack, TriggerGraphDef,
+};
+use voxel_scripting::{ExecutionContext, ScriptingRuntime, TriggerEvent, WorldAction};
 
 use crate::rid_renderer::RidChunkRenderer;
 
@@ -28,6 +32,9 @@ pub(crate) struct WorldBridgeCore {
     pub(crate) pack_dirs: Vec<PathBuf>,
     pub(crate) base_pack_dir: Option<PathBuf>,
     pub(crate) project_dir: Option<PathBuf>,
+    pub(crate) scripting: ScriptingRuntime,
+    pub(crate) containers_defs: HashMap<String, ContainerLayoutDef>,
+    pub(crate) registry: Option<Arc<GameDataRegistry>>,
 }
 
 impl Default for WorldBridgeCore {
@@ -44,6 +51,9 @@ impl Default for WorldBridgeCore {
             pack_dirs: Vec::new(),
             base_pack_dir: None,
             project_dir: None,
+            scripting: ScriptingRuntime::new(),
+            containers_defs: HashMap::new(),
+            registry: None,
         }
     }
 }
@@ -73,6 +83,7 @@ impl WorldBridgeCore {
             if let Some(srv) = self.server.as_mut() {
                 srv.tick(FIXED_DT as f32);
             }
+            signals.extend(self.process_due_block_ticks());
             signals.extend(self.poll_and_collect_signals(scenario));
             self.accumulator -= FIXED_DT;
         }
@@ -88,7 +99,9 @@ impl WorldBridgeCore {
         if let Some(srv) = self.server.as_mut() {
             srv.tick(dt as f32);
         }
-        self.poll_and_collect_signals(scenario)
+        let mut signals = self.process_due_block_ticks();
+        signals.extend(self.poll_and_collect_signals(scenario));
+        signals
     }
 
     fn poll_and_collect_signals(
@@ -198,8 +211,22 @@ impl WorldBridgeCore {
             Some(PathBuf::from(base_pack_dir))
         };
         let proj_path = PathBuf::from(project_dir);
-        let _loaded = voxel_schema::ProjectLoader::load(base_opt.as_deref(), &proj_path)
+        let loaded = voxel_schema::ProjectLoader::load(base_opt.as_deref(), &proj_path)
             .map_err(|e| format!("init_project failed: {e}"))?;
+
+        let graphs: Vec<TriggerGraphDef> = loaded.graphs.values().cloned().collect();
+        let scripts: Vec<(String, String)> = loaded
+            .scripts
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let mut runtime = ScriptingRuntime::new();
+        runtime
+            .load_project_assets(&graphs, &scripts)
+            .map_err(|e| format!("init_project scripting load failed: {e}"))?;
+        self.scripting = runtime;
+        self.containers_defs = loaded.containers;
+        self.registry = Some(Arc::new(loaded.registry));
 
         let save_opt = if save_dir.is_empty() {
             None
@@ -219,26 +246,35 @@ impl WorldBridgeCore {
 
     pub(crate) fn reload_project_hot(&mut self) -> Result<PackedStringArray, String> {
         let reg = if let Some(proj_path) = self.project_dir.as_ref() {
-            let _loaded =
+            let loaded =
                 voxel_schema::ProjectLoader::load(self.base_pack_dir.as_deref(), proj_path)
                     .map_err(|e| format!("reload_project_hot failed: {e}"))?;
-            if let Some(base) = self.base_pack_dir.as_ref() {
-                GameDataRegistry::load_with_packs(base, std::slice::from_ref(proj_path))
-            } else {
-                GameDataRegistry::load_from_dir(proj_path)
-            }
+            let graphs: Vec<TriggerGraphDef> = loaded.graphs.values().cloned().collect();
+            let scripts: Vec<(String, String)> = loaded
+                .scripts
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let mut runtime = ScriptingRuntime::new();
+            runtime
+                .load_project_assets(&graphs, &scripts)
+                .map_err(|e| format!("reload_project_hot scripting load failed: {e}"))?;
+            self.scripting = runtime;
+            self.containers_defs = loaded.containers;
+            loaded.registry
         } else if let Some(data_dir) = self.data_dir.as_ref() {
             if self.pack_dirs.is_empty() {
                 GameDataRegistry::load_from_dir(Path::new(data_dir))
             } else {
                 GameDataRegistry::load_with_packs(Path::new(data_dir), &self.pack_dirs)
             }
+            .map_err(|e| e.to_string())?
         } else {
             return Err("World not initialized".to_string());
-        }
-        .map_err(|e| e.to_string())?;
+        };
 
         let arc_reg = Arc::new(reg);
+        self.registry = Some(Arc::clone(&arc_reg));
         if let Some(srv) = self.server.as_mut() {
             srv.reload_registry(Arc::clone(&arc_reg));
         }
@@ -246,6 +282,348 @@ impl WorldBridgeCore {
             cli.reload_registry(arc_reg);
         }
         Ok(self.get_texture_layers())
+    }
+
+    pub(crate) fn process_due_block_ticks(&mut self) -> Vec<(&'static str, Vec<Variant>)> {
+        let due_ticks = match self.server.as_mut() {
+            Some(srv) => srv.drain_due_block_ticks(),
+            None => return Vec::new(),
+        };
+        let mut all_signals = Vec::new();
+        for due in due_ticks {
+            let pos = [due.pos.x, due.pos.y, due.pos.z];
+            let ctx = ExecutionContext {
+                origin_pos: pos,
+                ..Default::default()
+            };
+            let res = if let Some(graph_id) = due.trigger_graph.as_deref() {
+                self.scripting.dispatch_event(
+                    graph_id,
+                    &TriggerEvent::BlockTick {
+                        pos,
+                        block_key: due.block_key.clone(),
+                        tick: 0,
+                    },
+                    &ctx,
+                )
+            } else if let Some(script_name) = due.script.as_deref() {
+                self.scripting.run_script(script_name, &ctx)
+            } else {
+                continue;
+            };
+            match res {
+                Ok(actions) => {
+                    let (_summary, signals) = self.apply_world_actions(actions);
+                    all_signals.extend(signals);
+                }
+                Err(e) => {
+                    all_signals.push((
+                        "sim_error",
+                        vec![GString::from(format!("block tick error: {e}").as_str()).to_variant()],
+                    ));
+                }
+            }
+        }
+        all_signals
+    }
+
+    fn apply_world_actions(
+        &mut self,
+        actions: Vec<WorldAction>,
+    ) -> (Vec<serde_json::Value>, Vec<(&'static str, Vec<Variant>)>) {
+        let mut summary = Vec::new();
+        let mut signals = Vec::new();
+        for action in actions {
+            match action {
+                WorldAction::OpenContainer { pos, layout_id } => {
+                    let snapshot = if let Some(srv) = self.server.as_mut() {
+                        srv.open_container_at(
+                            WorldVoxelPos::new(pos[0], pos[1], pos[2]),
+                            &layout_id,
+                        )
+                        .unwrap_or_else(|_| serde_json::json!({}))
+                    } else {
+                        serde_json::json!({})
+                    };
+                    let event = serde_json::json!({
+                        "type": "open_container",
+                        "pos": pos,
+                        "layout_id": layout_id,
+                        "snapshot": snapshot,
+                    });
+                    signals.push((
+                        "ui_event",
+                        vec![GString::from(event.to_string().as_str()).to_variant()],
+                    ));
+                    summary.push(event);
+                }
+                WorldAction::EmitToast { message } => {
+                    let event = serde_json::json!({
+                        "type": "toast",
+                        "message": message,
+                    });
+                    signals.push((
+                        "ui_event",
+                        vec![GString::from(event.to_string().as_str()).to_variant()],
+                    ));
+                    summary.push(event);
+                }
+                WorldAction::SetBlock { pos, block_key } => {
+                    if let Some(cli) = self.client.as_mut() {
+                        cli.send_command(SimCommand::PlaceBlock {
+                            x: pos[0],
+                            y: pos[1],
+                            z: pos[2],
+                            item_key: block_key.clone(),
+                        });
+                    }
+                    summary.push(serde_json::json!({
+                        "type": "set_block",
+                        "pos": pos,
+                        "block_key": block_key,
+                    }));
+                }
+                WorldAction::GiveItem { item_key, count } => {
+                    summary.push(serde_json::json!({
+                        "type": "give_item",
+                        "item_key": item_key,
+                        "count": count,
+                    }));
+                }
+                WorldAction::SpawnEntity { entity_key, pos } => {
+                    summary.push(serde_json::json!({
+                        "type": "spawn_entity",
+                        "entity_key": entity_key,
+                        "pos": pos,
+                    }));
+                }
+                WorldAction::SetMeta { key, value } => {
+                    summary.push(serde_json::json!({
+                        "type": "set_meta",
+                        "key": key,
+                        "value": value,
+                    }));
+                }
+            }
+        }
+        (summary, signals)
+    }
+
+    pub(crate) fn validate_rhai_script(&self, source: &str) -> String {
+        match self.scripting.validate_script(source) {
+            Ok(()) => serde_json::json!({"ok": true}).to_string(),
+            Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+        }
+    }
+
+    pub(crate) fn validate_trigger_graph_json(&self, graph_json: &str) -> String {
+        let graph: TriggerGraphDef = match serde_json::from_str(graph_json) {
+            Ok(g) => g,
+            Err(e) => {
+                return serde_json::json!({"ok": false, "error": format!("invalid json: {e}")})
+                    .to_string()
+            }
+        };
+        match self.scripting.validate_graph(&graph) {
+            Ok(()) => serde_json::json!({"ok": true}).to_string(),
+            Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+        }
+    }
+
+    pub(crate) fn trigger_block_interact(
+        &mut self,
+        pos: [i32; 3],
+    ) -> (String, Vec<(&'static str, Vec<Variant>)>) {
+        let (block_key, interactable, container_layout) = {
+            let Some(srv) = self.server.as_ref() else {
+                return (
+                    serde_json::json!({"ok": false, "error": "world not initialized", "actions": []})
+                        .to_string(),
+                    Vec::new(),
+                );
+            };
+            let Some(reg) = self.registry.as_ref() else {
+                return (
+                    serde_json::json!({"ok": false, "error": "registry not loaded", "actions": []})
+                        .to_string(),
+                    Vec::new(),
+                );
+            };
+            let block_id = srv.read_block_at(WorldVoxelPos::new(pos[0], pos[1], pos[2]));
+            let Some(block_def) = reg.blocks.get(block_id as usize) else {
+                return (
+                    serde_json::json!({"ok": false, "error": "unknown block id", "actions": []})
+                        .to_string(),
+                    Vec::new(),
+                );
+            };
+            let mut interact = None;
+            let mut container = None;
+            for comp in &block_def.components {
+                match comp {
+                    BlockComponent::Interactable {
+                        trigger_graph,
+                        script,
+                    } => {
+                        interact = Some((trigger_graph.clone(), script.clone()));
+                    }
+                    BlockComponent::Container { layout_id, .. } => {
+                        container = Some(layout_id.clone());
+                    }
+                    _ => {}
+                }
+            }
+            (block_def.key.clone(), interact, container)
+        };
+
+        let mut actions = Vec::new();
+        if let Some((graph_opt, script_opt)) = interactable {
+            let ctx = ExecutionContext {
+                origin_pos: pos,
+                ..Default::default()
+            };
+            let res = if let Some(graph_id) = graph_opt.as_deref() {
+                self.scripting.dispatch_event(
+                    graph_id,
+                    &TriggerEvent::BlockInteract {
+                        pos,
+                        block_key: block_key.clone(),
+                    },
+                    &ctx,
+                )
+            } else if let Some(script_name) = script_opt.as_deref() {
+                self.scripting.run_script(script_name, &ctx)
+            } else {
+                Ok(Vec::new())
+            };
+            match res {
+                Ok(a) => actions.extend(a),
+                Err(e) => {
+                    return (
+                        serde_json::json!({"ok": false, "error": e.to_string(), "actions": []})
+                            .to_string(),
+                        Vec::new(),
+                    );
+                }
+            }
+        } else if let Some(layout_id) = container_layout {
+            actions.push(WorldAction::OpenContainer { pos, layout_id });
+        }
+
+        let (summary, signals) = self.apply_world_actions(actions);
+        (
+            serde_json::json!({"ok": true, "actions": summary}).to_string(),
+            signals,
+        )
+    }
+
+    pub(crate) fn get_container_snapshot_json(&self, pos: [i32; 3]) -> String {
+        let Some(srv) = self.server.as_ref() else {
+            return "{}".to_string();
+        };
+        srv.container_snapshot_json(WorldVoxelPos::new(pos[0], pos[1], pos[2]))
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "{}".to_string())
+    }
+
+    fn resolve_container_layout(&self, layout_id: &str) -> ContainerLayoutDef {
+        if let Some(def) = self.containers_defs.get(layout_id) {
+            return def.clone();
+        }
+        ContainerLayoutDef {
+            id: layout_id.to_string(),
+            title: layout_id.to_string(),
+            rows: 3,
+            cols: 9,
+            slots: Vec::new(),
+        }
+    }
+
+    pub(crate) fn container_put_item(
+        &mut self,
+        pos: [i32; 3],
+        slot: i32,
+        item_key: &str,
+        count: i32,
+    ) -> String {
+        if slot < 0 || count <= 0 {
+            return serde_json::json!({"ok": false, "error": "invalid slot or count"}).to_string();
+        }
+        let wpos = WorldVoxelPos::new(pos[0], pos[1], pos[2]);
+        let layout_id = self
+            .server
+            .as_ref()
+            .and_then(|s| s.container_snapshot_json(wpos))
+            .and_then(|v| {
+                v.get("layout_id")
+                    .and_then(|x| x.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "default".to_string());
+        let layout = self.resolve_container_layout(&layout_id);
+        let Some(srv) = self.server.as_mut() else {
+            return serde_json::json!({"ok": false, "error": "world not initialized"}).to_string();
+        };
+        let item_id = match voxel_schema::ResourceId::parse(item_key) {
+            Ok(id) => id,
+            Err(e) => return serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+        };
+        let stack = ItemStack {
+            item: item_id,
+            count: count as u16,
+            components: Default::default(),
+        };
+        match srv.container_put_item(wpos, slot as usize, stack, &layout) {
+            Ok(_) => {
+                let snapshot = srv
+                    .container_snapshot_json(wpos)
+                    .unwrap_or_else(|| serde_json::json!({}));
+                serde_json::json!({"ok": true, "snapshot": snapshot}).to_string()
+            }
+            Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+        }
+    }
+
+    pub(crate) fn container_move_slot(
+        &mut self,
+        pos: [i32; 3],
+        from_slot: i32,
+        to_slot: i32,
+        count: i32,
+    ) -> String {
+        if from_slot < 0 || to_slot < 0 || count <= 0 {
+            return serde_json::json!({"ok": false, "error": "invalid slot or count"}).to_string();
+        }
+        let wpos = WorldVoxelPos::new(pos[0], pos[1], pos[2]);
+        let layout_id = self
+            .server
+            .as_ref()
+            .and_then(|s| s.container_snapshot_json(wpos))
+            .and_then(|v| {
+                v.get("layout_id")
+                    .and_then(|x| x.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "default".to_string());
+        let layout = self.resolve_container_layout(&layout_id);
+        let Some(srv) = self.server.as_mut() else {
+            return serde_json::json!({"ok": false, "error": "world not initialized"}).to_string();
+        };
+        match srv.container_move_slot(
+            wpos,
+            from_slot as usize,
+            to_slot as usize,
+            count as u16,
+            &layout,
+        ) {
+            Ok(()) => {
+                let snapshot = srv
+                    .container_snapshot_json(wpos)
+                    .unwrap_or_else(|| serde_json::json!({}));
+                serde_json::json!({"ok": true, "snapshot": snapshot}).to_string()
+            }
+            Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+        }
     }
 
     pub(crate) fn set_chunk_material(&mut self, material: Gd<ShaderMaterial>) {
@@ -492,6 +870,9 @@ macro_rules! define_world_bridge_class {
 
             #[signal]
             fn project_reloaded(texture_layers: PackedStringArray);
+
+            #[signal]
+            fn ui_event(event_json: GString);
 
             #[func]
             pub fn init_world(&mut self, data_dir: GString, seed: i64) -> bool {
@@ -831,6 +1212,60 @@ macro_rules! define_world_bridge_class {
                         false
                     }
                 }
+            }
+
+            #[func]
+            pub fn validate_rhai_script(&self, source: GString) -> GString {
+                GString::from(&self.core.validate_rhai_script(&source.to_string()))
+            }
+
+            #[func]
+            pub fn validate_trigger_graph_json(&self, graph_json: GString) -> GString {
+                GString::from(&self.core.validate_trigger_graph_json(&graph_json.to_string()))
+            }
+
+            #[func]
+            pub fn trigger_block_interact(&mut self, pos: Vector3i) -> GString {
+                let (json, signals) = self.core.trigger_block_interact([pos.x, pos.y, pos.z]);
+                emit_signals(&mut self.base_mut(), signals);
+                GString::from(&json)
+            }
+
+            #[func]
+            pub fn get_container_snapshot_json(&self, pos: Vector3i) -> GString {
+                GString::from(&self.core.get_container_snapshot_json([pos.x, pos.y, pos.z]))
+            }
+
+            #[func]
+            pub fn container_put_item(
+                &mut self,
+                pos: Vector3i,
+                slot: i32,
+                item_key: GString,
+                count: i32,
+            ) -> GString {
+                GString::from(&self.core.container_put_item(
+                    [pos.x, pos.y, pos.z],
+                    slot,
+                    &item_key.to_string(),
+                    count,
+                ))
+            }
+
+            #[func]
+            pub fn container_move_slot(
+                &mut self,
+                pos: Vector3i,
+                from_slot: i32,
+                to_slot: i32,
+                count: i32,
+            ) -> GString {
+                GString::from(&self.core.container_move_slot(
+                    [pos.x, pos.y, pos.z],
+                    from_slot,
+                    to_slot,
+                    count,
+                ))
             }
 
             #[func]

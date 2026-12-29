@@ -13,7 +13,9 @@ const DEFAULT_PROJECT_ID := "sample_project"
 
 @onready var left_dock: TabContainer = %LeftDock
 @onready var project_hub_host: Control = %ProjectHubHost
+@onready var center_tabs: TabContainer = %CenterTabs
 @onready var viewport_host: PanelContainer = %ViewportHost
+@onready var graph_editor_host: PanelContainer = %GraphEditorHost
 @onready var inspector_host: PanelContainer = %InspectorHost
 @onready var ai_dock_host: PanelContainer = %AiDockHost
 
@@ -22,6 +24,7 @@ var studio_ctx: Node = null
 var api_client: Node = null
 var project_hub_panel: Control = null
 var viewport_panel: Control = null
+var graph_editor_panel: Control = null
 var inspector_panel: Control = null
 var ai_dock_panel: Control = null
 
@@ -71,6 +74,11 @@ func _dock_panels() -> void:
 		"res://studio/viewport_tools/viewport_panel.tscn",
 		"res://studio/viewport_tools/viewport_panel.gd"
 	)
+	graph_editor_panel = _mount_panel(
+		graph_editor_host,
+		"",
+		"res://studio/graph_editor/graph_editor_panel.gd"
+	)
 	inspector_panel = _mount_panel(
 		inspector_host,
 		"res://studio/inspector/inspector_panel.tscn",
@@ -83,6 +91,11 @@ func _dock_panels() -> void:
 	)
 	if left_dock.get_tab_count() > 0:
 		left_dock.set_tab_title(0, "Projects")
+	if center_tabs != null:
+		if center_tabs.get_tab_count() > 0:
+			center_tabs.set_tab_title(0, "3D 视口")
+		if center_tabs.get_tab_count() > 1:
+			center_tabs.set_tab_title(1, "触发器与脚本")
 
 
 func _wire_panels() -> void:
@@ -94,6 +107,8 @@ func _wire_panels() -> void:
 		ai_dock_panel.call("setup", studio_ctx, api_client)
 	if viewport_panel != null and viewport_panel.has_method("setup"):
 		viewport_panel.call("setup", studio_ctx)
+	if graph_editor_panel != null and graph_editor_panel.has_method("setup"):
+		graph_editor_panel.call("setup", studio_ctx, api_client)
 
 	if studio_ctx != null:
 		if studio_ctx.has_signal("project_mutated"):

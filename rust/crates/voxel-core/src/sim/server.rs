@@ -3,6 +3,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::container::{
+    BlockEntityTicker, ContainerId, ContainerManager, ContainerTransferError, DueBlockTick,
+};
 use crate::{
     extract_structure_from_voxels, preview::sample_column, world_to_chunk_and_local, ChunkData,
     ChunkPos, DimChunkPos, DimensionId, GradientNoise, TerrainGenerator, WorldVoxelPos,
@@ -62,6 +65,8 @@ pub struct IntegratedServer {
     camp_stockpile: Vec<ItemStack>,
     companions: Vec<Box<dyn CompanionBrain>>,
     pub entities: EntityManager,
+    pub containers: ContainerManager,
+    pub block_ticker: BlockEntityTicker,
     recent_combat_events: Vec<CombatEvent>,
     active_dialogue: Option<DialogueSnapshot>,
     tick_count: u64,
@@ -267,6 +272,8 @@ impl IntegratedServer {
             tick_count,
             last_tick_ms: 0.0,
             snapshot_dirty: true,
+            containers: ContainerManager::new(),
+            block_ticker: BlockEntityTicker::new(),
         };
 
         srv.reconcile_tickets();
@@ -275,6 +282,75 @@ impl IntegratedServer {
 
     pub fn active_dimension(&self) -> &DimensionId {
         &self.active_dimension
+    }
+
+    pub fn drain_due_block_ticks(&mut self) -> Vec<DueBlockTick> {
+        self.block_ticker.collect_due_ticks(self.tick_count)
+    }
+
+    fn default_container_layout(layout_id: &str) -> voxel_schema::ContainerLayoutDef {
+        voxel_schema::ContainerLayoutDef {
+            id: layout_id.to_string(),
+            title: layout_id.to_string(),
+            rows: 3,
+            cols: 9,
+            slots: Vec::new(),
+        }
+    }
+
+    pub fn open_container_at(
+        &mut self,
+        pos: WorldVoxelPos,
+        layout_id: &str,
+    ) -> Result<serde_json::Value, String> {
+        let id = ContainerId {
+            dim: self.active_dimension.clone(),
+            pos,
+        };
+        let layout = Self::default_container_layout(layout_id);
+        self.containers.open_or_create(id.clone(), &layout);
+        Ok(self.containers.snapshot_json(&id, &layout))
+    }
+
+    pub fn container_put_item(
+        &mut self,
+        pos: WorldVoxelPos,
+        slot: usize,
+        stack: ItemStack,
+        layout: &voxel_schema::ContainerLayoutDef,
+    ) -> Result<Option<ItemStack>, ContainerTransferError> {
+        let id = ContainerId {
+            dim: self.active_dimension.clone(),
+            pos,
+        };
+        self.containers
+            .put_item(&id, slot, stack, layout, &self.registry)
+    }
+
+    pub fn container_move_slot(
+        &mut self,
+        pos: WorldVoxelPos,
+        from_slot: usize,
+        to_slot: usize,
+        count: u16,
+        layout: &voxel_schema::ContainerLayoutDef,
+    ) -> Result<(), ContainerTransferError> {
+        let id = ContainerId {
+            dim: self.active_dimension.clone(),
+            pos,
+        };
+        self.containers
+            .move_slot(&id, from_slot, to_slot, count, layout, &self.registry)
+    }
+
+    pub fn container_snapshot_json(&self, pos: WorldVoxelPos) -> Option<serde_json::Value> {
+        let id = ContainerId {
+            dim: self.active_dimension.clone(),
+            pos,
+        };
+        let instance = self.containers.get(&id)?;
+        let layout = Self::default_container_layout(&instance.layout_id);
+        Some(self.containers.snapshot_json(&id, &layout))
     }
 
     pub fn set_unload_grace_ticks(&mut self, ticks: u32) {
@@ -838,6 +914,8 @@ impl IntegratedServer {
                     if let Some(ticket_id) = dw.beacons.remove(&[x, y, z]) {
                         self.tickets.remove_ticket(ticket_id);
                     }
+                    self.block_ticker
+                        .unregister_block(WorldVoxelPos::new(x, y, z));
                     self.snapshot_dirty = true;
                 }
             }
@@ -873,6 +951,10 @@ impl IntegratedServer {
                 let dw = self.dimensions.entry(dim.clone()).or_default();
                 let delta = set_voxel(dw, &dim, x, y, z, block_id);
                 self.transport.send(delta);
+                if let Some(block_def) = self.registry.blocks.get(block_id as usize) {
+                    self.block_ticker
+                        .register_block(WorldVoxelPos::new(x, y, z), block_def);
+                }
 
                 if ResourceId::parse(&block_key)
                     .map(|r| r.short_key() == "camp_beacon")
@@ -1082,6 +1164,10 @@ impl IntegratedServer {
                 let dw = self.dimensions.entry(dim.clone()).or_default();
                 let delta = set_voxel(dw, &dim, x, y, z, block_id);
                 self.transport.send(delta);
+                if let Some(block_def) = self.registry.blocks.get(block_id as usize) {
+                    self.block_ticker
+                        .register_block(WorldVoxelPos::new(x, y, z), block_def);
+                }
                 self.snapshot_dirty = true;
                 CommandResult::ok(format!("Set ({x}, {y}, {z}) to {block}"))
             }
@@ -1214,6 +1300,10 @@ impl IntegratedServer {
                     let dw = self.dimensions.entry(dim.clone()).or_default();
                     let delta = set_voxel(dw, &dim, wx, wy, wz, block_id);
                     self.transport.send(delta);
+                    if let Some(block_def) = self.registry.blocks.get(block_id as usize) {
+                        self.block_ticker
+                            .register_block(WorldVoxelPos::new(wx, wy, wz), block_def);
+                    }
                     placed += 1;
                 }
             }
