@@ -321,23 +321,25 @@ def _require_project_root() -> Path:
     return PROJECT_ROOT
 
 
-def _voxel_schema_cli_cmd(subargs: list[str]) -> list[str]:
+def _voxel_schema_cli_cmd(subargs: list[str]) -> list[str] | None:
     prebuilt = REPO_ROOT / "rust" / "target" / "debug" / "voxel-schema-cli"
     if prebuilt.exists():
         return [str(prebuilt), *subargs]
-    return [
-        "cargo",
-        "run",
-        "-q",
-        "--manifest-path",
-        str(REPO_ROOT / "rust" / "Cargo.toml"),
-        "-p",
-        "voxel-schema",
-        "--bin",
-        "voxel-schema-cli",
-        "--",
-        *subargs,
-    ]
+    if shutil.which("cargo"):
+        return [
+            "cargo",
+            "run",
+            "-q",
+            "--manifest-path",
+            str(REPO_ROOT / "rust" / "Cargo.toml"),
+            "-p",
+            "voxel-schema",
+            "--bin",
+            "voxel-schema-cli",
+            "--",
+            *subargs,
+        ]
+    return None
 
 
 def _tool_project_get_manifest() -> dict[str, Any]:
@@ -350,18 +352,70 @@ def _tool_project_get_manifest() -> dict[str, Any]:
 
 def _tool_project_get_schemas() -> dict[str, Any]:
     cmd = _voxel_schema_cli_cmd(["export-schemas"])
+    if cmd is None:
+        return {"ok": False, "error": "voxel-schema-cli and cargo are not available in this environment"}
     proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=180)
     if proc.returncode != 0:
         return {"ok": False, "returncode": proc.returncode, "stderr": proc.stderr.strip()}
     return {"ok": True, "schemas": json.loads(proc.stdout)}
 
 
+def _python_fallback_validate_project(root: Path) -> dict[str, Any]:
+    manifest_path = _resolve_in_project(root, "project.json")
+    if not manifest_path.is_file():
+        return {"ok": False, "validator": "python_fallback", "error": "Missing project.json", "stdout": "", "stderr": ""}
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return {"ok": False, "validator": "python_fallback", "error": f"Invalid project.json: {exc}", "stdout": "", "stderr": ""}
+    if not isinstance(manifest, dict) or not str(manifest.get("id", "")).strip() or not str(manifest.get("name", "")).strip():
+        return {"ok": False, "validator": "python_fallback", "error": "project.json must be an object with non-empty 'id' and 'name'", "stdout": "", "stderr": ""}
+
+    proj_id = str(manifest["id"]).strip()
+    counts: dict[str, int] = {}
+    for subdir in ("blocks", "items", "containers", "graphs", "recipes", "entities", "biomes", "structures", "maps"):
+        d = root / subdir
+        if not d.is_dir():
+            counts[subdir] = 0
+            continue
+        files = sorted(p for p in d.iterdir() if p.is_file() and p.suffix == ".json")
+        counts[subdir] = len(files)
+        for p in files:
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                return {"ok": False, "validator": "python_fallback", "error": f"Invalid JSON in {subdir}/{p.name}: {exc}", "stdout": "", "stderr": ""}
+            if subdir == "blocks" and isinstance(data, dict):
+                for comp in data.get("components", []) if isinstance(data.get("components"), list) else []:
+                    if not isinstance(comp, dict):
+                        continue
+                    ctype = comp.get("type")
+                    if ctype == "container" and comp.get("layout_id"):
+                        if not (root / "containers" / f"{comp['layout_id']}.json").is_file():
+                            return {"ok": False, "validator": "python_fallback", "error": f"Missing container layout '{comp['layout_id']}' referenced by {p.name}", "stdout": "", "stderr": ""}
+                    if ctype in ("interactable", "tickable"):
+                        if comp.get("trigger_graph") and not (root / "graphs" / f"{comp['trigger_graph']}.json").is_file():
+                            return {"ok": False, "validator": "python_fallback", "error": f"Missing trigger_graph '{comp['trigger_graph']}' referenced by {p.name}", "stdout": "", "stderr": ""}
+                        if comp.get("script") and not (root / "scripts" / f"{comp['script']}.rhai").is_file():
+                            return {"ok": False, "validator": "python_fallback", "error": f"Missing script '{comp['script']}' referenced by {p.name}", "stdout": "", "stderr": ""}
+
+    return {
+        "ok": True,
+        "validator": "python_fallback",
+        "stdout": f"OK: project '{proj_id}' (python_fallback: {counts['blocks']} blocks, {counts['containers']} containers, {counts['graphs']} graphs)",
+        "stderr": "",
+    }
+
+
 def _tool_project_validate() -> dict[str, Any]:
     root = _require_project_root()
     cmd = _voxel_schema_cli_cmd(["validate", "--project", str(root), "--base-pack", str(BASE_PACK)])
+    if cmd is None:
+        return _python_fallback_validate_project(root)
     proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=180)
     return {
         "ok": proc.returncode == 0,
+        "validator": "rust_cli",
         "returncode": proc.returncode,
         "stdout": proc.stdout.strip(),
         "stderr": proc.stderr.strip(),

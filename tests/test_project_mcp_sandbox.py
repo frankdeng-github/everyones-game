@@ -98,6 +98,29 @@ class TestProjectMcpSandbox(unittest.TestCase):
         self.assertTrue(res["ok"], msg=res)
         self.assertIn("OK:", res["stdout"])
 
+    def test_project_validate_python_fallback_without_cargo(self) -> None:
+        sample = REPO_ROOT / "sample_project"
+        mcp.configure_project(sample, REPO_ROOT / "data")
+        orig_cmd = mcp._voxel_schema_cli_cmd
+        mcp._voxel_schema_cli_cmd = lambda _subargs: None
+        try:
+            res = mcp.dispatch_tool("project_validate", {})
+            self.assertTrue(res["ok"], msg=res)
+            self.assertEqual(res.get("validator"), "python_fallback")
+            self.assertIn("OK:", res["stdout"])
+
+            with tempfile.TemporaryDirectory() as tmp:
+                broken = Path(tmp) / "broken_proj"
+                (broken / "blocks").mkdir(parents=True)
+                (broken / "project.json").write_text('{"id": "broken", "name": "Broken"}', encoding="utf-8")
+                (broken / "blocks" / "broken.json").write_text("{not valid json", encoding="utf-8")
+                mcp.configure_project(broken, REPO_ROOT / "data")
+                bad = mcp.dispatch_tool("project_validate", {})
+                self.assertFalse(bad["ok"], msg=bad)
+                self.assertEqual(bad.get("validator"), "python_fallback")
+        finally:
+            mcp._voxel_schema_cli_cmd = orig_cmd
+
     def test_snapshot_and_byte_exact_restore(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "proj"
