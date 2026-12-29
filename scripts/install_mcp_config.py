@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import shutil
+import tempfile
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -21,11 +25,38 @@ def build_server_entry() -> dict[str, Any]:
     }
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            prefix=f".{path.name}.",
+            dir=str(path.parent),
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def upsert_json_mcp_config(config_path: Path, dry_run: bool = False) -> dict[str, Any]:
     existing: dict[str, Any] = {}
     if config_path.exists():
-        existing = json.loads(config_path.read_text(encoding="utf-8"))
-    servers = existing.setdefault("mcpServers", {})
+        loaded = json.loads(config_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            existing = loaded
+    servers = existing.get("mcpServers")
+    if not isinstance(servers, dict):
+        servers = {}
+        existing["mcpServers"] = servers
     servers["everyones-game"] = build_server_entry()
     rendered = json.dumps(existing, indent=2, ensure_ascii=False) + "\n"
 
@@ -33,13 +64,14 @@ def upsert_json_mcp_config(config_path: Path, dry_run: bool = False) -> dict[str
         config_path.parent.mkdir(parents=True, exist_ok=True)
         if config_path.exists():
             shutil.copy2(config_path, config_path.with_suffix(config_path.suffix + ".bak"))
-        config_path.write_text(rendered, encoding="utf-8")
+        _atomic_write_text(config_path, rendered)
 
     return {"target": str(config_path), "dry_run": dry_run, "server": "everyones-game"}
 
 
 def upsert_codex_toml_config(config_path: Path, dry_run: bool = False) -> dict[str, Any]:
-    section_header = "[mcp_servers.everyones-game]"
+    section_name = "mcp_servers.everyones-game"
+    section_header = f"[{section_name}]"
     block = (
         f'{section_header}\n'
         f'command = "python3"\n'
@@ -52,8 +84,10 @@ def upsert_codex_toml_config(config_path: Path, dry_run: bool = False) -> dict[s
     skip = False
     for line in lines:
         stripped = line.strip()
-        if stripped.startswith("["):
-            skip = stripped == section_header
+        m = re.match(r"^\[([^\]]+)\]\s*(?:#.*)?$", stripped)
+        if m:
+            hdr = m.group(1).strip()
+            skip = hdr == section_name or hdr.startswith(f"{section_name}.")
         if not skip:
             out_lines.append(line)
 
@@ -61,12 +95,13 @@ def upsert_codex_toml_config(config_path: Path, dry_run: bool = False) -> dict[s
     if new_content:
         new_content += "\n\n"
     new_content += block
+    tomllib.loads(new_content)
 
     if not dry_run:
         config_path.parent.mkdir(parents=True, exist_ok=True)
         if config_path.exists():
             shutil.copy2(config_path, config_path.with_suffix(config_path.suffix + ".bak"))
-        config_path.write_text(new_content, encoding="utf-8")
+        _atomic_write_text(config_path, new_content)
 
     return {"target": str(config_path), "dry_run": dry_run, "server": "everyones-game"}
 

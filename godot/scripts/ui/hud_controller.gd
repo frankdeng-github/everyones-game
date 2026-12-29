@@ -46,11 +46,21 @@ var _menu_open: bool = false
 var _dialogue_open: bool = false
 var _command_open: bool = false
 var _seen_combat_events: Dictionary = {}
+var _dismissed_dialogue_entity_id: int = -1
+var _active_dialogue_entity_id: int = -1
+var _cached_active_map: String = ""
+var _cached_map_display_name: String = "阳光林地"
+var _last_workbench_inv_sig: String = ""
+var _slot_style_normal: StyleBoxFlat = null
+var _slot_style_selected: StyleBoxFlat = null
 
 func _ready() -> void:
 	_world = get_parent().get_node_or_null("WorldController")
 	_our_world = get_parent().get_node_or_null("OurWorld")
-	_player = get_parent().get_node_or_null("PlayerController")
+	_player = get_parent().get_node_or_null("PlayerRig")
+
+	_slot_style_normal = UiTheme.make_panel_style(UiTheme.BG_SLOT, 6, UiTheme.BORDER_SUBTLE, 1)
+	_slot_style_selected = UiTheme.make_panel_style(UiTheme.BG_SLOT, 6, UiTheme.ACCENT_TERRACOTTA, 2)
 
 	_build_ui()
 
@@ -62,6 +72,14 @@ func _ready() -> void:
 		if _our_world.has_signal("sim_error"):
 			_our_world.sim_error.connect(_on_sim_error)
 
+	if _player != null:
+		if _player.has_signal("craft_toggled"):
+			_player.craft_toggled.connect(toggle_workbench)
+		if _player.has_signal("world_saved"):
+			_player.world_saved.connect(show_toast.bind("世界已保存"))
+		if _player.has_signal("hotbar_selected"):
+			_player.hotbar_selected.connect(func(_idx: int): _refresh_hotbar())
+
 	_refresh_hotbar()
 
 func _process(delta: float) -> void:
@@ -71,13 +89,19 @@ func _process(delta: float) -> void:
 			_toast_panel.visible = false
 
 	_update_status_pill()
-	_refresh_hotbar()
 	if _debug_visible:
 		_update_debug_panel()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if _dialogue_open and (event.keycode == KEY_ESCAPE or event.keycode == KEY_E):
+		if event.keycode == KEY_ESCAPE:
+			if _command_open or _dialogue_open or _workbench_open or _menu_open:
+				close_all_modals()
+			else:
+				open_menu()
+			get_viewport().set_input_as_handled()
+			return
+		if _dialogue_open and event.keycode == KEY_E:
 			close_all_modals()
 			get_viewport().set_input_as_handled()
 			return
@@ -523,7 +547,11 @@ func _update_status_pill() -> void:
 	if _status_label == null or _player == null:
 		return
 	var pos: Vector3 = _player.global_position
-	_status_label.text = "%s · 位置 %d, %d, %d" % [_resolve_map_display_name(), int(round(pos.x)), int(round(pos.y)), int(round(pos.z))]
+	var active_map := str(_snapshot_data.get("active_map", ""))
+	if active_map != _cached_active_map:
+		_cached_active_map = active_map
+		_cached_map_display_name = _resolve_map_display_name()
+	_status_label.text = "%s · 位置 %d, %d, %d" % [_cached_map_display_name, int(round(pos.x)), int(round(pos.y)), int(round(pos.z))]
 	var hp := float(_snapshot_data.get("player_hp", 100.0))
 	var max_hp := float(_snapshot_data.get("player_max_hp", 100.0))
 	if _hp_label != null:
@@ -544,9 +572,7 @@ func _refresh_hotbar() -> void:
 
 	for i in range(mini(9, _hotbar_slots.size())):
 		var is_selected := (i == selected)
-		var border_col := UiTheme.ACCENT_TERRACOTTA if is_selected else UiTheme.BORDER_SUBTLE
-		var border_w := 2 if is_selected else 1
-		_hotbar_slots[i].add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_SLOT, 6, border_col, border_w))
+		_hotbar_slots[i].add_theme_stylebox_override("panel", _slot_style_selected if is_selected else _slot_style_normal)
 
 		if i < items.size():
 			var item_id: String = str(items[i])
@@ -646,7 +672,6 @@ func _populate_workbench() -> void:
 func _on_craft_pressed(recipe_id: String) -> void:
 	if _our_world != null and _our_world.has_method("send_command_json"):
 		_our_world.send_command_json(JSON.stringify({"type": "craft", "recipe_key": recipe_id}))
-		show_toast("已制作：" + UiCatalog.recipe_title(recipe_id, recipe_id))
 
 func _on_save_pressed() -> void:
 	if _our_world != null and _our_world.has_method("save_all_dirty"):
@@ -665,31 +690,43 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 	var parsed = JSON.parse_string(snapshot_json)
 	if typeof(parsed) == TYPE_DICTIONARY:
 		_snapshot_data = parsed
+		_refresh_hotbar()
 		if _workbench_open:
-			_populate_workbench()
+			var inv_sig := str(parsed.get("inventory", []))
+			if inv_sig != _last_workbench_inv_sig:
+				_last_workbench_inv_sig = inv_sig
+				_populate_workbench()
 
 		var dlg = parsed.get("active_dialogue", null)
 		if typeof(dlg) == TYPE_DICTIONARY and not dlg.is_empty():
-			var speaker := str(dlg.get("speaker", "村民"))
-			var lines_arr: Array = dlg.get("lines", [])
-			var lines_str := "\n".join(PackedStringArray(lines_arr))
-			if _dialogue_speaker_label != null:
-				_dialogue_speaker_label.text = speaker
-			if _dialogue_body_label != null:
-				_dialogue_body_label.text = lines_str
-			if not _dialogue_open:
-				close_all_modals()
-				_dialogue_open = true
+			var dlg_eid := int(dlg.get("entity_id", -1))
+			if dlg_eid != _dismissed_dialogue_entity_id:
+				_active_dialogue_entity_id = dlg_eid
+				var speaker := str(dlg.get("speaker", "村民"))
+				var lines_arr: Array = dlg.get("lines", [])
+				var lines_str := "\n".join(PackedStringArray(lines_arr))
+				if _dialogue_speaker_label != null:
+					_dialogue_speaker_label.text = speaker
+				if _dialogue_body_label != null:
+					_dialogue_body_label.text = lines_str
+				if not _dialogue_open:
+					close_all_modals()
+					_dialogue_open = true
+					if _dialogue_modal != null:
+						_dialogue_modal.visible = true
+					_emit_blocking_state()
+		else:
+			_dismissed_dialogue_entity_id = -1
+			_active_dialogue_entity_id = -1
+			if _dialogue_open:
+				_dialogue_open = false
 				if _dialogue_modal != null:
-					_dialogue_modal.visible = true
+					_dialogue_modal.visible = false
 				_emit_blocking_state()
-		elif _dialogue_open:
-			_dialogue_open = false
-			if _dialogue_modal != null:
-				_dialogue_modal.visible = false
-			_emit_blocking_state()
 
 		var combat_events: Array = parsed.get("recent_combat_events", [])
+		if _seen_combat_events.size() > 64:
+			_seen_combat_events.clear()
 		for ev in combat_events:
 			if typeof(ev) != TYPE_DICTIONARY:
 				continue
@@ -697,14 +734,14 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 			if _seen_combat_events.has(ev_key):
 				continue
 			_seen_combat_events[ev_key] = true
-			var ev_type := str(ev.get("type", ""))
-			if ev_type == "entity_hit_player":
+			var ev_kind := str(ev.get("kind", ""))
+			if ev_kind == "entity_hit_player":
 				show_toast("受到攻击 -%d 生命" % int(round(float(ev.get("damage", 0)))))
-			elif ev_type == "loot_drop":
-				var item_k := str(ev.get("item_key", ""))
-				var cnt := int(ev.get("count", 1))
-				show_toast("获得战利品：%s x%d" % [UiCatalog.display_name(item_k), cnt])
-			elif ev_type == "player_respawned":
+			elif ev_kind == "loot_drop":
+				var msg := str(ev.get("message", ""))
+				if not msg.is_empty():
+					show_toast(msg)
+			elif ev_kind == "player_respawned":
 				show_toast("已重生，恢复满生命")
 
 func _on_command_output(ok: bool, message: String) -> void:
@@ -739,6 +776,7 @@ func toggle_debug() -> void:
 func open_workbench() -> void:
 	close_all_modals()
 	_workbench_open = true
+	_last_workbench_inv_sig = str(_snapshot_data.get("inventory", []))
 	_populate_workbench()
 	if _workbench_modal != null:
 		_workbench_modal.visible = true
@@ -773,11 +811,10 @@ func open_command_bar() -> void:
 	command_bar_toggled.emit(true)
 	_emit_blocking_state()
 
-func is_command_bar_open() -> bool:
-	return _command_open
-
 func close_all_modals() -> void:
 	var was_cmd := _command_open
+	if _dialogue_open and _active_dialogue_entity_id >= 0:
+		_dismissed_dialogue_entity_id = _active_dialogue_entity_id
 	_workbench_open = false
 	_menu_open = false
 	_dialogue_open = false

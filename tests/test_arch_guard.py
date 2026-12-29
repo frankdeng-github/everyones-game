@@ -85,3 +85,17 @@ def test_godot_forbidden_pattern_fails(tmp_path: Path) -> None:
     (tmp_path / "godot" / "scripts" / "bad.gd").write_text('OS.execute("ls", [])\n', encoding="utf-8")
     errors = arch_guard.check_repo(tmp_path)
     assert any("OS.execute" in e for e in errors)
+
+
+def test_arch_guard_checks_icons_manifest_paths(tmp_path: Path) -> None:
+    import json
+
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "blocks.json").write_text("[]\n", encoding="utf-8")
+    (tmp_path / "assets" / "manifest.json").write_text(
+        json.dumps({"textures": [], "sprites": [], "icons": [{"name": "coal", "path": "assets/icons/items/coal.png"}]}),
+        encoding="utf-8",
+    )
+    errors = arch_guard.check_repo(tmp_path)
+    assert any("icons entry 'coal' missing file" in e for e in errors)

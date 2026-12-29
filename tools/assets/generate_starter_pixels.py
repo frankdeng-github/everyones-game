@@ -289,29 +289,39 @@ def main() -> None:
     make_goblin_sprite(SPRITE_DIR / "goblin.png")
     make_golem_sprite(SPRITE_DIR / "golem.png")
 
-    existing_icons: list[dict] = []
-    if MANIFEST_PATH.is_file():
-        try:
-            old = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-            if isinstance(old.get("icons"), list):
-                existing_icons = old["icons"]
-        except Exception:
-            existing_icons = []
+    from sync_assets import load_manifest, save_manifest
 
-    manifest = {
-        "textures": textures,
-        "sprites": [
-            {"name": "hero", "path": "assets/sprites/hero.png", "size": [16, 24], "source": "starter"},
-            {"name": "companion", "path": "assets/sprites/companion.png", "size": [16, 24], "source": "starter"},
-            {"name": "elder_npc", "path": "assets/sprites/elder_npc.png", "size": [16, 24], "source": "starter"},
-            {"name": "slime", "path": "assets/sprites/slime.png", "size": [16, 24], "source": "starter"},
-            {"name": "goblin", "path": "assets/sprites/goblin.png", "size": [16, 24], "source": "starter"},
-            {"name": "golem", "path": "assets/sprites/golem.png", "size": [16, 24], "source": "starter"},
-        ],
-        "icons": existing_icons,
-    }
-    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(f"Generated {len(textures)} block textures and 2 sprites.")
+    existing = load_manifest(ROOT)
+    preserved_sources = {"create_art", "manual"}
+
+    tex_by_name = {item["name"]: item for item in textures}
+    for old_item in existing.get("textures", []):
+        if old_item.get("source") in preserved_sources and old_item.get("name") in tex_by_name:
+            tex_by_name[old_item["name"]] = old_item
+
+    starter_sprites = [
+        {"name": "hero", "path": "assets/sprites/hero.png", "size": [16, 24], "source": "starter"},
+        {"name": "companion", "path": "assets/sprites/companion.png", "size": [16, 24], "source": "starter"},
+        {"name": "elder_npc", "path": "assets/sprites/elder_npc.png", "size": [16, 24], "source": "starter"},
+        {"name": "slime", "path": "assets/sprites/slime.png", "size": [16, 24], "source": "starter"},
+        {"name": "goblin", "path": "assets/sprites/goblin.png", "size": [16, 24], "source": "starter"},
+        {"name": "golem", "path": "assets/sprites/golem.png", "size": [16, 24], "source": "starter"},
+    ]
+    sprite_by_name = {item["name"]: item for item in starter_sprites}
+    for old_item in existing.get("sprites", []):
+        if old_item.get("source") in preserved_sources and old_item.get("name") in sprite_by_name:
+            sprite_by_name[old_item["name"]] = old_item
+
+    save_manifest(
+        ROOT,
+        {
+            "textures": list(tex_by_name.values()),
+            "sprites": list(sprite_by_name.values()),
+            "icons": existing.get("icons", []),
+            "audio": existing.get("audio", []),
+        },
+    )
+    print(f"Generated {len(textures)} block textures and {len(starter_sprites)} sprites.")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/auth"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/config"
@@ -20,12 +22,14 @@ import (
 const maxBodyBytes = 64 << 10 // 64 KiB
 
 type Server struct {
-	cfg    config.Config
-	store  *registry.Store
-	tokens *auth.TokenService
-	logger *slog.Logger
-	mux    *http.ServeMux
-	ai     *workbenchAIService
+	cfg          config.Config
+	store        *registry.Store
+	tokens       *auth.TokenService
+	logger       *slog.Logger
+	mux          *http.ServeMux
+	ai           *workbenchAIService
+	usedNoncesMu sync.Mutex
+	usedNonces   map[string]time.Time
 }
 
 func NewServer(cfg config.Config, store *registry.Store, tokens *auth.TokenService, logger *slog.Logger) *Server {
@@ -33,12 +37,13 @@ func NewServer(cfg config.Config, store *registry.Store, tokens *auth.TokenServi
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	s := &Server{
-		cfg:    cfg,
-		store:  store,
-		tokens: tokens,
-		logger: logger,
-		mux:    http.NewServeMux(),
-		ai:     newWorkbenchAIService(cfg.StateDir),
+		cfg:        cfg,
+		store:      store,
+		tokens:     tokens,
+		logger:     logger,
+		mux:        http.NewServeMux(),
+		ai:         newWorkbenchAIService(cfg.StateDir),
+		usedNonces: make(map[string]time.Time),
 	}
 	s.registerRoutes()
 	return s
@@ -282,6 +287,36 @@ func (s *Server) handleVerifyTicket(w http.ResponseWriter, r *http.Request) {
 			Reason: "room_id mismatch",
 		})
 		return
+	}
+	if req.ExpectedNodeID != "" && claims.NodeID != req.ExpectedNodeID {
+		writeJSON(w, http.StatusOK, protocol.VerifyTicketResponse{
+			Valid:  false,
+			Reason: "node_id mismatch",
+		})
+		return
+	}
+	if claims.Nonce != "" {
+		now := time.Now().UTC()
+		s.usedNoncesMu.Lock()
+		for k, exp := range s.usedNonces {
+			if now.After(exp) {
+				delete(s.usedNonces, k)
+			}
+		}
+		if _, used := s.usedNonces[claims.Nonce]; used {
+			s.usedNoncesMu.Unlock()
+			writeJSON(w, http.StatusOK, protocol.VerifyTicketResponse{
+				Valid:  false,
+				Reason: "ticket already used",
+			})
+			return
+		}
+		exp := now.Add(s.cfg.JoinTicketTTL)
+		if claims.ExpiresAt > 0 {
+			exp = time.Unix(claims.ExpiresAt, 0).UTC()
+		}
+		s.usedNonces[claims.Nonce] = exp
+		s.usedNoncesMu.Unlock()
 	}
 	writeJSON(w, http.StatusOK, protocol.VerifyTicketResponse{
 		Valid:      true,

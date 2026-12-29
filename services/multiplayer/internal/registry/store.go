@@ -24,8 +24,9 @@ var (
 )
 
 type roomEntry struct {
-	info    protocol.RoomInfo
-	players map[string]struct{}
+	info       protocol.RoomInfo
+	players    map[string]struct{}
+	offlinedAt time.Time
 }
 
 type Store struct {
@@ -304,8 +305,21 @@ func (s *Store) SweepStaleNodes(ttl time.Duration) ([]string, []string) {
 		for roomID, entry := range s.rooms {
 			if _, dead := offlineSet[entry.info.NodeID]; dead && entry.info.Status != protocol.RoomOffline {
 				entry.info.Status = protocol.RoomOffline
+				entry.offlinedAt = now
 				offlinedRooms = append(offlinedRooms, roomID)
 			}
+		}
+	}
+
+	pruneAfter := 2 * ttl
+	for id, node := range s.nodes {
+		if node.Status == protocol.NodeOffline && now.Sub(node.LastHeartbeat) > pruneAfter {
+			delete(s.nodes, id)
+		}
+	}
+	for roomID, entry := range s.rooms {
+		if entry.info.Status == protocol.RoomOffline && !entry.offlinedAt.IsZero() && now.Sub(entry.offlinedAt) > pruneAfter {
+			delete(s.rooms, roomID)
 		}
 	}
 

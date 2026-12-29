@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +36,25 @@ def _read_json_file(path: Path, default: Any) -> Any:
 
 def _write_json_file(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    data = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            prefix=f".{path.name}.",
+            dir=str(path.parent),
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _rel_path(path: Path) -> str:
@@ -48,10 +68,10 @@ def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str =
     path = DATA_DIR / filename
     data = _read_json_file(path, [])
     item_entry = dict(entry)
-    if key_field == "key" and not item_entry.get("key") and item_entry.get("id"):
-        item_entry["key"] = item_entry.pop("id")
 
     if filename == "blocks.json":
+        if not item_entry.get("key") and isinstance(item_entry.get("id"), str) and item_entry["id"].strip():
+            item_entry["key"] = item_entry.pop("id").strip()
         match_key = "key" if item_entry.get("key") else "id"
         match_val = item_entry.get(match_key)
         if match_val is None or match_val == "":
@@ -62,12 +82,18 @@ def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str =
                     data[idx] = {**item, **item_entry}
                     _write_json_file(path, data)
                     return {"ok": True, "action": "updated", "file": _rel_path(path), "id": match_val}
-            if "id" not in item_entry:
+            if "id" not in item_entry or not isinstance(item_entry.get("id"), int):
                 max_id = max((int(it["id"]) for it in data if isinstance(it, dict) and isinstance(it.get("id"), int)), default=0)
                 item_entry["id"] = max_id + 1
             data.append(item_entry)
             _write_json_file(path, data)
             return {"ok": True, "action": "inserted", "file": _rel_path(path), "id": match_val}
+
+    if key_field == "key":
+        if not item_entry.get("key") and item_entry.get("id"):
+            item_entry["key"] = item_entry.pop("id")
+        else:
+            item_entry.pop("id", None)
 
     entry_id = item_entry.get(key_field)
     if not entry_id:
@@ -113,11 +139,19 @@ def _tool_eg_upsert_named_file(subdir: str, args: dict[str, Any]) -> dict[str, A
     entry_id = str(args.get("key") or args.get("id") or "").strip()
     if not entry_id:
         return {"ok": False, "error": "Missing required 'key' or 'id'"}
-    payload = args.get("data", args)
-    target = DATA_DIR / subdir / f"{entry_id}.json"
+    if not re.fullmatch(r"[a-z0-9_]+", entry_id):
+        return {"ok": False, "error": f"Invalid key {entry_id!r}: must match [a-z0-9_]+"}
+    base_dir = (DATA_DIR / subdir).resolve()
+    target = (base_dir / f"{entry_id}.json").resolve()
+    if target.parent != base_dir:
+        return {"ok": False, "error": f"Invalid target path for key {entry_id!r}"}
+    raw_payload = args.get("data", args)
+    payload = dict(raw_payload) if isinstance(raw_payload, dict) else {"value": raw_payload}
+    payload["key"] = entry_id
+    payload.pop("id", None)
     action = "updated" if target.exists() else "inserted"
     _write_json_file(target, payload)
-    return {"ok": True, "action": action, "file": str(target.relative_to(REPO_ROOT)), "id": entry_id}
+    return {"ok": True, "action": action, "file": _rel_path(target), "id": entry_id}
 
 
 def _tool_eg_run_verify(args: dict[str, Any]) -> dict[str, Any]:
@@ -153,7 +187,11 @@ def _run_create_art_bridge(subcommand: str, extra_args: list[str] | None = None)
 
 
 def _godot_tcp_request(op: str, args: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    payload = json.dumps({"op": op, "args": args or {}}) + "\n"
+    req_obj: dict[str, Any] = {"op": op, "args": args or {}}
+    token = os.environ.get("EG_GODOT_BRIDGE_TOKEN")
+    if token:
+        req_obj["token"] = token
+    payload = json.dumps(req_obj) + "\n"
     try:
         with socket.create_connection((GODOT_BRIDGE_HOST, GODOT_BRIDGE_PORT), timeout=2.5) as sock:
             sock.sendall(payload.encode("utf-8"))
@@ -167,7 +205,7 @@ def _godot_tcp_request(op: str, args: dict[str, Any] | None = None) -> dict[str,
             if not line:
                 return {"ok": False, "error": "empty_response_from_godot_bridge"}
             return json.loads(line)
-    except OSError:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -258,13 +296,13 @@ def _godot_call(op: str, args: dict[str, Any] | None = None, *, headless_fallbac
 
 TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "eg_get_catalog", "description": "Read game data catalogs (blocks, items, recipes, entities, biomes, or all).", "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "default": "all"}}}},
-    {"name": "eg_upsert_block", "description": "Insert or update a block definition in data/blocks.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
-    {"name": "eg_upsert_item", "description": "Insert or update an item definition in data/items.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
-    {"name": "eg_upsert_recipe", "description": "Insert or update a recipe definition in data/recipes.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
-    {"name": "eg_upsert_entity", "description": "Insert or update an entity definition in data/entities.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
-    {"name": "eg_upsert_biome", "description": "Insert or update a biome definition in data/biomes.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
-    {"name": "eg_upsert_map", "description": "Insert or update a map definition in data/maps/<id>.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "data": {"type": "object"}}, "required": ["id"]}},
-    {"name": "eg_upsert_structure", "description": "Insert or update a structure definition in data/structures/<id>.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "data": {"type": "object"}}, "required": ["id"]}},
+    {"name": "eg_upsert_block", "description": "Insert or update a block definition in data/blocks.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]}},
+    {"name": "eg_upsert_item", "description": "Insert or update an item definition in data/items.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]}},
+    {"name": "eg_upsert_recipe", "description": "Insert or update a recipe definition in data/recipes.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]}},
+    {"name": "eg_upsert_entity", "description": "Insert or update an entity definition in data/entities.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]}},
+    {"name": "eg_upsert_biome", "description": "Insert or update a biome definition in data/biomes.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]}},
+    {"name": "eg_upsert_map", "description": "Insert or update a map definition in data/maps/<key>.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}, "data": {"type": "object"}}, "required": ["key"]}},
+    {"name": "eg_upsert_structure", "description": "Insert or update a structure definition in data/structures/<key>.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}, "data": {"type": "object"}}, "required": ["key"]}},
     {"name": "eg_run_verify", "description": "Run project verification (scripts/verify.py --fast or scripts/verify.sh --full).", "inputSchema": {"type": "object", "properties": {"full": {"type": "boolean", "default": False}}}},
     {"name": "art_scan_gaps", "description": "Scan assets/manifest.json for missing or outdated art assets via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "art_enqueue_create_art", "description": "Enqueue missing art jobs to CreateArt via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}}}},
@@ -407,15 +445,22 @@ def _read_message(stream: Any) -> tuple[dict[str, Any] | None, str]:
         line = raw_line.decode("utf-8", errors="replace").strip()
         if not line:
             continue
-        if line.lower().startswith("content-length:"):
-            length = int(line.split(":", 1)[1].strip())
-            while True:
-                hdr = stream.readline()
-                if not hdr or hdr in (b"\r\n", b"\n"):
-                    break
+        if line.startswith("{") or line.startswith("["):
+            return json.loads(line), "newline"
+        headers: dict[str, str] = {}
+        while line:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+            raw_hdr = stream.readline()
+            if not raw_hdr:
+                break
+            line = raw_hdr.decode("utf-8", errors="replace").strip()
+        if "content-length" in headers:
+            length = int(headers["content-length"])
             body = stream.read(length)
             return json.loads(body.decode("utf-8")), "content-length"
-        return json.loads(line), "newline"
+        raise ValueError("Missing Content-Length header")
 
 
 def _write_message(stream: Any, payload: dict[str, Any], framing: str) -> None:

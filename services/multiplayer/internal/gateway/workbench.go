@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"io"
 	"io/fs"
@@ -405,14 +406,37 @@ func writeAtomicJSON(path string, v any) error {
 }
 
 func writeAtomicBytes(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func readOptionalJSONArray(path string) []any {
@@ -909,23 +933,19 @@ func (s *Server) handleItemIconAsset(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *Server) runCreateArtBridge(w http.ResponseWriter, r *http.Request, subcmd string) {
+func (s *Server) runCreateArtBridge(w http.ResponseWriter, r *http.Request, args ...string) {
 	scriptPath := filepath.Join(s.cfg.WorkbenchRoot, "tools", "assets", "create_art_bridge.py")
 	if info, err := os.Stat(scriptPath); err != nil || info.IsDir() {
 		writeError(w, http.StatusServiceUnavailable, "bridge_unavailable", "tools/assets/create_art_bridge.py not found")
 		return
 	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(35 * time.Second))
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "python3", scriptPath, subcmd)
+	cmdArgs := append([]string{scriptPath}, args...)
+	cmd := exec.CommandContext(ctx, "python3", cmdArgs...)
 	cmd.Dir = s.cfg.WorkbenchRoot
-	if r.Method == http.MethodPost && r.Body != nil {
-		body, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
-		if err == nil && len(bytes.TrimSpace(body)) > 0 {
-			cmd.Stdin = bytes.NewReader(body)
-		}
-	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "create_art_bridge_failed", strings.TrimSpace(string(out)))
@@ -946,28 +966,153 @@ func (s *Server) handleArtGaps(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, false) {
 		return
 	}
-	s.runCreateArtBridge(w, r, "gaps")
+	s.runCreateArtBridge(w, r, "scan", "--root", s.cfg.WorkbenchRoot)
 }
 
 func (s *Server) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
-	s.runCreateArtBridge(w, r, "enqueue")
+	var req struct {
+		Items []struct {
+			Key string `json:"key"`
+			ID  string `json:"id"`
+		} `json:"items"`
+		AssetIDs            []string `json:"asset_ids"`
+		IncludePlaceholders bool     `json:"include_placeholders"`
+		JobName             string   `json:"job_name"`
+	}
+	if r.Body != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		if len(bytes.TrimSpace(body)) > 0 {
+			if err := json.Unmarshal(body, &req); err != nil {
+				writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+				return
+			}
+		}
+	}
+	var keys []string
+	seen := make(map[string]struct{})
+	addKey := func(k string) {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			return
+		}
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			keys = append(keys, k)
+		}
+	}
+	for _, id := range req.AssetIDs {
+		addKey(id)
+	}
+	for _, item := range req.Items {
+		if item.Key != "" {
+			addKey(item.Key)
+		} else {
+			addKey(item.ID)
+		}
+	}
+	args := []string{"enqueue", "--root", s.cfg.WorkbenchRoot}
+	if len(keys) > 0 {
+		args = append(args, "--asset-ids", strings.Join(keys, ","))
+	}
+	if req.IncludePlaceholders {
+		args = append(args, "--include-placeholders")
+	}
+	if jobName := strings.TrimSpace(req.JobName); jobName != "" {
+		args = append(args, "--job-name", jobName)
+	}
+	s.runCreateArtBridge(w, r, args...)
 }
 
 func (s *Server) handleArtSync(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
-	s.runCreateArtBridge(w, r, "sync")
+	var req struct {
+		JobID           string `json:"job_id"`
+		AllowUnapproved bool   `json:"allow_unapproved"`
+	}
+	if r.Body != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		if len(bytes.TrimSpace(body)) > 0 {
+			if err := json.Unmarshal(body, &req); err != nil {
+				writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+				return
+			}
+		}
+	}
+	args := []string{"sync", "--root", s.cfg.WorkbenchRoot}
+	if jobID := strings.TrimSpace(req.JobID); jobID != "" {
+		args = append(args, "--job-id", jobID)
+	}
+	if req.AllowUnapproved {
+		args = append(args, "--allow-unapproved")
+	}
+	s.runCreateArtBridge(w, r, args...)
 }
 
 func (s *Server) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
-	s.runCreateArtBridge(w, r, "generate")
+	var req struct {
+		Item *struct {
+			Key    string `json:"key"`
+			ID     string `json:"id"`
+			Prompt string `json:"prompt"`
+		} `json:"item"`
+		AssetID string `json:"asset_id"`
+		Prompt  string `json:"prompt"`
+		Model   string `json:"model"`
+	}
+	if r.Body != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		if len(bytes.TrimSpace(body)) > 0 {
+			if err := json.Unmarshal(body, &req); err != nil {
+				writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+				return
+			}
+		}
+	}
+	key := strings.TrimSpace(req.AssetID)
+	prompt := strings.TrimSpace(req.Prompt)
+	if req.Item != nil {
+		if key == "" {
+			key = strings.TrimSpace(req.Item.Key)
+			if key == "" {
+				key = strings.TrimSpace(req.Item.ID)
+			}
+		}
+		if prompt == "" {
+			prompt = strings.TrimSpace(req.Item.Prompt)
+		}
+	}
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "missing asset_id or item.key")
+		return
+	}
+	args := []string{"generate", "--root", s.cfg.WorkbenchRoot, "--asset-id", key}
+	if prompt != "" {
+		args = append(args, "--prompt", prompt)
+	}
+	if model := strings.TrimSpace(req.Model); model != "" {
+		args = append(args, "--model", model)
+	}
+	s.runCreateArtBridge(w, r, args...)
 }
 
 func (s *Server) handleGodotStatus(w http.ResponseWriter, r *http.Request) {
@@ -1051,7 +1196,11 @@ func (s *Server) upsertManifestSprite(name, relPath string, w, h int) error {
 		"sprites":  []manifestSpriteEntry{},
 	}
 	if raw, err := os.ReadFile(manifestPath); err == nil {
-		_ = json.Unmarshal(raw, &manifest)
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			return fmt.Errorf("parse manifest.json: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("read manifest.json: %w", err)
 	}
 
 	var sprites []manifestSpriteEntry
@@ -1113,6 +1262,10 @@ func (s *Server) handleMapPreview(w http.ResponseWriter, r *http.Request) {
 	if len(bytes.TrimSpace(body)) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		if req.MapKey != "" && !validSlugRe.MatchString(req.MapKey) {
+			writeError(w, http.StatusBadRequest, "invalid_map_key", "map_key must match [a-z0-9_-]+")
 			return
 		}
 		if len(bytes.TrimSpace(req.Preset)) > 0 && string(bytes.TrimSpace(req.Preset)) != "null" {

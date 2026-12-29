@@ -186,8 +186,16 @@ def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tupl
         _log(f"Restarting stale/non-workbench backend at {addr}")
         stop_pid_file(BACKEND_PID)
         if is_backend_healthy(addr, timeout=0.2):
-            subprocess.run(["pkill", "-TERM", "-x", "controlplane"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(0.4)
+            subprocess.run(
+                ["pkill", "-TERM", "-f", f"^{re.escape(str(BACKEND_BIN))}$"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            stop_deadline = time.monotonic() + 3.0
+            while time.monotonic() < stop_deadline:
+                if not is_backend_healthy(addr, timeout=0.2):
+                    break
+                time.sleep(0.1)
 
     if stale or not BACKEND_BIN.is_file():
         _log(f"Building Go controlplane -> {BACKEND_BIN}")
@@ -203,15 +211,15 @@ def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tupl
     run_env = dict(env)
     run_env["EG_MP_ADDR"] = addr
     run_env["EG_WORKBENCH_ROOT"] = str(ROOT)
-    log_f = BACKEND_LOG.open("a", encoding="utf-8")
-    proc = subprocess.Popen(
-        [str(BACKEND_BIN)],
-        cwd=str(mp_dir),
-        env=run_env,
-        stdout=log_f,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
+    with BACKEND_LOG.open("a", encoding="utf-8") as log_f:
+        proc = subprocess.Popen(
+            [str(BACKEND_BIN)],
+            cwd=str(mp_dir),
+            env=run_env,
+            stdout=log_f,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
     BACKEND_PID.write_text(f"{proc.pid}\n", encoding="utf-8")
 
     deadline = time.monotonic() + 10.0
@@ -295,6 +303,7 @@ def _launch_godot(
     try:
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
+        lock_fh.close()
         notify("Everyone's Game", "工作台正在启动中，请稍候...")
         return 0
 
@@ -382,14 +391,29 @@ def open_browser(url: str, env: dict[str, str]) -> bool:
 
 
 def cmd_workbench(args: argparse.Namespace) -> int:
-    env = build_runtime_env()
-    ensure_backend(args.addr, env, rebuild=not args.no_build)
-    ensure_gdext_and_import(env, rebuild=not args.no_build)
-    url = f"http://{args.addr}/"
-    notify("Everyone's Game AI 编辑工作台已启动", f"正在浏览器打开 {url}")
-    open_browser(url, env)
-    print(f"Workbench ready: {url}")
-    return 0
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    lock_fh = LOCK_FILE.open("w", encoding="utf-8")
+    try:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock_fh.close()
+        notify("Everyone's Game", "工作台正在启动中，请稍候...")
+        return 0
+
+    try:
+        env = build_runtime_env()
+        ensure_backend(args.addr, env, rebuild=not args.no_build)
+        ensure_gdext_and_import(env, rebuild=not args.no_build)
+        url = f"http://{args.addr}/"
+        notify("Everyone's Game AI 编辑工作台已启动", f"正在浏览器打开 {url}")
+        open_browser(url, env)
+        print(f"Workbench ready: {url}")
+        return 0
+    finally:
+        try:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            lock_fh.close()
 
 
 def cmd_editor(args: argparse.Namespace) -> int:
