@@ -44,6 +44,12 @@ export function renderEngineCards() {
   });
 }
 
+function updatePermissionBadgeStyle() {
+  const permSel = el("select-permission");
+  if (!permSel) return;
+  permSel.classList.toggle("perm-readonly", permSel.value === "read-only");
+}
+
 function syncRuntimeControls() {
   const rtId = el("select-runtime")?.value;
   const rt = state.runtimes.find((r) => r.id === rtId);
@@ -67,6 +73,7 @@ function syncRuntimeControls() {
   if (permSel && rt && rt.permission_profile && !state.sessionId) {
     permSel.value = rt.permission_profile;
   }
+  updatePermissionBadgeStyle();
 }
 
 export async function loadRuntimes(forceRefresh = false) {
@@ -448,6 +455,9 @@ function renderSessionSelect() {
 function renderActiveSession(sess) {
   if (!sess) {
     state.sessionId = "";
+    if (el("input-model")) el("input-model").value = "";
+    syncRuntimeControls();
+    updatePermissionBadgeStyle();
     renderChatEmptyState();
     renderSessionSelect();
     return;
@@ -459,6 +469,7 @@ function renderActiveSession(sess) {
     syncRuntimeControls();
   }
   if (sess.permission && el("select-permission")) el("select-permission").value = sess.permission;
+  updatePermissionBadgeStyle();
   if (el("input-model")) el("input-model").value = sess.model || "";
 
   el("chat-messages").textContent = "";
@@ -571,6 +582,7 @@ export function initAI() {
   hooks.renderEngineCards = renderEngineCards;
 
   el("select-runtime")?.addEventListener("change", syncRuntimeControls);
+  el("select-permission")?.addEventListener("change", updatePermissionBadgeStyle);
 
   el("btn-runtime-settings")?.addEventListener("click", () => {
     renderRuntimeModalCards();
