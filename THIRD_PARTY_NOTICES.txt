@@ -1,0 +1,264 @@
+================================================================================
+everyones-game — THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+================================================================================
+
+everyones-game source code is licensed under GNU GPL v3.0 (see LICENSE).
+Original assets are governed by assets/LICENSE-ASSETS.md.
+AI-generated audio disclosures are documented in AI_DISCLOSURE.md.
+
+This product includes the following third-party software components.
+
+================================================================================
+SECTION 1: GODOT ENGINE & EMBEDDED THIRD-PARTY COMPONENTS
+================================================================================
+
+1. Godot Engine (MIT License)
+This game uses Godot Engine, available under the following license:
+
+Copyright (c) 2014-present Godot Engine contributors.
+Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+2. FreeType (Font Rendering)
+Portions of this software are copyright © 2026 The FreeType Project (www.freetype.org). All rights reserved.
+
+3. ENet (High-Level Multiplayer)
+ENet includes the ENet library to handle high-level multiplayer.
+Copyright (c) 2002-2020 Lee Salzman
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+4. Mbed TLS (SSL / TLS)
+Copyright The Mbed TLS Contributors.
+Licensed under the Apache License, Version 2.0 (the "License"); you may not
+use this file except in compliance with the License. You may obtain a copy of
+the License at http://www.apache.org/licenses/LICENSE-2.0.
+
+Upstream Godot Engine third-party copyright notices:
+https://github.com/godotengine/godot/blob/master/COPYRIGHT.txt
+
+================================================================================
+SECTION 2: MPL-2.0 WEAK-COPYLEFT DEPENDENCIES (SOURCE CODE AVAILABILITY)
+================================================================================
+
+Under Section 3.2 of the Mozilla Public License, v. 2.0 (MPL-2.0), the source
+code for the following unmodified MPL-2.0 / MPL-2.0+ Rust crates is available
+from their respective upstream repositories:
+
+- gdextension-api 0.5.2 (MPL-2.0) — https://github.com/godot-rust/gdext
+- godot 0.5.6 (MPL-2.0) — https://github.com/godot-rust/gdext
+- godot-bindings 0.5.6 (MPL-2.0) — https://github.com/godot-rust/gdext
+- godot-cell 0.5.6 (MPL-2.0) — https://github.com/godot-rust/gdext
+- godot-codegen 0.5.6 (MPL-2.0) — https://github.com/godot-rust/gdext
+- godot-core 0.5.6 (MPL-2.0) — https://github.com/godot-rust/gdext
+- godot-ffi 0.5.6 (MPL-2.0) — https://github.com/godot-rust/gdext
+- godot-macros 0.5.6 (MPL-2.0) — https://github.com/godot-rust/gdext
+- smartstring 1.0.1 (MPL-2.0+) — https://github.com/bodil/smartstring
+
+================================================================================
+SECTION 3: RUST THIRD-PARTY CRATES (73 PACKAGES)
+================================================================================
+
+- ahash 0.8.17 | License: MIT OR Apache-2.0 | Authors: Tom Kaitchuck <Tom.Kaitchuck@gmail.com> | Source: https://github.com/tkaitchuck/ahash
+- autocfg 1.5.2 | License: Apache-2.0 OR MIT | Authors: Josh Stone <cuviper@gmail.com> | Source: https://github.com/cuviper/autocfg
+- bitflags 2.13.3 | License: MIT OR Apache-2.0 | Authors: N/A | Source: https://github.com/bitflags/bitflags
+- bumpalo 3.20.4 | License: MIT OR Apache-2.0 | Authors: Nick Fitzgerald <fitzgen@gmail.com> | Source: https://github.com/fitzgen/bumpalo
+- castaway 0.2.4 | License: MIT | Authors: Stephen M. Coakley <me@stephencoakley.com> | Source: https://github.com/sagebind/castaway
+- cfg-if 1.0.5 | License: MIT OR Apache-2.0 | Authors: Alex Crichton <alex@alexcrichton.com> | Source: https://github.com/rust-lang/cfg-if
+- compact_str 0.10.0 | License: MIT | Authors: Parker Timmerman <parker@parkertimmerman.com> | Source: https://github.com/ParkMyCar/compact_str
+- const-random 0.1.20 | License: MIT OR Apache-2.0 | Authors: Tom Kaitchuck <Tom.Kaitchuck@gmail.com> | Source: https://github.com/tkaitchuck/constrandom
+- const-random-macro 0.1.18 | License: MIT OR Apache-2.0 | Authors: Tom Kaitchuck <Tom.Kaitchuck@gmail.com> | Source: https://github.com/tkaitchuck/constrandom
+- crc32fast 1.5.6 | License: MIT OR Apache-2.0 | Authors: Sam Rijs <srijs@airpost.net>, Alex Crichton <alex@alexcrichton.com> | Source: https://github.com/srijs/rust-crc32fast
+- crunchy 0.2.4 | License: MIT | Authors: Eira Fransham <jackefransham@gmail.com> | Source: https://github.com/eira-fransham/crunchy
+- dyn-clone 1.0.20 | License: MIT OR Apache-2.0 | Authors: David Tolnay <dtolnay@gmail.com> | Source: https://github.com/dtolnay/dyn-clone
+- futures-core 0.3.34 | License: MIT OR Apache-2.0 | Authors: N/A | Source: https://github.com/rust-lang/futures-rs
+- futures-task 0.3.34 | License: MIT OR Apache-2.0 | Authors: N/A | Source: https://github.com/rust-lang/futures-rs
+- futures-util 0.3.34 | License: MIT OR Apache-2.0 | Authors: N/A | Source: https://github.com/rust-lang/futures-rs
+- gdextension-api 0.5.2 | License: MPL-2.0 | Authors: N/A | Source: https://github.com/godot-rust/gdext
+- getrandom 0.4.4 | License: MIT OR Apache-2.0 | Authors: The Rand Project Developers | Source: https://github.com/rust-random/getrandom
+- glam 0.32.1 | License: MIT OR Apache-2.0 | Authors: Cameron Hart <cameron.hart@gmail.com> | Source: https://github.com/bitshifter/glam-rs
+- godot 0.5.6 | License: MPL-2.0 | Authors: Bromeon, godot-rust contributors | Source: https://github.com/godot-rust/gdext
+- godot-bindings 0.5.6 | License: MPL-2.0 | Authors: N/A | Source: https://github.com/godot-rust/gdext
+- godot-cell 0.5.6 | License: MPL-2.0 | Authors: N/A | Source: https://github.com/godot-rust/gdext
+- godot-codegen 0.5.6 | License: MPL-2.0 | Authors: N/A | Source: https://github.com/godot-rust/gdext
+- godot-core 0.5.6 | License: MPL-2.0 | Authors: N/A | Source: https://github.com/godot-rust/gdext
+- godot-ffi 0.5.6 | License: MPL-2.0 | Authors: N/A | Source: https://github.com/godot-rust/gdext
+- godot-macros 0.5.6 | License: MPL-2.0 | Authors: N/A | Source: https://github.com/godot-rust/gdext
+- heck 0.5.0 | License: MIT OR Apache-2.0 | Authors: N/A | Source: https://github.com/withoutboats/heck
+- itoa 1.0.19 | License: MIT OR Apache-2.0 | Authors: David Tolnay <dtolnay@gmail.com> | Source: https://github.com/dtolnay/itoa
+- js-sys 0.3.108 | License: MIT OR Apache-2.0 | Authors: The wasm-bindgen Developers | Source: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys
+- libc 0.2.192 | License: MIT OR Apache-2.0 | Authors: N/A | Source: https://github.com/rust-lang/libc
+- memchr 2.8.4 | License: Unlicense OR MIT | Authors: Andrew Gallant <jamslam@gmail.com>, bluss | Source: https://github.com/BurntSushi/memchr
+- nanoserde 0.2.1 | License: MIT OR Apache-2.0 | Authors: makepad <info@makepad.nl>, Fedor <not.fl3@gmail.com> | Source: https://github.com/not-fl3/nanoserde
+- nanoserde-derive 0.2.1 | License: MIT | Authors: Makepad <info@makepad.nl>, Fedor <not.fl3@gmail.com> | Source: https://crates.io/crates/nanoserde-derive
+- no-std-compat 0.4.1 | License: MIT | Authors: jD91mZM2 <me@krake.one> | Source: https://gitlab.com/jD91mZM2/no-std-compat
+- num-traits 0.2.19 | License: MIT OR Apache-2.0 | Authors: The Rust Project Developers | Source: https://github.com/rust-num/num-traits
+- once_cell 1.21.4 | License: MIT OR Apache-2.0 | Authors: Aleksey Kladov <aleksey.kladov@gmail.com> | Source: https://github.com/matklad/once_cell
+- pin-project-lite 0.2.19 | License: Apache-2.0 OR MIT | Authors: N/A | Source: https://github.com/taiki-e/pin-project-lite
+- portable-atomic 1.15.0 | License: Apache-2.0 OR MIT | Authors: N/A | Source: https://github.com/taiki-e/portable-atomic
+- proc-macro2 1.0.113 | License: MIT OR Apache-2.0 | Authors: David Tolnay <dtolnay@gmail.com>, Alex Crichton <alex@alexcrichton.com> | Source: https://github.com/dtolnay/proc-macro2
+- quote 1.0.47 | License: MIT OR Apache-2.0 | Authors: David Tolnay <dtolnay@gmail.com> | Source: https://github.com/dtolnay/quote
+- r-efi 7.2.0 | License: MIT OR Apache-2.0 OR LGPL-2.1-or-later | Authors: N/A | Source: https://github.com/r-efi/r-efi
+- rhai 1.28.0 | License: MIT OR Apache-2.0 | Authors: Jonathan Turner, Lukáš Hozda, Stephen Chung, jhwgh1968 | Source: https://github.com/rhaiscript/rhai
+- rhai_codegen 3.3.0 | License: MIT OR Apache-2.0 | Authors: jhwgh1968, Stephen Chung | Source: https://github.com/rhaiscript/rhai
+- rustversion 1.0.23 | License: MIT OR Apache-2.0 | Authors: David Tolnay <dtolnay@gmail.com> | Source: https://github.com/dtolnay/rustversion
+- schemars 0.8.22 | License: MIT | Authors: Graham Esau <gesau@hotmail.co.uk> | Source: https://github.com/GREsau/schemars
+- schemars_derive 0.8.22 | License: MIT | Authors: Graham Esau <gesau@hotmail.co.uk> | Source: https://github.com/GREsau/schemars
+- serde 1.0.230 | License: MIT OR Apache-2.0 | Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com> | Source: https://github.com/serde-rs/serde
+- serde_core 1.0.230 | License: MIT OR Apache-2.0 | Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com> | Source: https://github.com/serde-rs/serde
+- serde_derive 1.0.230 | License: MIT OR Apache-2.0 | Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com> | Source: https://github.com/serde-rs/serde
+- serde_derive_internals 0.29.1 | License: MIT OR Apache-2.0 | Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com> | Source: https://github.com/serde-rs/serde
+- serde_json 1.0.157 | License: MIT OR Apache-2.0 | Authors: N/A | Source: https://github.com/serde-rs/json
+- slab 0.4.12 | License: MIT | Authors: Carl Lerche <me@carllerche.com> | Source: https://github.com/tokio-rs/slab
+- smallvec 1.16.7 | License: MIT OR Apache-2.0 | Authors: The Servo Project Developers | Source: https://github.com/smallvec/smallvec
+- smartstring 1.0.1 | License: MPL-2.0+ | Authors: Bodil Stokke <bodil@bodil.org> | Source: https://github.com/bodil/smartstring
+- spin 0.5.2 | License: MIT | Authors: Mathijs van de Nes <git@mathijs.vd-nes.nl>, John Ericson <git@JohnEricson.me> | Source: https://github.com/mvdnes/spin-rs.git
+- static_assertions 1.1.0 | License: MIT OR Apache-2.0 | Authors: Nikolai Vazquez | Source: https://github.com/nvzqz/static-assertions-rs
+- syn 2.0.119 | License: MIT OR Apache-2.0 | Authors: David Tolnay <dtolnay@gmail.com> | Source: https://github.com/dtolnay/syn
+- syn 3.0.12 | License: MIT OR Apache-2.0 | Authors: David Tolnay <dtolnay@gmail.com> | Source: https://github.com/dtolnay/syn
+- thin-vec 0.2.21 | License: MIT OR Apache-2.0 | Authors: Aria Beingessner <a.beingessner@gmail.com> | Source: https://github.com/mozilla/thin-vec
+- thiserror 2.0.27 | License: MIT OR Apache-2.0 | Authors: David Tolnay <dtolnay@gmail.com> | Source: https://github.com/dtolnay/thiserror
+- thiserror-impl 2.0.27 | License: MIT OR Apache-2.0 | Authors: David Tolnay <dtolnay@gmail.com> | Source: https://github.com/dtolnay/thiserror
+- tiny-keccak 2.0.2 | License: CC0-1.0 | Authors: debris <marek.kotewicz@gmail.com> | Source: https://crates.io/crates/tiny-keccak
+- tokio 1.55.1 | License: MIT | Authors: Tokio Contributors <team@tokio.rs> | Source: https://github.com/tokio-rs/tokio
+- unicode-ident 1.0.27 | License: (MIT OR Apache-2.0) AND Unicode-3.0 | Authors: David Tolnay <dtolnay@gmail.com> | Source: https://github.com/dtolnay/unicode-ident
+- venial 0.6.1 | License: MIT | Authors: Olivier Faure <olivier.cj.faure@gmail.com> | Source: https://github.com/PoignardAzur/venial
+- version_check 0.9.5 | License: MIT/Apache-2.0 | Authors: Sergio Benitez <sb@sergio.bz> | Source: https://github.com/SergioBenitez/version_check
+- wasm-bindgen 0.2.131 | License: MIT OR Apache-2.0 | Authors: The wasm-bindgen Developers | Source: https://github.com/wasm-bindgen/wasm-bindgen
+- wasm-bindgen-macro 0.2.131 | License: MIT OR Apache-2.0 | Authors: The wasm-bindgen Developers | Source: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro
+- wasm-bindgen-macro-support 0.2.131 | License: MIT OR Apache-2.0 | Authors: The wasm-bindgen Developers | Source: https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support
+- wasm-bindgen-shared 0.2.131 | License: MIT OR Apache-2.0 | Authors: The wasm-bindgen Developers | Source: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared
+- web-time 1.1.0 | License: MIT OR Apache-2.0 | Authors: N/A | Source: https://github.com/daxpedda/web-time
+- zerocopy 0.8.66 | License: BSD-2-Clause OR Apache-2.0 OR MIT | Authors: N/A | Source: https://github.com/google/zerocopy
+- zerocopy-derive 0.8.66 | License: BSD-2-Clause OR Apache-2.0 OR MIT | Authors: N/A | Source: https://github.com/google/zerocopy
+- zmij 1.0.23 | License: MIT | Authors: David Tolnay <dtolnay@gmail.com> | Source: https://github.com/dtolnay/zmij
+
+================================================================================
+SECTION 4: GO STANDARD LIBRARY (MULTIPLAYER CONTROL PLANE)
+================================================================================
+
+Go Standard Library (services/multiplayer/ — Go 1.24, BSD-3-Clause)
+
+Copyright (c) 2009 The Go Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+SECTION 5: AUDIO GENERATION TOOLING & MODEL ATTRIBUTION
+================================================================================
+
+- Mirli (`mirli-ai/soundbox`): MIT License (https://github.com/mirli-ai/soundbox)
+- `audio.cpp`: Apache-2.0 License
+- `audiocpp-stable-audio-3-sfx` model weights: Stability AI Community License
+  (Free commercial use under US $1,000,000 annual gross revenue; Stability AI
+  Enterprise License required at or above US $1,000,000/year.)
+  See AI_DISCLOSURE.md for the list of 6 pre-generated audio files.
+
+================================================================================
+SECTION 6: STANDARD LICENSE TEXTS & CANONICAL REFERENCES
+================================================================================
+
+--- MIT License (Permissive) ---
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--- BSD-2-Clause License ---
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED.
+
+--- Apache License, Version 2.0 ---
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at:
+http://www.apache.org/licenses/LICENSE-2.0
+
+--- Mozilla Public License Version 2.0 (MPL-2.0) ---
+Covered Software is provided under the terms of the Mozilla Public License,
+v. 2.0. Full text: https://www.mozilla.org/en-US/MPL/2.0/
+
+--- Unicode License Agreement (Unicode-3.0) ---
+Full text: https://www.unicode.org/license.txt
+
+--- CC0 1.0 Universal (Public Domain Dedication) ---
+Full text: https://creativecommons.org/publicdomain/zero/1.0/

@@ -117,7 +117,7 @@ def notify(title: str, body: str, urgency: str = "normal") -> None:
     """Best-effort desktop notification via notify-send."""
     if shutil.which("notify-send") is None:
         return
-    cmd = ["notify-send", "-u", urgency, "-a", "Everyone's Game"]
+    cmd = ["notify-send", "-u", urgency, "-a", "everyones-game"]
     if ICON_PATH.is_file():
         cmd.extend(["-i", str(ICON_PATH)])
     cmd.extend([title, body])
@@ -240,7 +240,7 @@ def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tupl
         time.sleep(0.1)
 
     stop_pid_file(BACKEND_PID, wait_seconds=2.0)
-    notify("Everyone's Game 启动失败", f"后端未能启动，请查看日志：{BACKEND_LOG}", urgency="critical")
+    notify("everyones-game 启动失败", f"后端未能启动，请查看日志：{BACKEND_LOG}", urgency="critical")
     raise RuntimeError(f"Backend failed health check on {addr}; see {BACKEND_LOG}")
 
 
@@ -250,7 +250,7 @@ def ensure_gdext_and_import(env: dict[str, str], rebuild: bool = True) -> None:
     rust_sources = [ROOT / "rust" / "crates", ROOT / "rust" / "Cargo.toml", ROOT / "rust" / "Cargo.lock"]
     if rebuild and needs_rebuild(gdext_so, rust_sources, (".rs",), ("Cargo.toml", "Cargo.lock")):
         _log("Building Rust voxel-godot...")
-        notify("Everyone's Game", "正在编译 Rust 核心引擎...")
+        notify("everyones-game", "正在编译 Rust 核心引擎...")
         subprocess.run(
             ["cargo", "build", "--manifest-path", str(ROOT / "rust" / "Cargo.toml"), "-p", "voxel-godot"],
             cwd=str(ROOT),
@@ -313,7 +313,7 @@ def _launch_godot(
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock_fh.close()
-        notify("Everyone's Game", "工作台正在启动中，请稍候...")
+        notify("everyones-game", "工作台正在启动中，请稍候...")
         return 0
 
     env = build_runtime_env()
@@ -327,7 +327,7 @@ def _launch_godot(
         ensure_gdext_and_import(env, rebuild=not no_build)
 
         mode_label = "Godot 编辑工作台" if editor else ("Godot Studio" if scene else "游戏前端")
-        title_label = "Everyone's Game 编辑工作台已就绪" if editor else ("Everyone's Game Studio 已就绪" if scene else "Everyone's Game 工作台已就绪")
+        title_label = "everyones-game 编辑工作台已就绪" if editor else ("everyones-game 编辑器已就绪" if scene else "everyones-game 工作台已就绪")
         notify(title_label, f"后端 http://{addr} 运行中，正在打开{mode_label}...")
 
         cmd = [
@@ -362,7 +362,7 @@ def _launch_godot(
     except Exception as exc:
         _log(f"Launch failed: {exc}")
         if "Backend failed health check" not in str(exc):
-            notify("Everyone's Game 启动失败", str(exc), urgency="critical")
+            notify("everyones-game 启动失败", str(exc), urgency="critical")
         raise
     finally:
         FRONTEND_PID.unlink(missing_ok=True)
@@ -381,7 +381,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         msg = f"后端运行中：http://{args.addr}" + (f" (PID {pid})" if started and pid else "（复用现有实例）")
         print(msg)
         if args.notify:
-            notify("Everyone's Game 后端已就绪", msg)
+            notify("everyones-game 后端已就绪", msg)
         return 0
     return _launch_godot(
         editor=False,
@@ -448,7 +448,7 @@ def cmd_workbench(args: argparse.Namespace) -> int:
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock_fh.close()
-        notify("Everyone's Game", "工作台正在启动中，请稍候...")
+        notify("everyones-game", "工作台正在启动中，请稍候...")
         return 0
 
     try:
@@ -456,7 +456,7 @@ def cmd_workbench(args: argparse.Namespace) -> int:
         ensure_backend(args.addr, env, rebuild=not args.no_build)
         ensure_gdext_and_import(env, rebuild=not args.no_build)
         url = f"http://{args.addr}/"
-        notify("Everyone's Game AI 编辑工作台已启动", f"正在浏览器打开 {url}")
+        notify("everyones-game AI 编辑工作台已启动", f"正在浏览器打开 {url}")
         open_browser(url, env)
         print(f"Workbench ready: {url}")
         return 0
@@ -496,7 +496,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
     msg = f"已停止前端={fe_stopped}，已停止后端={be_stopped}"
     print(msg)
     if not args.quiet:
-        notify("Everyone's Game", "后端与前端已关闭")
+        notify("everyones-game", "后端与前端已关闭")
     return 0
 
 
@@ -519,7 +519,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         summary = f"后端 ({args.addr}): {be_txt} | 核心引擎: {gd_txt}"
         print(summary)
         if args.notify:
-            notify("Everyone's Game 状态", summary)
+            notify("everyones-game 状态", summary)
     return 0
 
 

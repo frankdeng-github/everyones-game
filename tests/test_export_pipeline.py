@@ -42,10 +42,24 @@ def _make_fake_repo(root: Path) -> Path:
         encoding="utf-8",
     )
 
+    (root / "LICENSE").write_text("GNU GENERAL PUBLIC LICENSE\nEND OF TERMS AND CONDITIONS\n", encoding="utf-8")
+    (root / "THIRD_PARTY_NOTICES.txt").write_text("Godot Engine MIT\n", encoding="utf-8")
+    (root / "AI_DISCLOSURE.md").write_text("audiocpp-stable-audio-3-sfx\n", encoding="utf-8")
+
     (root / "data").mkdir(parents=True)
     (root / "data" / "blocks.json").write_text('{"base": true}\n', encoding="utf-8")
     (root / "assets").mkdir(parents=True)
+    (root / "assets" / "LICENSE-ASSETS.md").write_text("Assets License\n", encoding="utf-8")
     (root / "assets" / "atlas.png").write_bytes(b"PNG")
+    (root / "assets" / "concepts" / "entities").mkdir(parents=True)
+    (root / "assets" / "concepts" / "entities" / "hero.png").write_bytes(b"CONCEPT")
+    (root / "assets" / "models" / "entities").mkdir(parents=True)
+    (root / "assets" / "models" / "entities" / "hero.glb").write_bytes(b"GLB")
+    (root / "assets" / "models" / "entities" / "hero.sheet.png").write_bytes(b"SHEET")
+    (root / "assets" / "models" / "entities" / "hero.blueprint.json").write_text("{}", encoding="utf-8")
+    (root / "assets" / "models" / "entities" / "hero.inspect.json").write_text("{}", encoding="utf-8")
+    (root / "assets" / "audio").mkdir(parents=True)
+    (root / "assets" / "audio" / "block_break.ogg").write_bytes(b"OGG")
     return root
 
 
@@ -103,6 +117,10 @@ def test_build_runtime_template_excludes_studio_and_patches_configs(tmp_path: Pa
     assert not (rt / "studio").exists()
     assert not (rt / "addons" / "eg_mcp_bridge").exists()
     assert not (rt / "scripts" / "verify_headless.gd").exists()
+    assert (rt / "licenses" / "LICENSE").is_file()
+    assert (rt / "licenses" / "THIRD_PARTY_NOTICES.txt").is_file()
+    assert (rt / "licenses" / "AI_DISCLOSURE.md").is_file()
+    assert (rt / "licenses" / "LICENSE-ASSETS.md").is_file()
 
     assert (out_dir / "windows-x86_64" / "README.md").is_file()
     assert (out_dir / "macos-universal" / "README.md").is_file()
@@ -130,11 +148,21 @@ def test_export_project_game_data_mode(tmp_path: Path) -> None:
     assert summary["mode"] == "game_data"
     assert summary["pck_path"] is None
 
-    # Base pack merged, project overlaid, .studio/.git excluded
+    # Base pack merged, project overlaid, .studio/.git excluded, dev-only assets excluded
     assert (export_dir / "game_data" / "assets" / "atlas.png").is_file()
+    assert (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.glb").is_file()
+    assert (export_dir / "game_data" / "assets" / "audio" / "block_break.ogg").is_file()
+    assert not (export_dir / "game_data" / "assets" / "concepts").exists()
+    assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.sheet.png").exists()
+    assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.blueprint.json").exists()
+    assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.inspect.json").exists()
     assert json.loads((export_dir / "game_data" / "blocks.json").read_text(encoding="utf-8")) == {"override": True}
     assert not (export_dir / "game_data" / ".studio").exists()
     assert not (export_dir / "game_data" / ".git").exists()
+
+    for legal_name in ("LICENSE", "THIRD_PARTY_NOTICES.txt", "AI_DISCLOSURE.md", "LICENSE-ASSETS.md"):
+        assert (export_dir / legal_name).is_file()
+        assert (export_dir / "runtime_godot" / "licenses" / legal_name).is_file()
 
     launcher = export_dir / "run_demo_game.sh"
     assert launcher.is_file()
@@ -144,6 +172,7 @@ def test_export_project_game_data_mode(tmp_path: Path) -> None:
     manifest = json.loads((export_dir / "export_manifest.json").read_text(encoding="utf-8"))
     assert manifest["includes_studio"] is False
     assert manifest["pck_file"] is None
+    assert set(manifest["legal_files"]) == {"LICENSE", "THIRD_PARTY_NOTICES.txt", "AI_DISCLOSURE.md", "LICENSE-ASSETS.md"}
 
 
 def test_export_project_pck_mode_and_smoke_test_mocked(tmp_path: Path) -> None:

@@ -80,11 +80,21 @@ def check_repo(root: Path) -> list[str]:
                 if HARDCODED_TMP_RE.search(text):
                     errors.append(f"{gd_file.relative_to(root)} contains hardcoded '/tmp/'")
 
-    # 4. License files
+    # 4. License & compliance files
     for lic in ("LICENSE", "assets/LICENSE-ASSETS.md"):
         lic_path = root / lic
         if not lic_path.is_file() or lic_path.stat().st_size == 0:
             errors.append(f"Missing or empty license file: {lic}")
+    license_file = root / "LICENSE"
+    if license_file.is_file():
+        lic_text = license_file.read_text(encoding="utf-8", errors="ignore")
+        if "GNU GENERAL PUBLIC LICENSE" in lic_text and "END OF TERMS AND CONDITIONS" not in lic_text:
+            errors.append("LICENSE appears to be truncated (missing 'END OF TERMS AND CONDITIONS')")
+    if (root / "rust" / "Cargo.toml").is_file():
+        for req_doc in ("THIRD_PARTY_NOTICES.txt", "AI_DISCLOSURE.md"):
+            req_path = root / req_doc
+            if not req_path.is_file() or req_path.stat().st_size == 0:
+                errors.append(f"Missing or empty compliance file: {req_doc}")
 
     # 5. data/blocks.json <-> assets/manifest.json cross-refs
     blocks_path = root / "data" / "blocks.json"

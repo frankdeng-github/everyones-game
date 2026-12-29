@@ -722,7 +722,7 @@ func (svc *Service) handleChatStream(w http.ResponseWriter, r *http.Request) {
 
 	emit(parsers.StreamEvent{Type: "session", NativeSessionID: nativeID})
 
-	sysPrompt := "You are the AI assistant inside Everyone's Game Workbench (" + svc.rootDir() + "). " +
+	sysPrompt := "You are the AI assistant inside everyones-game Workbench (" + svc.rootDir() + "). " +
 		"The user works in the Web Workbench and does NOT need to open Godot Editor manually. " +
 		"You can inspect and edit all workbench sectors via `everyones-game` MCP tools (`eg_*`, `art_*`, `godot_*`) or direct file edits: " +
 		"blocks (data/blocks.json), items (data/items.json), recipes (data/recipes.json), entities (data/entities.json), biomes (data/biomes.json), maps (data/maps/*.json), structures (data/structures/*.json), workbench config (data/workbench.json), sprites/icons (assets/sprites/, assets/icons/items/, assets/manifest.json), 3D character models/blueprints/concepts (assets/models/entities/*.glb, assets/models/entities/*.blueprint.json, assets/concepts/entities/*.png, via `entity_generate_3d_voxel`, `entity_upsert_blueprint_and_build`, `entity_inspect_3d_model`, `entity_get_3d_status`, or CC0 props/textures via `cc0_search_assets` and `cc0_import_asset`), Godot scenes/scripts (godot/scenes/*.tscn, godot/scripts/*.gd), Rust crates (rust/crates/), and Go services (services/multiplayer/). " +

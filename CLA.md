@@ -1,9 +1,9 @@
-# Everyone's Game Contributor License Agreement (CLA)
+# everyones-game Contributor License Agreement (CLA)
 
 By submitting a contribution (code, data, documentation, or assets) to
-Everyone's Game, you agree to the following terms:
+everyones-game, you agree to the following terms:
 
-1. **Copyright Grant**: You grant the Everyone's Game Founder / Maintainer a
+1. **Copyright Grant**: You grant the everyones-game Founder / Maintainer a
    perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable
    copyright license to reproduce, prepare derivative works of, publicly
    display, publicly perform, sublicense, and distribute your contributions

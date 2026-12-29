@@ -10,6 +10,8 @@ var _toast_label: Label
 var _toast_timer: float = 0.0
 var _container_panel: PanelContainer
 var _container_grid: GridContainer
+var _licenses_panel: PanelContainer
+var _licenses_text: TextEdit
 var _selected_slot: int = 0
 
 func _ready() -> void:
@@ -70,6 +72,64 @@ func _build_ui() -> void:
 	_container_grid = GridContainer.new()
 	_container_grid.columns = 4
 	_container_panel.add_child(_container_grid)
+
+	var licenses_btn := Button.new()
+	licenses_btn.text = "开源许可 / 声明"
+	licenses_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	licenses_btn.offset_left = -152
+	licenses_btn.offset_top = 16
+	licenses_btn.offset_right = -16
+	licenses_btn.offset_bottom = 48
+	licenses_btn.pressed.connect(open_licenses_modal)
+	root.add_child(licenses_btn)
+
+	_licenses_panel = PanelContainer.new()
+	_licenses_panel.visible = false
+	_licenses_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_licenses_panel.offset_left = -360
+	_licenses_panel.offset_top = -220
+	_licenses_panel.offset_right = 360
+	_licenses_panel.offset_bottom = 220
+	root.add_child(_licenses_panel)
+
+	var lic_vbox := VBoxContainer.new()
+	lic_vbox.add_theme_constant_override("separation", 8)
+	_licenses_panel.add_child(lic_vbox)
+
+	var lic_hdr := HBoxContainer.new()
+	lic_hdr.add_theme_constant_override("separation", 8)
+	lic_vbox.add_child(lic_hdr)
+
+	var lic_title := Label.new()
+	lic_title.text = "开源许可与素材声明"
+	lic_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lic_hdr.add_child(lic_title)
+
+	var tab_oss := Button.new()
+	tab_oss.text = "开源许可"
+	tab_oss.pressed.connect(func(): _show_licenses_tab("oss"))
+	lic_hdr.add_child(tab_oss)
+
+	var tab_ai := Button.new()
+	tab_ai.text = "AI 音效与素材声明"
+	tab_ai.pressed.connect(func(): _show_licenses_tab("ai"))
+	lic_hdr.add_child(tab_ai)
+
+	var lic_close := Button.new()
+	lic_close.text = "关闭 (Esc)"
+	lic_close.pressed.connect(close_licenses_modal)
+	lic_hdr.add_child(lic_close)
+
+	_licenses_text = TextEdit.new()
+	_licenses_text.editable = false
+	_licenses_text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_licenses_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lic_vbox.add_child(_licenses_text)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _licenses_panel != null and _licenses_panel.visible and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		close_licenses_modal()
+		get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
 	if _toast_timer > 0.0:
@@ -142,6 +202,45 @@ func open_container_from_schema(container_json: String) -> bool:
 func close_container_grid() -> void:
 	if _container_panel != null:
 		_container_panel.visible = false
+
+
+func _read_legal_file(candidates: Array[String], fallback: String) -> String:
+	for path in candidates:
+		if FileAccess.file_exists(path):
+			var f := FileAccess.open(path, FileAccess.READ)
+			if f != null:
+				return f.get_as_text()
+	return fallback
+
+
+func _show_licenses_tab(tab: String) -> void:
+	if _licenses_text == null:
+		return
+	if tab == "ai":
+		_licenses_text.text = _read_legal_file(
+			["res://licenses/AI_DISCLOSURE.md", "res://../AI_DISCLOSURE.md", "AI_DISCLOSURE.md"],
+			"AI Audio Disclosure: 6 cues generated with Mirli (mirli-ai/soundbox) + audiocpp-stable-audio-3-sfx (Stability AI Community License)."
+		)
+	else:
+		_licenses_text.text = _read_legal_file(
+			["res://licenses/THIRD_PARTY_NOTICES.txt", "res://../THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.txt"],
+			"everyones-game uses Godot Engine (MIT), FreeType, ENet, Mbed TLS, gdext (MPL-2.0), and Rust/Go open-source packages."
+		)
+
+
+func open_licenses_modal() -> void:
+	_show_licenses_tab("oss")
+	if _licenses_panel != null:
+		_licenses_panel.visible = true
+
+
+func close_licenses_modal() -> void:
+	if _licenses_panel != null:
+		_licenses_panel.visible = false
+
+
+func get_licenses_text() -> String:
+	return _licenses_text.text if _licenses_text != null else ""
 
 
 func _on_ui_event(event_json: String) -> void:

@@ -1,4 +1,4 @@
-# Everyone's Game — 5-Crate Voxel Studio Contract Ownership
+# everyones-game — 5-Crate Contract Ownership
 
 ## 5-Crate Ownership Matrix
 

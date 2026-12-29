@@ -31,6 +31,8 @@ var _workbench_modal: PanelContainer
 var _recipe_list: VBoxContainer
 var _backpack_grid: GridContainer
 var _menu_modal: PanelContainer
+var _licenses_modal: PanelContainer
+var _licenses_text: TextEdit
 var _dialogue_modal: PanelContainer
 var _dialogue_speaker_label: Label
 var _dialogue_body_label: Label
@@ -43,6 +45,7 @@ var _snapshot_data: Dictionary = {}
 var _debug_visible: bool = false
 var _workbench_open: bool = false
 var _menu_open: bool = false
+var _licenses_open: bool = false
 var _dialogue_open: bool = false
 var _command_open: bool = false
 var _seen_combat_events: Dictionary = {}
@@ -95,7 +98,7 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
-			if _command_open or _dialogue_open or _workbench_open or _menu_open:
+			if _command_open or _dialogue_open or _workbench_open or _menu_open or _licenses_open:
 				close_all_modals()
 			else:
 				open_menu()
@@ -307,6 +310,9 @@ func _build_ui() -> void:
 	# Game Menu Modal
 	_build_menu_modal()
 
+	# Open-Source Licenses & AI Disclosure Modal
+	_build_licenses_modal()
+
 	# NPC Dialogue Modal
 	_build_dialogue_modal()
 
@@ -415,9 +421,9 @@ func _build_menu_modal() -> void:
 	_menu_modal.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_SURFACE, 10))
 	_menu_modal.set_anchors_preset(Control.PRESET_CENTER)
 	_menu_modal.offset_left = -160
-	_menu_modal.offset_top = -130
+	_menu_modal.offset_top = -155
 	_menu_modal.offset_right = 160
-	_menu_modal.offset_bottom = 130
+	_menu_modal.offset_bottom = 155
 	_menu_modal.visible = false
 	_root.add_child(_menu_modal)
 
@@ -459,6 +465,76 @@ func _build_menu_modal() -> void:
 	craft_btn.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
 	craft_btn.pressed.connect(open_workbench)
 	vbox.add_child(craft_btn)
+
+	var licenses_btn := Button.new()
+	licenses_btn.text = "开源许可与声明"
+	licenses_btn.add_theme_stylebox_override("normal", UiTheme.make_button_style(UiTheme.BG_SLOT))
+	licenses_btn.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+	licenses_btn.pressed.connect(open_licenses)
+	vbox.add_child(licenses_btn)
+
+func _build_licenses_modal() -> void:
+	_licenses_modal = PanelContainer.new()
+	_licenses_modal.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_SURFACE, 10))
+	_licenses_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_licenses_modal.offset_left = -380
+	_licenses_modal.offset_top = -240
+	_licenses_modal.offset_right = 380
+	_licenses_modal.offset_bottom = 240
+	_licenses_modal.visible = false
+	_root.add_child(_licenses_modal)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_bottom", 16)
+	_licenses_modal.add_child(margin)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	margin.add_child(vbox)
+
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 8)
+	vbox.add_child(header)
+
+	var title := Label.new()
+	title.text = "开源许可与素材声明"
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", UiTheme.TEXT_DARK)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+
+	var tab_oss := Button.new()
+	tab_oss.text = "开源许可"
+	tab_oss.add_theme_stylebox_override("normal", UiTheme.make_button_style(UiTheme.ACCENT_TERRACOTTA))
+	tab_oss.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+	tab_oss.pressed.connect(func(): _show_licenses_tab("oss"))
+	header.add_child(tab_oss)
+
+	var tab_ai := Button.new()
+	tab_ai.text = "AI 与素材声明"
+	tab_ai.add_theme_stylebox_override("normal", UiTheme.make_button_style(UiTheme.ACCENT_SAGE))
+	tab_ai.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+	tab_ai.pressed.connect(func(): _show_licenses_tab("ai"))
+	header.add_child(tab_ai)
+
+	var close_btn := Button.new()
+	close_btn.text = "关闭 (Esc)"
+	close_btn.add_theme_stylebox_override("normal", UiTheme.make_button_style(UiTheme.BG_SLOT))
+	close_btn.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+	close_btn.pressed.connect(close_all_modals)
+	header.add_child(close_btn)
+
+	_licenses_text = TextEdit.new()
+	_licenses_text.editable = false
+	_licenses_text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_licenses_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_licenses_text.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+	_licenses_text.add_theme_color_override("font_readonly_color", UiTheme.TEXT_LIGHT)
+	_licenses_text.add_theme_stylebox_override("normal", UiTheme.make_panel_style(UiTheme.BG_SLOT, 6))
+	vbox.add_child(_licenses_text)
 
 func _build_dialogue_modal() -> void:
 	_dialogue_modal = PanelContainer.new()
@@ -811,18 +887,56 @@ func open_command_bar() -> void:
 	command_bar_toggled.emit(true)
 	_emit_blocking_state()
 
+func open_licenses() -> void:
+	close_all_modals()
+	_licenses_open = true
+	_show_licenses_tab("oss")
+	if _licenses_modal != null:
+		_licenses_modal.visible = true
+	_emit_blocking_state()
+
+func _read_legal_file(candidates: Array[String], fallback: String) -> String:
+	for path in candidates:
+		if FileAccess.file_exists(path):
+			var f := FileAccess.open(path, FileAccess.READ)
+			if f != null:
+				return f.get_as_text()
+	return fallback
+
+func _show_licenses_tab(tab: String) -> void:
+	if _licenses_text == null:
+		return
+	if tab == "ai":
+		var ai_text := _read_legal_file(
+			["res://licenses/AI_DISCLOSURE.md", "res://../AI_DISCLOSURE.md", "AI_DISCLOSURE.md"],
+			"AI Audio Disclosure: 6 cues (ambient_grove, block_break, block_place, combat_hit, interact_chime, player_footstep) generated with Mirli (mirli-ai/soundbox) + audiocpp-stable-audio-3-sfx (Stability AI Community License)."
+		)
+		var asset_lic := _read_legal_file(
+			["res://licenses/LICENSE-ASSETS.md", "res://../assets/LICENSE-ASSETS.md", "assets/LICENSE-ASSETS.md"],
+			""
+		)
+		_licenses_text.text = ai_text if asset_lic.is_empty() else (ai_text + "\n\n---\n\n" + asset_lic)
+	else:
+		_licenses_text.text = _read_legal_file(
+			["res://licenses/THIRD_PARTY_NOTICES.txt", "res://../THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.txt"],
+			"everyones-game uses Godot Engine (MIT), FreeType, ENet, Mbed TLS, gdext (MPL-2.0), and Rust/Go open-source packages. See THIRD_PARTY_NOTICES.txt."
+		)
+
 func close_all_modals() -> void:
 	var was_cmd := _command_open
 	if _dialogue_open and _active_dialogue_entity_id >= 0:
 		_dismissed_dialogue_entity_id = _active_dialogue_entity_id
 	_workbench_open = false
 	_menu_open = false
+	_licenses_open = false
 	_dialogue_open = false
 	_command_open = false
 	if _workbench_modal != null:
 		_workbench_modal.visible = false
 	if _menu_modal != null:
 		_menu_modal.visible = false
+	if _licenses_modal != null:
+		_licenses_modal.visible = false
 	if _dialogue_modal != null:
 		_dialogue_modal.visible = false
 	if _command_bar_panel != null:
@@ -832,7 +946,7 @@ func close_all_modals() -> void:
 	_emit_blocking_state()
 
 func _emit_blocking_state() -> void:
-	var blocking := _workbench_open or _menu_open or _dialogue_open or _command_open
+	var blocking := _workbench_open or _menu_open or _licenses_open or _dialogue_open or _command_open
 	ui_blocking_changed.emit(blocking)
 	if not DisplayServer.get_name().to_lower().contains("headless"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if blocking else Input.MOUSE_MODE_CAPTURED
