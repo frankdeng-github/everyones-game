@@ -1,6 +1,9 @@
 import { state, hooks, el, showToast, sendPromptToAI, injectAIPrompt } from "./state.js";
 
+let assetCacheBust = Date.now();
+
 export async function loadCatalog() {
+  assetCacheBust = Date.now();
   try {
     const res = await fetch("/api/v1/workbench/catalog");
     if (!res.ok) return;
@@ -64,19 +67,45 @@ export function renderMapSelectors() {
   if (el("select-room-map")) el("select-room-map").value = state.catalog.active_map || "";
 }
 
+function collectBlockTextures(block) {
+  const faces = [
+    ["top", "顶面"],
+    ["side", "侧面"],
+    ["bottom", "底面"],
+  ];
+  const byTex = new Map();
+  const textures = block?.textures || {};
+  for (const [face, label] of faces) {
+    const tex = String(textures[face] || "").trim();
+    if (!tex || tex === "air") continue;
+    if (!byTex.has(tex)) byTex.set(tex, []);
+    byTex.get(tex).push(label);
+  }
+  return Array.from(byTex.entries()).map(([tex, labels]) => ({
+    tex,
+    facesLabel: labels.join("/"),
+  }));
+}
+
 export function renderBlocks() {
   const tbody = el("blocks-tbody");
   tbody.textContent = "";
   state.catalog.blocks.forEach((b, idx) => {
     const tr = document.createElement("tr");
     const tdTex = document.createElement("td");
-    const texName = b.textures && (b.textures.side || b.textures.top);
-    if (texName && texName !== "air") {
-      const img = document.createElement("img");
-      img.src = `/assets/blocks/${texName}.png`;
-      img.alt = b.name;
-      img.className = "block-tex";
-      tdTex.appendChild(img);
+    const texList = collectBlockTextures(b);
+    if (texList.length > 0) {
+      const stack = document.createElement("div");
+      stack.className = "block-tex-stack";
+      texList.forEach((t) => {
+        const img = document.createElement("img");
+        img.src = `/assets/blocks/${encodeURIComponent(t.tex)}.png?t=${assetCacheBust}`;
+        img.alt = `${b.name} ${t.facesLabel}`;
+        img.title = `${t.facesLabel}: ${t.tex}.png`;
+        img.className = "block-tex";
+        stack.appendChild(img);
+      });
+      tdTex.appendChild(stack);
     } else {
       tdTex.textContent = "—";
     }
@@ -99,12 +128,23 @@ export function renderBlocks() {
     tr.appendChild(tdProps);
 
     const tdAct = document.createElement("td");
+    const btnGroup = document.createElement("div");
+    btnGroup.className = "btn-group";
+    if (b.key !== "air") {
+      const btnImport = document.createElement("button");
+      btnImport.type = "button";
+      btnImport.className = "btn btn-ghost btn-sm";
+      btnImport.textContent = "导入贴图";
+      btnImport.addEventListener("click", () => openBlockDialog(idx, true));
+      btnGroup.appendChild(btnImport);
+    }
     const btnEdit = document.createElement("button");
     btnEdit.type = "button";
     btnEdit.className = "btn btn-ghost btn-sm";
     btnEdit.textContent = "编辑";
-    btnEdit.addEventListener("click", () => openBlockDialog(idx));
-    tdAct.appendChild(btnEdit);
+    btnEdit.addEventListener("click", () => openBlockDialog(idx, false));
+    btnGroup.appendChild(btnEdit);
+    tdAct.appendChild(btnGroup);
     tr.appendChild(tdAct);
     tbody.appendChild(tr);
   });
@@ -205,7 +245,117 @@ export function renderRecipes() {
   });
 }
 
-function openBlockDialog(idx) {
+function renderBlockDialogTextures(block) {
+  const section = el("block-textures-section");
+  const list = el("block-textures-list");
+  if (!section || !list) return;
+  const texList = collectBlockTextures(block);
+  section.hidden = texList.length === 0;
+  list.textContent = "";
+  if (texList.length === 0) return;
+
+  texList.forEach((t) => {
+    const card = document.createElement("div");
+    card.className = "block-tex-card";
+
+    const img = document.createElement("img");
+    img.className = "block-tex-preview";
+    img.src = `/assets/blocks/${encodeURIComponent(t.tex)}.png?t=${assetCacheBust}`;
+    img.alt = `${t.facesLabel} (${t.tex})`;
+
+    const info = document.createElement("div");
+    info.className = "block-tex-info";
+    const title = document.createElement("strong");
+    title.textContent = t.facesLabel;
+    const sub = document.createElement("span");
+    sub.className = "muted";
+    sub.textContent = `${t.tex}.png`;
+    info.append(title, sub);
+
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
+
+    const uploadLbl = document.createElement("label");
+    uploadLbl.className = "btn btn-primary btn-sm";
+    uploadLbl.textContent = "上传图片";
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "image/png,image/webp,image/jpeg";
+    fileInput.hidden = true;
+    fileInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const buf = await file.arrayBuffer();
+        const res = await fetch(`/api/v1/workbench/blocks/textures/${encodeURIComponent(t.tex)}`, {
+          method: "POST",
+          headers: { "Content-Type": file.type || "application/octet-stream" },
+          body: buf,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          fetch("/api/v1/workbench/godot/reimport", { method: "POST" }).catch(() => {});
+          assetCacheBust = Date.now();
+          await loadCatalog();
+          const cur = state.catalog.blocks[state.editingBlockIndex];
+          if (cur) renderBlockDialogTextures(cur);
+          showToast(`已导入贴图 ${t.tex}.png (16×16)`);
+        } else {
+          showToast(`导入失败：${data.error?.message || data.error || res.status}`);
+        }
+      } catch (err) {
+        showToast(`导入异常：${err.message}`);
+      } finally {
+        fileInput.value = "";
+      }
+    });
+    uploadLbl.appendChild(fileInput);
+
+    const btnEnq = document.createElement("button");
+    btnEnq.type = "button";
+    btnEnq.className = "btn btn-ghost btn-sm";
+    btnEnq.textContent = "推 CreateArt";
+    btnEnq.addEventListener("click", async () => {
+      const res = await fetch("/api/v1/workbench/art/enqueue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: [{ key: t.tex }] }),
+      });
+      const data = await res.json().catch(() => ({}));
+      showToast(res.ok ? `已推送 ${t.tex} 到 CreateArt` : `推送失败：${data.error?.message || data.error || res.status}`);
+    });
+
+    const btnSync = document.createElement("button");
+    btnSync.type = "button";
+    btnSync.className = "btn btn-ghost btn-sm";
+    btnSync.textContent = "拉取入库";
+    btnSync.addEventListener("click", async () => {
+      const res = await fetch("/api/v1/workbench/art/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allow_unapproved: false }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const count = (data.synced || []).length;
+        if (count > 0) fetch("/api/v1/workbench/godot/reimport", { method: "POST" }).catch(() => {});
+        assetCacheBust = Date.now();
+        await loadCatalog();
+        const cur = state.catalog.blocks[state.editingBlockIndex];
+        if (cur) renderBlockDialogTextures(cur);
+        showToast(count > 0 ? `已拉取入库 ${count} 项贴图` : "未发现新的已采纳贴图（可先在 CreateArt 点击「入库」）");
+      } else {
+        showToast(`拉取失败：${data.error?.message || data.error || res.status}`);
+      }
+    });
+
+    actions.append(uploadLbl, btnEnq, btnSync);
+    card.append(img, info, actions);
+    list.appendChild(card);
+  });
+}
+
+function openBlockDialog(idx, focusTextures = false) {
   state.editingBlockIndex = idx;
   const b = state.catalog.blocks[idx];
   el("edit-block-name").value = b.name;
@@ -213,7 +363,11 @@ function openBlockDialog(idx) {
   el("edit-block-light").value = String(b.light_emission);
   el("edit-block-solid").checked = !!b.solid;
   el("edit-block-transparent").checked = !!b.transparent;
+  renderBlockDialogTextures(b);
   el("block-dialog").showModal();
+  if (focusTextures) {
+    el("block-textures-section")?.scrollIntoView({ block: "nearest" });
+  }
 }
 
 function openItemDialog(idx) {
@@ -487,5 +641,25 @@ export function initCatalog() {
   initEntityForm();
 
   el("btn-refresh-catalog").addEventListener("click", loadCatalog);
+  el("btn-blocks-sync-art")?.addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/v1/workbench/art/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allow_unapproved: false }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const count = (data.synced || []).length;
+        if (count > 0) fetch("/api/v1/workbench/godot/reimport", { method: "POST" }).catch(() => {});
+        await loadCatalog();
+        showToast(count > 0 ? `已拉取入库 ${count} 项贴图` : "未发现新的已采纳贴图（可先在 CreateArt 点击「入库」）");
+      } else {
+        showToast(`拉取失败：${data.error?.message || data.error || res.status}`);
+      }
+    } catch (err) {
+      showToast(`拉取异常：${err.message}`);
+    }
+  });
   el("btn-ask-ai-recipe").addEventListener("click", () => sendPromptToAI("请帮我新增一个实用的制作台配方，并更新到 data/recipes.json"));
 }

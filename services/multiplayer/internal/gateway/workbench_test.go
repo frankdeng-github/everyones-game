@@ -870,3 +870,45 @@ func TestWorkbenchBridgeUnwrapsJSONError(t *testing.T) {
 		t.Fatalf("expected unwrapped error message, got %q", body.Error.Message)
 	}
 }
+
+func TestWorkbenchBlockTextureUpload(t *testing.T) {
+	root := t.TempDir()
+	srv := newTestWorkbenchServer(t, root)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Reject air and invalid texture names
+	pngBytes := makeTestPNG(t, 16, 16)
+	for _, badName := range []string{"air", "Bad-Name"} {
+		respBad, err := http.Post(ts.URL+"/api/v1/workbench/blocks/textures/"+badName, "image/png", bytes.NewReader(pngBytes))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = respBad.Body.Close()
+		if respBad.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %q, got %d", badName, respBad.StatusCode)
+		}
+	}
+
+	// 2. Upload valid PNG for grass_top and verify GET serves it with no-store
+	respOk, err := http.Post(ts.URL+"/api/v1/workbench/blocks/textures/grass_top", "image/png", bytes.NewReader(pngBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respOk.Body.Close()
+	if respOk.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for grass_top upload, got %d", respOk.StatusCode)
+	}
+
+	respGet, err := http.Get(ts.URL + "/assets/blocks/grass_top.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer respGet.Body.Close()
+	if respGet.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on GET grass_top.png, got %d", respGet.StatusCode)
+	}
+	if cc := respGet.Header.Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store, got %q", cc)
+	}
+}

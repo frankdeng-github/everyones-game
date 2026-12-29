@@ -428,3 +428,27 @@ def test_generate_single_uses_long_timeout_and_utf8_errors(
     assert "网关需要登录" in out
     assert "\\u7f51\\u5173" not in out
     assert any(t >= 120.0 for t in seen_timeouts)
+
+
+def test_import_block_texture_converts_webp_and_png_to_16x16(tmp_path: Path) -> None:
+    from PIL import Image
+
+    repo = _copy_repo_skeleton(tmp_path)
+    webp_path = tmp_path / "grass_top.webp"
+    Image.new("RGBA", (64, 64), (72, 168, 56, 255)).save(webp_path, format="WEBP")
+
+    res = create_art_bridge.import_block_texture(repo, "grass_top", webp_path)
+    assert res["ok"] is True
+    assert res["size"] == [16, 16]
+    out_png = repo / "assets" / "textures" / "blocks" / "grass_top.png"
+    assert out_png.is_file()
+    with Image.open(out_png) as img:
+        assert img.size == (16, 16)
+    manifest = json.loads((repo / "assets" / "manifest.json").read_text(encoding="utf-8"))
+    tex_entries = {e["name"]: e for e in manifest.get("textures", [])}
+    assert tex_entries["grass_top"]["source"] == "manual"
+
+    with pytest.raises(ValueError):
+        create_art_bridge.import_block_texture(repo, "air", webp_path)
+    with pytest.raises(ValueError):
+        create_art_bridge.import_block_texture(repo, "../bad", webp_path)
