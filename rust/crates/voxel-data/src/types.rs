@@ -44,6 +44,22 @@ pub enum EntityVisualType {
     #[serde(rename = "sprite_2d")]
     Sprite2d,
     VoxelModel,
+    #[serde(rename = "model_3d")]
+    Model3d,
+}
+
+impl EntityVisualType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sprite2d => "sprite_2d",
+            Self::VoxelModel => "voxel_model",
+            Self::Model3d => "model_3d",
+        }
+    }
+
+    pub fn is_3d(self) -> bool {
+        matches!(self, Self::VoxelModel | Self::Model3d)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
@@ -215,6 +231,10 @@ pub struct EntityDef {
     pub visual_type: EntityVisualType,
     #[serde(default)]
     pub sprite: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art_prompt: Option<String>,
     #[serde(default)]
     pub ai_profile: Option<EntityAiProfile>,
     #[serde(default)]
@@ -266,6 +286,15 @@ impl EntityDef {
             "pixel_companion" => "companion",
             other => other,
         }
+    }
+
+    pub fn resolved_model(&self) -> &str {
+        if let Some(m) = &self.model {
+            if !m.is_empty() {
+                return m.as_str();
+            }
+        }
+        self.resolved_sprite()
     }
 
     pub fn resolved_ai_profile(&self) -> EntityAiProfile {

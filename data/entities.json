@@ -8,7 +8,7 @@
     "height": 1.8,
     "category": "player",
     "faction": "player",
-    "visual_type": "sprite_2d",
+    "visual_type": "voxel_model",
     "sprite": "hero",
     "ai_profile": "player_controlled",
     "attack_damage": 6.0,
@@ -17,7 +17,8 @@
     "aggro_range": 0.0,
     "drops": [],
     "spawn_rules": null,
-    "dialogue": []
+    "dialogue": [],
+    "model": "hero"
   },
   {
     "key": "pixel_companion",
@@ -28,7 +29,7 @@
     "height": 1.2,
     "category": "companion",
     "faction": "friendly",
-    "visual_type": "sprite_2d",
+    "visual_type": "voxel_model",
     "sprite": "companion",
     "ai_profile": "gather_companion",
     "attack_damage": 0.0,
@@ -37,7 +38,8 @@
     "aggro_range": 0.0,
     "drops": [],
     "spawn_rules": null,
-    "dialogue": []
+    "dialogue": [],
+    "model": "companion"
   },
   {
     "key": "village_elder",
@@ -48,7 +50,7 @@
     "height": 1.8,
     "category": "npc",
     "faction": "friendly",
-    "visual_type": "sprite_2d",
+    "visual_type": "voxel_model",
     "sprite": "elder_npc",
     "ai_profile": "static_npc",
     "attack_damage": 0.0,
@@ -60,7 +62,8 @@
     "dialogue": [
       "欢迎来到阳光林地！按 C 可以打开制作台合成木剑与营地信标。",
       "森林深处与高地常有怪物出没，记得带上武器再出发。"
-    ]
+    ],
+    "model": "elder_npc"
   },
   {
     "key": "meadow_slime",
@@ -71,7 +74,7 @@
     "height": 0.9,
     "category": "creature",
     "faction": "passive",
-    "visual_type": "sprite_2d",
+    "visual_type": "voxel_model",
     "sprite": "slime",
     "ai_profile": "wander_flee",
     "attack_damage": 0.0,
@@ -79,16 +82,25 @@
     "attack_cooldown": 1.2,
     "aggro_range": 0.0,
     "drops": [
-      { "item": "slime_gel", "min_count": 1, "max_count": 2, "chance": 0.9 }
+      {
+        "item": "slime_gel",
+        "min_count": 1,
+        "max_count": 2,
+        "chance": 0.9
+      }
     ],
     "spawn_rules": {
-      "biomes": ["plains", "shore"],
+      "biomes": [
+        "plains",
+        "shore"
+      ],
       "weight": 10,
       "max_nearby": 5,
       "min_group": 1,
       "max_group": 2
     },
-    "dialogue": []
+    "dialogue": [],
+    "model": "slime"
   },
   {
     "key": "forest_goblin",
@@ -99,7 +111,7 @@
     "height": 1.5,
     "category": "monster",
     "faction": "hostile",
-    "visual_type": "sprite_2d",
+    "visual_type": "voxel_model",
     "sprite": "goblin",
     "ai_profile": "patrol_chase_melee",
     "attack_damage": 8.0,
@@ -107,17 +119,30 @@
     "attack_cooldown": 1.1,
     "aggro_range": 12.0,
     "drops": [
-      { "item": "goblin_fang", "min_count": 1, "max_count": 2, "chance": 0.85 },
-      { "item": "coal", "min_count": 1, "max_count": 1, "chance": 0.4 }
+      {
+        "item": "goblin_fang",
+        "min_count": 1,
+        "max_count": 2,
+        "chance": 0.85
+      },
+      {
+        "item": "coal",
+        "min_count": 1,
+        "max_count": 1,
+        "chance": 0.4
+      }
     ],
     "spawn_rules": {
-      "biomes": ["forest"],
+      "biomes": [
+        "forest"
+      ],
       "weight": 8,
       "max_nearby": 4,
       "min_group": 1,
       "max_group": 2
     },
-    "dialogue": []
+    "dialogue": [],
+    "model": "goblin"
   },
   {
     "key": "stone_golem",
@@ -128,7 +153,7 @@
     "height": 2.0,
     "category": "monster",
     "faction": "hostile",
-    "visual_type": "sprite_2d",
+    "visual_type": "voxel_model",
     "sprite": "golem",
     "ai_profile": "patrol_chase_melee",
     "attack_damage": 14.0,
@@ -136,16 +161,29 @@
     "attack_cooldown": 1.6,
     "aggro_range": 10.0,
     "drops": [
-      { "item": "cobblestone", "min_count": 2, "max_count": 4, "chance": 1.0 },
-      { "item": "coal", "min_count": 1, "max_count": 2, "chance": 0.6 }
+      {
+        "item": "cobblestone",
+        "min_count": 2,
+        "max_count": 4,
+        "chance": 1.0
+      },
+      {
+        "item": "coal",
+        "min_count": 1,
+        "max_count": 2,
+        "chance": 0.6
+      }
     ],
     "spawn_rules": {
-      "biomes": ["highlands"],
+      "biomes": [
+        "highlands"
+      ],
       "weight": 5,
       "max_nearby": 2,
       "min_group": 1,
       "max_group": 1
     },
-    "dialogue": []
+    "dialogue": [],
+    "model": "golem"
   }
 ]

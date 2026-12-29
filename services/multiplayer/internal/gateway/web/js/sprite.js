@@ -52,7 +52,10 @@ export function openSpriteDialog(spriteName) {
   el("sprite-name-input").value = spriteName || "custom_sprite";
   const sel = el("sprite-preset-select");
   sel.textContent = "";
-  const presets = state.catalog.sprites.length ? state.catalog.sprites : ["hero", "companion", "elder_npc", "slime", "goblin"];
+  const rawSprites = state.catalog.sprites || [];
+  const presets = rawSprites.length
+    ? rawSprites.map((s) => (typeof s === "string" ? s : s.name)).filter(Boolean)
+    : ["hero", "companion", "elder_npc", "slime", "goblin"];
   presets.forEach((s) => {
     const opt = document.createElement("option");
     opt.value = s;
@@ -215,7 +218,7 @@ export function initSprite() {
   el("btn-sprite-ai").addEventListener("click", () => {
     const name = el("sprite-name-input").value.trim() || "new_creature";
     el("sprite-dialog").close();
-    sendPromptToAI(`请为角色/生物「${name}」生成一张 ${state.spriteEditor.width}x${state.spriteEditor.height} 像素风格的 PNG 精灵图并保存到 assets/textures/sprites/${name}.png`);
+    sendPromptToAI(`请为角色/生物「${name}」生成一张 ${state.spriteEditor.width}x${state.spriteEditor.height} 像素风格的 PNG 精灵图并保存到 assets/sprites/${name}.png`);
   });
 
   el("btn-sprite-cancel").addEventListener("click", () => el("sprite-dialog").close());
@@ -238,7 +241,7 @@ export function initSprite() {
     }
     const pngBase64 = off.toDataURL("image/png").split(",")[1];
     const res = await fetch(`/api/v1/workbench/sprites/${encodeURIComponent(name)}`, {
-      method: "PUT",
+      method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ png_base64: pngBase64 }),
     });

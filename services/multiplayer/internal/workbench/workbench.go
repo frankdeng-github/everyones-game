@@ -61,6 +61,8 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /assets/blocks/{file}", s.handleBlockAsset)
 	mux.HandleFunc("GET /assets/sprites/{file}", s.handleSpriteAsset)
 	mux.HandleFunc("GET /assets/icons/items/{file}", s.handleItemIconAsset)
+	mux.HandleFunc("GET /assets/models/entities/{file}", s.handleModelAsset)
+	mux.HandleFunc("GET /assets/concepts/entities/{file}", s.handleConceptAsset)
 
 	mux.HandleFunc("GET /api/v1/workbench/catalog", s.handleGetCatalog)
 	mux.HandleFunc("PUT /api/v1/workbench/blocks", s.handlePutBlocks)
@@ -74,6 +76,16 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/workbench/structures/{key}", s.handlePutStructure)
 	mux.HandleFunc("DELETE /api/v1/workbench/structures/{key}", s.handleDeleteStructure)
 	mux.HandleFunc("POST /api/v1/workbench/sprites/{name}", s.handlePostSprite)
+	mux.HandleFunc("PUT /api/v1/workbench/sprites/{name}", s.handlePostSprite)
+	mux.HandleFunc("GET /api/v1/workbench/entities/3d/status", s.handleEntity3DStatus)
+	mux.HandleFunc("POST /api/v1/workbench/entities/{key}/concept/enqueue", s.handleEntityConceptEnqueue)
+	mux.HandleFunc("POST /api/v1/workbench/entities/{key}/concept/generate", s.handleEntityConceptGenerate)
+	mux.HandleFunc("POST /api/v1/workbench/entities/{key}/concept/sync", s.handleEntityConceptSync)
+	mux.HandleFunc("POST /api/v1/workbench/entities/{key}/concept/upload", s.handleEntityConceptUpload)
+	mux.HandleFunc("POST /api/v1/workbench/entities/{key}/model/generate", s.handleEntityModelGenerate)
+	mux.HandleFunc("POST /api/v1/workbench/entities/{key}/model/upload", s.handleEntityModelUpload)
+	mux.HandleFunc("POST /api/v1/workbench/entities/{key}/model/normalize", s.handleEntityModelNormalize)
+	mux.HandleFunc("PUT /api/v1/workbench/entities/{key}/visual", s.handleEntityVisualPut)
 	mux.HandleFunc("GET /api/v1/workbench/art/gaps", s.handleArtGaps)
 	mux.HandleFunc("POST /api/v1/workbench/art/enqueue", s.handleArtEnqueue)
 	mux.HandleFunc("POST /api/v1/workbench/art/sync", s.handleArtSync)
@@ -234,10 +246,15 @@ func (s *Service) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 	structures := readOptionalJSONDir(filepath.Join(s.root, "data", "structures"))
 	sprites := s.readManifestArray("sprites")
 	icons := s.readManifestArray("icons")
+	models := s.readManifestArray("models")
+	concepts := s.readManifestArray("concepts")
+	_, blenderErr := exec.LookPath("blender")
 	artSummary := map[string]any{
-		"sprites_count": len(sprites),
-		"icons_count":   len(icons),
-		"items_count":   len(items),
+		"sprites_count":  len(sprites),
+		"icons_count":    len(icons),
+		"models_count":   len(models),
+		"concepts_count": len(concepts),
+		"items_count":    len(items),
 	}
 	createArt := probeCreateArt()
 	godotBridge := probeGodotBridge()
@@ -257,6 +274,9 @@ func (s *Service) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 		"structures":     structures,
 		"sprites":        sprites,
 		"icons":          icons,
+		"models":         models,
+		"concepts":       concepts,
+		"blender_ready":  blenderErr == nil,
 		"art_summary":    artSummary,
 		"create_art":     createArt,
 		"godot_bridge":   godotBridge,
@@ -984,8 +1004,9 @@ func (s *Service) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Items []struct {
-			Key string `json:"key"`
-			ID  string `json:"id"`
+			Key    string `json:"key"`
+			ID     string `json:"id"`
+			Prompt string `json:"prompt"`
 		} `json:"items"`
 		AssetIDs            []string `json:"asset_ids"`
 		IncludePlaceholders bool     `json:"include_placeholders"`
@@ -1006,6 +1027,7 @@ func (s *Service) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 	}
 	var keys []string
 	seen := make(map[string]struct{})
+	prompts := make(map[string]string)
 	addKey := func(k string) {
 		k = strings.TrimSpace(k)
 		if k == "" {
@@ -1020,15 +1042,23 @@ func (s *Service) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 		addKey(id)
 	}
 	for _, item := range req.Items {
-		if item.Key != "" {
-			addKey(item.Key)
-		} else {
-			addKey(item.ID)
+		k := item.Key
+		if k == "" {
+			k = item.ID
+		}
+		addKey(k)
+		if k != "" && strings.TrimSpace(item.Prompt) != "" {
+			prompts[strings.TrimSpace(k)] = strings.TrimSpace(item.Prompt)
 		}
 	}
 	args := []string{"enqueue", "--root", s.root}
 	if len(keys) > 0 {
 		args = append(args, "--asset-ids", strings.Join(keys, ","))
+	}
+	if len(prompts) > 0 {
+		if rawP, err := json.Marshal(prompts); err == nil {
+			args = append(args, "--prompts-json", string(rawP))
+		}
 	}
 	if req.IncludePlaceholders {
 		args = append(args, "--include-placeholders")

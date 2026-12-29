@@ -351,4 +351,38 @@ fn m1_backward_compat_and_cross_ref_validation() {
     }))
     .unwrap();
     assert_eq!(minimal_entity.resolved_sprite(), "hero");
+    assert_eq!(
+        minimal_entity.visual_type,
+        voxel_data::EntityVisualType::Sprite2d
+    );
+    assert_eq!(minimal_entity.resolved_model(), "hero");
+
+    // 3D entity JSON with voxel_model / model_3d, model, and art_prompt must roundtrip
+    let model_entity: voxel_data::EntityDef = serde_json::from_value(json!({
+        "key": "voxel_knight",
+        "name": "Voxel Knight",
+        "max_hp": 120.0,
+        "move_speed": 5.5,
+        "width": 0.6,
+        "height": 1.8,
+        "visual_type": "voxel_model",
+        "sprite": "hero",
+        "model": "knight_3d",
+        "art_prompt": "blocky voxel knight with silver armor"
+    }))
+    .unwrap();
+    assert_eq!(
+        model_entity.visual_type,
+        voxel_data::EntityVisualType::VoxelModel
+    );
+    assert!(model_entity.visual_type.is_3d());
+    assert_eq!(model_entity.resolved_model(), "knight_3d");
+    assert_eq!(
+        model_entity.art_prompt.as_deref(),
+        Some("blocky voxel knight with silver armor")
+    );
+    let roundtrip: voxel_data::EntityDef =
+        serde_json::from_str(&serde_json::to_string(&model_entity).unwrap()).unwrap();
+    assert_eq!(roundtrip.model, model_entity.model);
+    assert_eq!(roundtrip.art_prompt, model_entity.art_prompt);
 }

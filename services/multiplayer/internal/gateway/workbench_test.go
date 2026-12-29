@@ -702,3 +702,81 @@ func TestWorkbenchGodotReimportTCPBridge(t *testing.T) {
 		t.Fatalf("expected ok=true in reimport response, got %v", body)
 	}
 }
+
+func TestWorkbench3DCharacterStudioEndpoints(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "data", "entities.json"), []byte(`[{"key":"player","name":"Hero","sprite":"hero","model":"hero","visual_type":"sprite_2d"}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestWorkbenchServer(t, root)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Regression: PUT /api/v1/workbench/sprites/{name} must succeed (previously 405)
+	sp := makeTestPNG(t, 16, 24)
+	reqPut, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/workbench/sprites/hero_put", bytes.NewReader(sp))
+	reqPut.Header.Set("Content-Type", "image/png")
+	respPut, err := http.DefaultClient.Do(reqPut)
+	if err != nil || respPut.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on PUT sprite, got %v, %v", err, respPut)
+	}
+	_ = respPut.Body.Close()
+
+	// 2. model/upload rejects non-glTF bytes
+	respBad, err := http.Post(ts.URL+"/api/v1/workbench/entities/player/model/upload", "model/gltf-binary", strings.NewReader("not-a-glb"))
+	if err != nil || respBad.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid glb, got %v, %v", err, respBad)
+	}
+	_ = respBad.Body.Close()
+
+	// 3. model/upload accepts valid glTF bytes and serves via GET /assets/models/entities/hero.glb
+	glbBytes := []byte("glTF\x02\x00\x00\x00\x14\x00\x00\x00\x00\x00\x00\x00JSON")
+	respUp, err := http.Post(ts.URL+"/api/v1/workbench/entities/player/model/upload", "model/gltf-binary", bytes.NewReader(glbBytes))
+	if err != nil || respUp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for valid glb upload, got %v, %v", err, respUp)
+	}
+	_ = respUp.Body.Close()
+
+	respGet, err := http.Get(ts.URL + "/assets/models/entities/hero.glb")
+	if err != nil || respGet.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on GET hero.glb, got %v, %v", err, respGet)
+	}
+	if ct := respGet.Header.Get("Content-Type"); ct != "model/gltf-binary" {
+		t.Fatalf("expected model/gltf-binary, got %q", ct)
+	}
+	_ = respGet.Body.Close()
+
+	// 4. concept/upload validates PNG and serves via GET /assets/concepts/entities/hero.png
+	conceptPNG := makeTestPNG(t, 64, 64)
+	respConcept, err := http.Post(ts.URL+"/api/v1/workbench/entities/player/concept/upload", "image/png", bytes.NewReader(conceptPNG))
+	if err != nil || respConcept.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on concept upload, got %v, %v", err, respConcept)
+	}
+	_ = respConcept.Body.Close()
+
+	respGetConcept, err := http.Get(ts.URL + "/assets/concepts/entities/hero.png")
+	if err != nil || respGetConcept.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on GET hero.png, got %v, %v", err, respGetConcept)
+	}
+	_ = respGetConcept.Body.Close()
+
+	// 5. PUT /api/v1/workbench/entities/{key}/visual updates entities.json and rejects invalid visual_type
+	reqVisBad, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/workbench/entities/player/visual", strings.NewReader(`{"visual_type":"invalid_mode"}`))
+	reqVisBad.Header.Set("Content-Type", "application/json")
+	respVisBad, err := http.DefaultClient.Do(reqVisBad)
+	if err != nil || respVisBad.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid visual_type, got %v, %v", err, respVisBad)
+	}
+	_ = respVisBad.Body.Close()
+
+	reqVisOk, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/workbench/entities/player/visual", strings.NewReader(`{"visual_type":"voxel_model","model":"hero","art_prompt":"voxel hero"}`))
+	reqVisOk.Header.Set("Content-Type", "application/json")
+	respVisOk, err := http.DefaultClient.Do(reqVisOk)
+	if err != nil || respVisOk.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for valid visual update, got %v, %v", err, respVisOk)
+	}
+	_ = respVisOk.Body.Close()
+}

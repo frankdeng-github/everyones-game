@@ -308,6 +308,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "art_enqueue_create_art", "description": "Enqueue missing art jobs to CreateArt via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}}}},
     {"name": "art_sync_create_art", "description": "Sync completed CreateArt outputs into repo assets via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "art_generate_via_gateway", "description": "Generate an art asset directly via CreateArt gateway in create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "prompt": {"type": "string"}}}},
+    {"name": "entity_get_3d_status", "description": "Get 3D character studio status (Blender availability, 3D providers, and entity models/concepts).", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "entity_generate_3d_voxel", "description": "Generate a voxel/low-poly .glb 3D model for an entity via entity_3d_pipeline.py.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "style": {"type": "string"}, "prompt": {"type": "string"}, "activate": {"type": "boolean", "default": True}}, "required": ["entity_key"]}},
     {"name": "godot_get_status", "description": "Get Godot EditorPlugin bridge status (with headless fallback).", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "godot_get_scene_tree", "description": "Get current Godot scene tree (with headless Flatpak fallback).", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "godot_get_runtime_errors", "description": "Get recorded Godot EditorPlugin runtime errors.", "inputSchema": {"type": "object", "properties": {}}},
@@ -372,6 +374,19 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if args.get("model"):
             extra.extend(["--model", str(args["model"])])
         return _run_create_art_bridge("generate", extra)
+    if name == "entity_get_3d_status":
+        proc = subprocess.run([sys.executable, str(REPO_ROOT / "tools" / "assets" / "entity_3d_pipeline.py"), "status", "--root", str(REPO_ROOT)], cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
+        return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+    if name == "entity_generate_3d_voxel":
+        cmd = [sys.executable, str(REPO_ROOT / "tools" / "assets" / "entity_3d_pipeline.py"), "generate-voxel", "--root", str(REPO_ROOT), "--entity-key", str(args["entity_key"])]
+        if args.get("style"):
+            cmd.extend(["--style", str(args["style"])])
+        if args.get("prompt"):
+            cmd.extend(["--prompt", str(args["prompt"])])
+        if args.get("activate", True):
+            cmd.append("--activate")
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=90)
+        return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
 
     if name == "godot_get_status":
         return _godot_call("status", headless_fallback=True)

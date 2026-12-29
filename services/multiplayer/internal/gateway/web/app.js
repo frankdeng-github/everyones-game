@@ -1,6 +1,7 @@
 import { el } from "./js/state.js";
 import { initCatalog, loadCatalog } from "./js/catalog.js";
 import { initSprite } from "./js/sprite.js";
+import { initEntity3D, setEntity3DVisible } from "./js/entity3d.js";
 import { initMap, renderMapPreset, refreshMapPreview } from "./js/map.js";
 import { initStructure, renderStructureEditor, refreshLobby } from "./js/structure.js";
 import { initAI, loadRuntimes, loadSessions } from "./js/ai.js";
@@ -22,6 +23,7 @@ function initTabs() {
       if (tab.id === "tab-art") {
         loadArtGaps();
       }
+      setEntity3DVisible(tab.id === "tab-entities");
     });
   });
 
@@ -59,6 +61,7 @@ initTabs();
 initDialogLightDismiss();
 initCatalog();
 initSprite();
+initEntity3D();
 initMap();
 initStructure();
 initAI();

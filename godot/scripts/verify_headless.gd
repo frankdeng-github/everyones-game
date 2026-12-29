@@ -37,6 +37,15 @@ func _init() -> void:
 		quit(1)
 		return
 
+	var model_loader := preload("res://scripts/entities/entity_model_loader.gd")
+	var hero_3d := model_loader.load_model("hero")
+	if hero_3d == null:
+		printerr("[HEADLESS_VERIFY] FAIL: EntityModelLoader.load_model('hero') returned null")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	hero_3d.queue_free()
+
 	var root_node := main_scene.instantiate()
 	var wc := root_node.get_node_or_null("WorldController")
 	if wc != null:

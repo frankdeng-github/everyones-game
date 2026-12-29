@@ -1,0 +1,544 @@
+package workbench
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"image/png"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var validModelAssetRe = regexp.MustCompile(`^[a-z0-9_]+\.glb$`)
+
+func (s *Service) handleModelAsset(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, false) {
+		return
+	}
+	name := r.PathValue("file")
+	if !validModelAssetRe.MatchString(name) {
+		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid model filename")
+		return
+	}
+	target := filepath.Join(s.root, "assets", "models", "entities", name)
+	data, err := os.ReadFile(target)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "model/gltf-binary")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (s *Service) handleConceptAsset(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, false) {
+		return
+	}
+	name := r.PathValue("file")
+	if !validBlockAssetRe.MatchString(name) {
+		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid concept filename")
+		return
+	}
+	target := filepath.Join(s.root, "assets", "concepts", "entities", name)
+	data, err := os.ReadFile(target)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (s *Service) runEntity3DPipeline(w http.ResponseWriter, r *http.Request, timeout time.Duration, args ...string) {
+	scriptPath := filepath.Join(s.root, "tools", "assets", "entity_3d_pipeline.py")
+	if info, err := os.Stat(scriptPath); err != nil || info.IsDir() {
+		writeError(w, http.StatusServiceUnavailable, "pipeline_unavailable", "tools/assets/entity_3d_pipeline.py not found")
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 5*time.Second))
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+
+	cmdArgs := append([]string{scriptPath}, args...)
+	cmd := exec.CommandContext(ctx, "python3", cmdArgs...)
+	cmd.Dir = s.root
+	out, err := cmd.CombinedOutput()
+	var parsed map[string]any
+	if json.Unmarshal(out, &parsed) == nil {
+		if err != nil {
+			code, _ := parsed["code"].(string)
+			status := http.StatusBadGateway
+			if code == "provider_not_configured" {
+				status = http.StatusPreconditionFailed
+			}
+			writeJSON(w, status, parsed)
+			return
+		}
+		writeJSON(w, http.StatusOK, parsed)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "entity_3d_pipeline_failed", strings.TrimSpace(string(out)))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": strings.TrimSpace(string(out))})
+}
+
+func (s *Service) resolveEntityModelSlug(entityKey string) (string, bool) {
+	raw, err := os.ReadFile(filepath.Join(s.root, "data", "entities.json"))
+	if err != nil {
+		return "", false
+	}
+	var entities []map[string]any
+	if json.Unmarshal(raw, &entities) != nil {
+		return "", false
+	}
+	for _, ent := range entities {
+		k, _ := ent["key"].(string)
+		if k != entityKey {
+			continue
+		}
+		for _, field := range []string{"model", "sprite", "key"} {
+			if v, _ := ent[field].(string); strings.TrimSpace(v) != "" && validSlugRe.MatchString(strings.TrimSpace(v)) {
+				return strings.TrimSpace(v), true
+			}
+		}
+		return entityKey, true
+	}
+	return "", false
+}
+
+func (s *Service) handleEntity3DStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, false) {
+		return
+	}
+	s.runEntity3DPipeline(w, r, 15*time.Second, "status", "--root", s.root)
+}
+
+func (s *Service) handleEntityConceptEnqueue(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	slug, ok := s.resolveEntityModelSlug(key)
+	if !ok {
+		writeError(w, http.StatusNotFound, "entity_not_found", "unknown entity: "+key)
+		return
+	}
+	var req struct {
+		Prompt string `json:"prompt"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req)
+	}
+	args := []string{"enqueue", "--root", s.root, "--asset-ids", "concept_" + slug}
+	if strings.TrimSpace(req.Prompt) != "" {
+		args = append(args, "--prompt", strings.TrimSpace(req.Prompt))
+	}
+	s.runCreateArtBridge(w, r, args...)
+}
+
+func (s *Service) handleEntityConceptGenerate(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	slug, ok := s.resolveEntityModelSlug(key)
+	if !ok {
+		writeError(w, http.StatusNotFound, "entity_not_found", "unknown entity: "+key)
+		return
+	}
+	var req struct {
+		Prompt string `json:"prompt"`
+		Model  string `json:"model"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req)
+	}
+	args := []string{"generate", "--root", s.root, "--asset-id", "concept_" + slug}
+	if strings.TrimSpace(req.Prompt) != "" {
+		args = append(args, "--prompt", strings.TrimSpace(req.Prompt))
+	}
+	if strings.TrimSpace(req.Model) != "" {
+		args = append(args, "--model", strings.TrimSpace(req.Model))
+	}
+	s.runCreateArtBridge(w, r, args...)
+}
+
+func (s *Service) handleEntityConceptSync(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	var req struct {
+		AllowUnapproved bool `json:"allow_unapproved"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req)
+	}
+	args := []string{"sync", "--root", s.root}
+	if req.AllowUnapproved {
+		args = append(args, "--allow-unapproved")
+	}
+	s.runCreateArtBridge(w, r, args...)
+}
+
+func (s *Service) handleEntityConceptUpload(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	slug, ok := s.resolveEntityModelSlug(key)
+	if !ok {
+		writeError(w, http.StatusNotFound, "entity_not_found", "unknown entity: "+key)
+		return
+	}
+	const maxConceptBytes = 8 * 1024 * 1024
+	r.Body = http.MaxBytesReader(w, r.Body, maxConceptBytes)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "concept image exceeds 8 MiB")
+		return
+	}
+	var rawPNG []byte
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.HasPrefix(ct, "image/png") {
+		rawPNG = body
+	} else {
+		var payload struct {
+			PNGBase64 string `json:"png_base64"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil || strings.TrimSpace(payload.PNGBase64) == "" {
+			writeError(w, http.StatusBadRequest, "invalid_concept_payload", "expected image/png body or JSON {png_base64}")
+			return
+		}
+		b64 := strings.TrimSpace(payload.PNGBase64)
+		if idx := strings.Index(b64, ","); idx != -1 && strings.HasPrefix(b64[:idx], "data:image/") {
+			b64 = b64[idx+1:]
+		}
+		rawPNG, err = base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_base64", err.Error())
+			return
+		}
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(rawPNG))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_png", "invalid PNG image: "+err.Error())
+		return
+	}
+	relPath := "assets/concepts/entities/" + slug + ".png"
+	absPath := filepath.Join(s.root, relPath)
+	if err := writeAtomicBytes(absPath, rawPNG); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_concept_failed", err.Error())
+		return
+	}
+	if err := s.upsertManifestSectionEntry("concepts", slug, map[string]any{
+		"name":   slug,
+		"path":   relPath,
+		"size":   []int{cfg.Width, cfg.Height},
+		"source": "manual",
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "update_manifest_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slug": slug, "path": relPath, "size": []int{cfg.Width, cfg.Height}})
+}
+
+func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	if !validSlugRe.MatchString(key) {
+		writeError(w, http.StatusBadRequest, "invalid_entity_key", "entity key must match ^[a-z0-9_]+$")
+		return
+	}
+	var req struct {
+		Provider               string `json:"provider"`
+		Style                  string `json:"style"`
+		Prompt                 string `json:"prompt"`
+		UsePaletteFromConcept  bool   `json:"use_palette_from_concept"`
+		TargetTris             int    `json:"target_tris"`
+		Activate               bool   `json:"activate"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 128*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	provider := strings.TrimSpace(req.Provider)
+	if provider == "" || provider == "local_voxel_blender" {
+		args := []string{"generate-voxel", "--root", s.root, "--entity-key", key}
+		if strings.TrimSpace(req.Style) != "" {
+			args = append(args, "--style", strings.TrimSpace(req.Style))
+		}
+		if strings.TrimSpace(req.Prompt) != "" {
+			args = append(args, "--prompt", strings.TrimSpace(req.Prompt))
+		}
+		if req.UsePaletteFromConcept {
+			args = append(args, "--use-palette-from-concept")
+		}
+		if req.Activate {
+			args = append(args, "--activate")
+		}
+		s.runEntity3DPipeline(w, r, 90*time.Second, args...)
+		return
+	}
+
+	args := []string{"generate-provider", "--root", s.root, "--provider", provider, "--entity-key", key}
+	if strings.TrimSpace(req.Prompt) != "" {
+		args = append(args, "--prompt", strings.TrimSpace(req.Prompt))
+	}
+	if req.TargetTris > 0 {
+		args = append(args, "--target-tris", strconv.Itoa(req.TargetTris))
+	}
+	if req.Activate {
+		args = append(args, "--activate")
+	}
+	s.runEntity3DPipeline(w, r, 120*time.Second, args...)
+}
+
+func (s *Service) handleEntityModelUpload(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	slug, ok := s.resolveEntityModelSlug(key)
+	if !ok {
+		writeError(w, http.StatusNotFound, "entity_not_found", "unknown entity: "+key)
+		return
+	}
+	const maxModelBytes = 16 * 1024 * 1024
+	r.Body = http.MaxBytesReader(w, r.Body, maxModelBytes)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "model exceeds 16 MiB")
+		return
+	}
+	var rawGLB []byte
+	normalize := false
+	targetTris := 3000
+	yawDeg := 0.0
+	activate := false
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.HasPrefix(ct, "model/gltf-binary") || strings.HasPrefix(ct, "application/octet-stream") {
+		rawGLB = body
+	} else {
+		var payload struct {
+			GLBBase64  string  `json:"glb_base64"`
+			Normalize  bool    `json:"normalize"`
+			TargetTris int     `json:"target_tris"`
+			YawDeg     float64 `json:"yaw_deg"`
+			Activate   bool    `json:"activate"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil || strings.TrimSpace(payload.GLBBase64) == "" {
+			writeError(w, http.StatusBadRequest, "invalid_model_payload", "expected model/gltf-binary or JSON {glb_base64}")
+			return
+		}
+		b64 := strings.TrimSpace(payload.GLBBase64)
+		if idx := strings.Index(b64, ","); idx != -1 && strings.HasPrefix(b64[:idx], "data:") {
+			b64 = b64[idx+1:]
+		}
+		rawGLB, err = base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_base64", err.Error())
+			return
+		}
+		normalize = payload.Normalize
+		if payload.TargetTris > 0 {
+			targetTris = payload.TargetTris
+		}
+		yawDeg = payload.YawDeg
+		activate = payload.Activate
+	}
+	if len(rawGLB) < 12 || string(rawGLB[:4]) != "glTF" {
+		writeError(w, http.StatusBadRequest, "invalid_glb", "payload is not a valid binary glTF (.glb)")
+		return
+	}
+
+	if normalize {
+		tmpFile, err := os.CreateTemp("", "eg_upload_*.glb")
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "temp_failed", err.Error())
+			return
+		}
+		tmpName := tmpFile.Name()
+		_, _ = tmpFile.Write(rawGLB)
+		_ = tmpFile.Close()
+		defer os.Remove(tmpName)
+
+		args := []string{
+			"normalize", "--root", s.root, "--entity-key", key,
+			"--input", tmpName, "--model-slug", slug,
+			"--target-tris", strconv.Itoa(targetTris),
+			"--yaw-deg", strconv.FormatFloat(yawDeg, 'f', 2, 64),
+		}
+		if activate {
+			args = append(args, "--activate")
+		}
+		s.runEntity3DPipeline(w, r, 90*time.Second, args...)
+		return
+	}
+
+	relPath := "assets/models/entities/" + slug + ".glb"
+	absPath := filepath.Join(s.root, relPath)
+	if err := writeAtomicBytes(absPath, rawGLB); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_model_failed", err.Error())
+		return
+	}
+	if err := s.upsertManifestSectionEntry("models", slug, map[string]any{
+		"name":   slug,
+		"path":   relPath,
+		"format": "glb",
+		"style":  "model_3d",
+		"source": "manual_upload",
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "update_manifest_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "model_slug": slug, "model_path": relPath, "file_size_bytes": len(rawGLB)})
+}
+
+func (s *Service) handleEntityModelNormalize(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	slug, ok := s.resolveEntityModelSlug(key)
+	if !ok {
+		writeError(w, http.StatusNotFound, "entity_not_found", "unknown entity: "+key)
+		return
+	}
+	var req struct {
+		TargetHeight float64 `json:"target_height"`
+		TargetTris   int     `json:"target_tris"`
+		YawDeg       float64 `json:"yaw_deg"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req)
+	modelAbs := filepath.Join(s.root, "assets", "models", "entities", slug+".glb")
+	if _, err := os.Stat(modelAbs); err != nil {
+		writeError(w, http.StatusNotFound, "model_not_found", "model file not found: "+slug+".glb")
+		return
+	}
+	args := []string{"normalize", "--root", s.root, "--entity-key", key, "--input", modelAbs, "--model-slug", slug}
+	if req.TargetHeight > 0 {
+		args = append(args, "--target-height", strconv.FormatFloat(req.TargetHeight, 'f', 3, 64))
+	}
+	if req.TargetTris > 0 {
+		args = append(args, "--target-tris", strconv.Itoa(req.TargetTris))
+	}
+	if req.YawDeg != 0 {
+		args = append(args, "--yaw-deg", strconv.FormatFloat(req.YawDeg, 'f', 2, 64))
+	}
+	s.runEntity3DPipeline(w, r, 90*time.Second, args...)
+}
+
+func (s *Service) handleEntityVisualPut(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := r.PathValue("key")
+	var req struct {
+		VisualType string  `json:"visual_type"`
+		Model      *string `json:"model"`
+		ArtPrompt  *string `json:"art_prompt"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	vt := strings.TrimSpace(req.VisualType)
+	if vt != "sprite_2d" && vt != "voxel_model" && vt != "model_3d" {
+		writeError(w, http.StatusBadRequest, "invalid_visual_type", "visual_type must be sprite_2d, voxel_model, or model_3d")
+		return
+	}
+	if req.Model != nil && strings.TrimSpace(*req.Model) != "" && !validSlugRe.MatchString(strings.TrimSpace(*req.Model)) {
+		writeError(w, http.StatusBadRequest, "invalid_model_slug", "model must match ^[a-z0-9_]+$")
+		return
+	}
+
+	entPath := filepath.Join(s.root, "data", "entities.json")
+	raw, err := os.ReadFile(entPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "read_entities_failed", err.Error())
+		return
+	}
+	var entities []map[string]any
+	if err := json.Unmarshal(raw, &entities); err != nil {
+		writeError(w, http.StatusInternalServerError, "parse_entities_failed", err.Error())
+		return
+	}
+	found := false
+	for i := range entities {
+		if k, _ := entities[i]["key"].(string); k == key {
+			entities[i]["visual_type"] = vt
+			if req.Model != nil && strings.TrimSpace(*req.Model) != "" {
+				entities[i]["model"] = strings.TrimSpace(*req.Model)
+			}
+			if req.ArtPrompt != nil {
+				if strings.TrimSpace(*req.ArtPrompt) == "" {
+					delete(entities[i], "art_prompt")
+				} else {
+					entities[i]["art_prompt"] = strings.TrimSpace(*req.ArtPrompt)
+				}
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "entity_not_found", "unknown entity: "+key)
+		return
+	}
+	if err := writeAtomicJSON(entPath, entities); err != nil {
+		writeError(w, http.StatusInternalServerError, "write_entities_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key": key, "visual_type": vt})
+}
+
+func (s *Service) upsertManifestSectionEntry(section, name string, entry map[string]any) error {
+	manifestPath := filepath.Join(s.root, "assets", "manifest.json")
+	manifest := map[string]any{
+		"textures": []any{},
+		"sprites":  []any{},
+	}
+	if raw, err := os.ReadFile(manifestPath); err == nil {
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+
+	var entries []map[string]any
+	if existing, ok := manifest[section]; ok {
+		if rawSec, err := json.Marshal(existing); err == nil {
+			_ = json.Unmarshal(rawSec, &entries)
+		}
+	}
+	updated := false
+	for i := range entries {
+		if n, _ := entries[i]["name"].(string); n == name {
+			entries[i] = entry
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		entries = append(entries, entry)
+	}
+	manifest[section] = entries
+	return writeAtomicJSON(manifestPath, manifest)
+}

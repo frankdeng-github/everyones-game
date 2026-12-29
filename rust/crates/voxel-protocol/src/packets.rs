@@ -132,6 +132,10 @@ pub struct EntitySnapshot {
     pub category: String,
     pub faction: String,
     pub sprite: String,
+    #[serde(default)]
+    pub visual_type: String,
+    #[serde(default)]
+    pub model: String,
     pub x: f32,
     pub y: f32,
     pub z: f32,
@@ -176,6 +180,14 @@ pub struct WorldSnapshot {
     pub player_dead: bool,
     #[serde(default)]
     pub player_sprite: String,
+    #[serde(default)]
+    pub player_visual_type: String,
+    #[serde(default)]
+    pub player_model: String,
+    #[serde(default)]
+    pub companion_visual_type: String,
+    #[serde(default)]
+    pub companion_model: String,
     pub selected_hotbar: usize,
     pub hotbar: Vec<HotbarSlotSnapshot>,
     pub inventory: Vec<InventorySlot>,

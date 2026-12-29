@@ -1,18 +1,26 @@
 extends Node3D
 class_name EntityVisual
 
+const ModelLoader = preload("res://scripts/entities/entity_model_loader.gd")
+
 static var _texture_cache: Dictionary = {}
 
 @export var bob_speed: float = 4.0
 @export var bob_amplitude: float = 0.05
 
 var _sprite: Sprite3D
+var _model_holder: Node3D
+var _model_root: Node3D
 var _label: Label3D
 var _base_pos: Vector3 = Vector3.ZERO
 var _time: float = 0.0
 var _is_moving: bool = false
+var _is_attacking: bool = false
+var _hurt_flash: bool = false
 var _height: float = 1.6
 var _current_sprite_key: String = ""
+var _current_model_key: String = ""
+var _current_visual_type: String = "sprite_2d"
 
 func _ready() -> void:
 	_sprite = Sprite3D.new()
@@ -20,6 +28,11 @@ func _ready() -> void:
 	_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	_sprite.pixel_size = 0.05
 	add_child(_sprite)
+
+	_model_holder = Node3D.new()
+	_model_holder.name = "ModelHolder"
+	_model_holder.visible = false
+	add_child(_model_holder)
 
 	_label = Label3D.new()
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -64,8 +77,34 @@ func apply_snapshot(data: Dictionary) -> void:
 
 	_height = max(0.4, float(data.get("height", 1.6)))
 	var sprite_key := str(data.get("sprite", ""))
+	var model_key := str(data.get("model", ""))
+	var visual_type := str(data.get("visual_type", "sprite_2d"))
 	var category := str(data.get("category", ""))
-	if sprite_key != _current_sprite_key or _sprite.texture == null:
+	var wants_3d := visual_type == "voxel_model" or visual_type == "model_3d"
+
+	if wants_3d and not model_key.is_empty():
+		if model_key != _current_model_key or visual_type != _current_visual_type or _model_root == null:
+			_current_model_key = model_key
+			_current_visual_type = visual_type
+			if _model_root != null:
+				_model_root.queue_free()
+				_model_root = null
+			_model_root = ModelLoader.load_model(model_key)
+			if _model_root != null:
+				_model_holder.add_child(_model_root)
+		if _model_root != null:
+			_model_holder.visible = true
+			_sprite.visible = false
+			_model_holder.rotation.y = float(data.get("yaw", 0.0))
+		else:
+			_model_holder.visible = false
+			_sprite.visible = true
+	else:
+		_current_visual_type = visual_type
+		_model_holder.visible = false
+		_sprite.visible = true
+
+	if _sprite.visible and (sprite_key != _current_sprite_key or _sprite.texture == null):
 		_current_sprite_key = sprite_key
 		var tex := _get_cached_texture(sprite_key, category)
 		_sprite.texture = tex
@@ -74,7 +113,9 @@ func apply_snapshot(data: Dictionary) -> void:
 		_sprite.position.y = _height * 0.5
 
 	var hurt_ticks := int(data.get("hurt_flash_ticks", 0))
-	if hurt_ticks > 0:
+	_hurt_flash = hurt_ticks > 0
+	_is_attacking = str(data.get("state", "")) == "attack"
+	if _hurt_flash:
 		_sprite.modulate = Color(1.0, 0.25, 0.25, 1.0)
 	else:
 		_sprite.modulate = Color.WHITE
@@ -97,6 +138,10 @@ func apply_snapshot(data: Dictionary) -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	if _model_root != null and _model_holder.visible:
+		global_position = _base_pos
+		ModelLoader.animate_model(_model_root, _time, _is_moving, _is_attacking, _hurt_flash)
+		return
 	var speed := bob_speed * 2.0 if _is_moving else bob_speed * 0.6
 	var amp := bob_amplitude if _is_moving else bob_amplitude * 0.4
 	var bob: float = absf(sin(_time * speed)) * amp if _is_moving else sin(_time * speed) * amp

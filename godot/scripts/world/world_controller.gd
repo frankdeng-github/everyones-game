@@ -164,6 +164,8 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 				vis.name = "CompanionVisual_%d" % cid
 				add_child(vis)
 				_companions[cid] = vis
+			if vis.has_method("apply_visual"):
+				vis.apply_visual(str(parsed.get("companion_visual_type", "sprite_2d")), str(parsed.get("companion_model", "companion")))
 			vis.apply_state(pos, mode)
 		for existing_id in _companions.keys():
 			if not active_ids.has(existing_id):

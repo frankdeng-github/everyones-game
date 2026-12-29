@@ -51,10 +51,17 @@ def atomic_write_bytes(target: Path, data: bytes) -> None:
 
 def load_manifest(root: Path) -> dict[str, list[dict[str, Any]]]:
     manifest_path = root / "assets" / "manifest.json"
-    manifest: dict[str, list[dict[str, Any]]] = {"textures": [], "sprites": [], "icons": [], "audio": []}
+    manifest: dict[str, list[dict[str, Any]]] = {
+        "textures": [],
+        "sprites": [],
+        "icons": [],
+        "audio": [],
+        "models": [],
+        "concepts": [],
+    }
     if manifest_path.is_file():
         loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for key in ("textures", "sprites", "icons", "audio"):
+        for key in ("textures", "sprites", "icons", "audio", "models", "concepts"):
             if isinstance(loaded.get(key), list):
                 manifest[key] = loaded[key]
     return manifest
@@ -70,6 +77,10 @@ def save_manifest(root: Path, manifest: dict[str, list[dict[str, Any]]]) -> dict
         out["icons"] = sorted(manifest["icons"], key=lambda x: x["name"])
     if manifest.get("audio"):
         out["audio"] = sorted(manifest["audio"], key=lambda x: x["name"])
+    if manifest.get("models"):
+        out["models"] = sorted(manifest["models"], key=lambda x: x["name"])
+    if manifest.get("concepts"):
+        out["concepts"] = sorted(manifest["concepts"], key=lambda x: x["name"])
     atomic_write_bytes(manifest_path, (json.dumps(out, indent=2) + "\n").encode("utf-8"))
     return out
 
@@ -172,6 +183,8 @@ def sync_assets(source_dir: Path, root: Path, use_pixelfixer: bool = True) -> di
             "sprites": list(by_name["sprites"].values()),
             "icons": list(by_name["icons"].values()),
             "audio": list(by_name["audio"].values()),
+            "models": manifest.get("models", []),
+            "concepts": manifest.get("concepts", []),
         },
     )
 
