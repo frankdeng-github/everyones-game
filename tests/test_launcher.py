@@ -214,3 +214,44 @@ def test_install_mcp_config_handles_null_json_and_toml_comments(tmp_path: Path) 
     assert parsed["mcp_servers"]["everyones-game"]["command"] == "python3"
     assert "env" not in parsed["mcp_servers"]["everyones-game"]
     assert parsed["other_section"]["x"] == 1
+
+
+def test_open_browser_prefers_flatpak_chrome_dev_over_default(monkeypatch) -> None:
+    spawned: list[list[str]] = []
+
+    def fake_which(cmd: str, path: str | None = None) -> str | None:
+        if cmd in ("flatpak", "gio", "xdg-open", "google-chrome"):
+            return f"/usr/bin/{cmd}"
+        return None
+
+    monkeypatch.setattr(launcher.shutil, "which", fake_which)
+    monkeypatch.setattr(launcher, "_has_flatpak_app", lambda app_id, _env: app_id == launcher.CHROME_DEV_FLATPAK_ID)
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda cmd, **_kw: spawned.append(list(cmd)))
+
+    assert launcher.open_browser("http://127.0.0.1:18080/", {"PATH": "/usr/bin"}) is True
+    assert spawned == [["flatpak", "run", "com.google.ChromeDev", "http://127.0.0.1:18080/"]]
+
+
+def test_open_browser_prefers_native_chrome_dev_and_supports_override_and_fallback(monkeypatch) -> None:
+    spawned: list[list[str]] = []
+
+    def fake_which(cmd: str, path: str | None = None) -> str | None:
+        if cmd in ("custom-browser", "google-chrome-unstable", "gio"):
+            return f"/usr/bin/{cmd}"
+        return None
+
+    monkeypatch.setattr(launcher.shutil, "which", fake_which)
+    monkeypatch.setattr(launcher, "_has_flatpak_app", lambda *_a: False)
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda cmd, **_kw: spawned.append(list(cmd)))
+
+    assert launcher.open_browser("http://127.0.0.1:18080/", {"PATH": "/usr/bin", "EG_BROWSER": "custom-browser --new-window"}) is True
+    assert launcher.open_browser("http://127.0.0.1:18080/", {"PATH": "/usr/bin"}) is True
+
+    monkeypatch.setattr(launcher.shutil, "which", lambda cmd, path=None: "/usr/bin/gio" if cmd == "gio" else None)
+    assert launcher.open_browser("http://127.0.0.1:18080/", {"PATH": "/usr/bin"}) is True
+
+    assert spawned == [
+        ["custom-browser", "--new-window", "http://127.0.0.1:18080/"],
+        ["google-chrome-unstable", "http://127.0.0.1:18080/"],
+        ["gio", "open", "http://127.0.0.1:18080/"],
+    ]
