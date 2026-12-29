@@ -8,6 +8,8 @@ and Godot Editor/Headless bridges.
 
 from __future__ import annotations
 
+import argparse
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -16,6 +18,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -27,16 +30,45 @@ GODOT_BRIDGE_PORT = 18085
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "everyones-game", "version": "0.1.0"}
 
+PROJECT_ROOT: Path | None = (
+    Path(os.environ["EG_PROJECT_ROOT"]).resolve()
+    if os.environ.get("EG_PROJECT_ROOT")
+    else None
+)
+BASE_PACK: Path = (
+    Path(os.environ["EG_BASE_PACK"]).resolve()
+    if os.environ.get("EG_BASE_PACK")
+    else DATA_DIR
+)
 
-def _read_json_file(path: Path, default: Any) -> Any:
-    if not path.exists():
-        return default
-    return json.loads(path.read_text(encoding="utf-8"))
+
+def configure_project(project_root: str | Path | None, base_pack: str | Path | None = None) -> None:
+    global PROJECT_ROOT, BASE_PACK
+    PROJECT_ROOT = Path(project_root).resolve() if project_root is not None else None
+    BASE_PACK = Path(base_pack).resolve() if base_pack is not None else DATA_DIR
 
 
-def _write_json_file(path: Path, payload: Any) -> None:
+def _active_data_dir() -> Path:
+    return PROJECT_ROOT if PROJECT_ROOT is not None else DATA_DIR
+
+
+def _resolve_in_project(project_root: Path, rel_path: str) -> Path:
+    if not rel_path or not isinstance(rel_path, str):
+        raise ValueError("Path must be a non-empty string")
+    rel = Path(rel_path)
+    if rel.is_absolute():
+        raise ValueError(f"Absolute paths are not allowed: {rel_path}")
+    if ".." in rel.parts:
+        raise ValueError(f"Path traversal ('..') is not allowed: {rel_path}")
+    root_resolved = project_root.resolve()
+    candidate = (root_resolved / rel).resolve()
+    if not candidate.is_relative_to(root_resolved):
+        raise ValueError(f"Path escapes project root: {rel_path}")
+    return candidate
+
+
+def _write_text_file(path: Path, data: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -57,6 +89,17 @@ def _write_json_file(path: Path, payload: Any) -> None:
         raise
 
 
+def _read_json_file(path: Path, default: Any) -> Any:
+    if not path.exists():
+        return default
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_json_file(path: Path, payload: Any) -> None:
+    data = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    _write_text_file(path, data)
+
+
 def _rel_path(path: Path) -> str:
     try:
         return str(path.relative_to(REPO_ROOT))
@@ -65,7 +108,7 @@ def _rel_path(path: Path) -> str:
 
 
 def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str = "key") -> dict[str, Any]:
-    path = DATA_DIR / filename
+    path = _active_data_dir() / filename
     data = _read_json_file(path, [])
     item_entry = dict(entry)
 
@@ -121,12 +164,13 @@ def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str =
 
 def _tool_eg_get_catalog(args: dict[str, Any]) -> dict[str, Any]:
     kind = args.get("kind", "all")
+    data_dir = _active_data_dir()
     files = {
-        "blocks": DATA_DIR / "blocks.json",
-        "items": DATA_DIR / "items.json",
-        "recipes": DATA_DIR / "recipes.json",
-        "entities": DATA_DIR / "entities.json",
-        "biomes": DATA_DIR / "biomes.json",
+        "blocks": data_dir / "blocks.json",
+        "items": data_dir / "items.json",
+        "recipes": data_dir / "recipes.json",
+        "entities": data_dir / "entities.json",
+        "biomes": data_dir / "biomes.json",
     }
     if kind == "all":
         return {"ok": True, "catalog": {k: _read_json_file(p, []) for k, p in files.items()}}
@@ -141,7 +185,7 @@ def _tool_eg_upsert_named_file(subdir: str, args: dict[str, Any]) -> dict[str, A
         return {"ok": False, "error": "Missing required 'key' or 'id'"}
     if not re.fullmatch(r"[a-z0-9_]+", entry_id):
         return {"ok": False, "error": f"Invalid key {entry_id!r}: must match [a-z0-9_]+"}
-    base_dir = (DATA_DIR / subdir).resolve()
+    base_dir = (_active_data_dir() / subdir).resolve()
     target = (base_dir / f"{entry_id}.json").resolve()
     if target.parent != base_dir:
         return {"ok": False, "error": f"Invalid target path for key {entry_id!r}"}
@@ -170,6 +214,8 @@ def _run_create_art_bridge(subcommand: str, extra_args: list[str] | None = None)
     if not CREATE_ART_BRIDGE.exists():
         return {"ok": False, "error": f"Missing {CREATE_ART_BRIDGE.relative_to(REPO_ROOT)}"}
     cmd = [sys.executable, str(CREATE_ART_BRIDGE), subcommand, *(extra_args or [])]
+    if PROJECT_ROOT is not None:
+        cmd.extend(["--project", str(PROJECT_ROOT)])
     proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=180)
     out = proc.stdout.strip()
     parsed: Any = None
@@ -267,6 +313,174 @@ def _godot_headless_reimport() -> dict[str, Any]:
         "returncode": proc.returncode,
         "stderr": proc.stderr[-1000:] if proc.returncode != 0 else "",
     }
+
+
+def _require_project_root() -> Path:
+    if PROJECT_ROOT is None:
+        raise ValueError("Project mode is not enabled; pass --project <path> or set EG_PROJECT_ROOT")
+    return PROJECT_ROOT
+
+
+def _voxel_schema_cli_cmd(subargs: list[str]) -> list[str]:
+    prebuilt = REPO_ROOT / "rust" / "target" / "debug" / "voxel-schema-cli"
+    if prebuilt.exists():
+        return [str(prebuilt), *subargs]
+    return [
+        "cargo",
+        "run",
+        "-q",
+        "--manifest-path",
+        str(REPO_ROOT / "rust" / "Cargo.toml"),
+        "-p",
+        "voxel-schema",
+        "--bin",
+        "voxel-schema-cli",
+        "--",
+        *subargs,
+    ]
+
+
+def _tool_project_get_manifest() -> dict[str, Any]:
+    root = _require_project_root()
+    path = _resolve_in_project(root, "project.json")
+    if not path.exists():
+        return {"ok": False, "error": "Missing project.json"}
+    return {"ok": True, "manifest": json.loads(path.read_text(encoding="utf-8"))}
+
+
+def _tool_project_get_schemas() -> dict[str, Any]:
+    cmd = _voxel_schema_cli_cmd(["export-schemas"])
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=180)
+    if proc.returncode != 0:
+        return {"ok": False, "returncode": proc.returncode, "stderr": proc.stderr.strip()}
+    return {"ok": True, "schemas": json.loads(proc.stdout)}
+
+
+def _tool_project_validate() -> dict[str, Any]:
+    root = _require_project_root()
+    cmd = _voxel_schema_cli_cmd(["validate", "--project", str(root), "--base-pack", str(BASE_PACK)])
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=180)
+    return {
+        "ok": proc.returncode == 0,
+        "returncode": proc.returncode,
+        "stdout": proc.stdout.strip(),
+        "stderr": proc.stderr.strip(),
+    }
+
+
+def _tool_project_upsert_json(subdir: str, id_field: str, args: dict[str, Any]) -> dict[str, Any]:
+    root = _require_project_root()
+    entry_id = str(args.get(id_field) or "").strip()
+    if not re.fullmatch(r"[a-z0-9_]+", entry_id):
+        return {"ok": False, "error": f"Invalid {id_field} {entry_id!r}: must match ^[a-z0-9_]+$"}
+    target = _resolve_in_project(root, f"{subdir}/{entry_id}.json")
+    raw_payload = args.get("data", args)
+    payload = dict(raw_payload) if isinstance(raw_payload, dict) else {"value": raw_payload}
+    payload[id_field] = entry_id
+    action = "updated" if target.exists() else "inserted"
+    _write_json_file(target, payload)
+    return {"ok": True, "action": action, "file": f"{subdir}/{entry_id}.json", id_field: entry_id}
+
+
+def _tool_project_write_rhai_script(args: dict[str, Any]) -> dict[str, Any]:
+    root = _require_project_root()
+    name = str(args.get("name") or "").strip()
+    if not re.fullmatch(r"[a-z0-9_]+", name):
+        return {"ok": False, "error": f"Invalid name {name!r}: must match ^[a-z0-9_]+$"}
+    content = args.get("content")
+    if not isinstance(content, str):
+        return {"ok": False, "error": "Missing required string 'content'"}
+    target = _resolve_in_project(root, f"scripts/{name}.rhai")
+    action = "updated" if target.exists() else "inserted"
+    _write_text_file(target, content)
+    return {"ok": True, "action": action, "file": f"scripts/{name}.rhai", "name": name}
+
+
+def _snapshots_dir(root: Path) -> Path:
+    return _resolve_in_project(root, ".studio/snapshots")
+
+
+def _tool_project_list_snapshots() -> dict[str, Any]:
+    root = _require_project_root()
+    snap_root = _snapshots_dir(root)
+    if not snap_root.exists():
+        return {"ok": True, "snapshots": []}
+    snapshots: list[dict[str, Any]] = []
+    for meta_path in sorted(snap_root.glob("*/meta.json")):
+        try:
+            snapshots.append(json.loads(meta_path.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return {"ok": True, "snapshots": snapshots}
+
+
+def _tool_project_create_snapshot(args: dict[str, Any]) -> dict[str, Any]:
+    root = _require_project_root()
+    snap_id = str(args.get("id") or "").strip()
+    if not snap_id:
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        snap_id = f"{ts}_{uuid.uuid4().hex[:8]}"
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", snap_id):
+        return {"ok": False, "error": f"Invalid snapshot id {snap_id!r}"}
+    snap_dir = _resolve_in_project(root, f".studio/snapshots/{snap_id}")
+    files_dir = snap_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    for item in root.iterdir():
+        if item.name == ".studio":
+            continue
+        dest = files_dir / item.name
+        if item.is_dir():
+            shutil.copytree(item, dest, dirs_exist_ok=True)
+        else:
+            shutil.copy2(item, dest)
+    meta = {
+        "id": snap_id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "label": str(args.get("label") or ""),
+    }
+    _write_json_file(snap_dir / "meta.json", meta)
+    return {"ok": True, "snapshot": meta}
+
+
+def _tool_project_restore_snapshot(args: dict[str, Any]) -> dict[str, Any]:
+    root = _require_project_root()
+    snap_id = str(args.get("id") or "").strip()
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", snap_id):
+        return {"ok": False, "error": f"Invalid snapshot id {snap_id!r}"}
+    snap_dir = _resolve_in_project(root, f".studio/snapshots/{snap_id}")
+    meta_path = snap_dir / "meta.json"
+    files_dir = snap_dir / "files"
+    if not meta_path.exists() or not files_dir.exists():
+        return {"ok": False, "error": f"Snapshot not found: {snap_id}"}
+    for item in list(root.iterdir()):
+        if item.name == ".studio":
+            continue
+        if item.is_dir():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+    for item in files_dir.iterdir():
+        dest = root / item.name
+        if item.is_dir():
+            shutil.copytree(item, dest, dirs_exist_ok=True)
+        else:
+            shutil.copy2(item, dest)
+    return {"ok": True, "restored": snap_id}
+
+
+PROJECT_TOOL_SPECS: list[dict[str, Any]] = [
+    {"name": "project_get_manifest", "description": "Read <project>/project.json manifest.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "project_get_schemas", "description": "Export JSON schemas from voxel-schema-cli.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "project_validate", "description": "Validate the sandboxed project with voxel-schema-cli.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "project_upsert_block", "description": "Atomically write <project>/blocks/<key>.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}, "data": {"type": "object"}}, "required": ["key"]}},
+    {"name": "project_upsert_container", "description": "Atomically write <project>/containers/<id>.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "data": {"type": "object"}}, "required": ["id"]}},
+    {"name": "project_upsert_trigger_graph", "description": "Atomically write <project>/graphs/<key>.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}, "data": {"type": "object"}}, "required": ["key"]}},
+    {"name": "project_write_rhai_script", "description": "Atomically write <project>/scripts/<name>.rhai.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "content": {"type": "string"}}, "required": ["name", "content"]}},
+    {"name": "project_list_snapshots", "description": "List snapshots in <project>/.studio/snapshots/.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "project_create_snapshot", "description": "Create a snapshot in <project>/.studio/snapshots/<id>/.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "label": {"type": "string"}}}},
+    {"name": "project_restore_snapshot", "description": "Restore a snapshot from <project>/.studio/snapshots/<id>/.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "godot_reload_project", "description": "Send reload_project to Godot EditorPlugin TCP bridge (:18085).", "inputSchema": {"type": "object", "properties": {}}},
+]
 
 
 def _godot_call(op: str, args: dict[str, Any] | None = None, *, headless_fallback: bool = True) -> dict[str, Any]:
@@ -375,10 +589,15 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             extra.extend(["--model", str(args["model"])])
         return _run_create_art_bridge("generate", extra)
     if name == "entity_get_3d_status":
-        proc = subprocess.run([sys.executable, str(REPO_ROOT / "tools" / "assets" / "entity_3d_pipeline.py"), "status", "--root", str(REPO_ROOT)], cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
+        cmd = [sys.executable, str(REPO_ROOT / "tools" / "assets" / "entity_3d_pipeline.py"), "status", "--root", str(REPO_ROOT)]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
         return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
     if name == "entity_generate_3d_voxel":
         cmd = [sys.executable, str(REPO_ROOT / "tools" / "assets" / "entity_3d_pipeline.py"), "generate-voxel", "--root", str(REPO_ROOT), "--entity-key", str(args["entity_key"])]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
         if args.get("style"):
             cmd.extend(["--style", str(args["style"])])
         if args.get("prompt"):
@@ -406,6 +625,30 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _godot_call("reimport", args, headless_fallback=True)
     if name == "godot_capture_screenshot":
         return _godot_call("screenshot", args, headless_fallback=True)
+    if name == "godot_reload_project":
+        root = _require_project_root()
+        return _godot_call("reload_project", {"project_path": str(root)}, headless_fallback=False)
+
+    if name == "project_get_manifest":
+        return _tool_project_get_manifest()
+    if name == "project_get_schemas":
+        return _tool_project_get_schemas()
+    if name == "project_validate":
+        return _tool_project_validate()
+    if name == "project_upsert_block":
+        return _tool_project_upsert_json("blocks", "key", args)
+    if name == "project_upsert_container":
+        return _tool_project_upsert_json("containers", "id", args)
+    if name == "project_upsert_trigger_graph":
+        return _tool_project_upsert_json("graphs", "key", args)
+    if name == "project_write_rhai_script":
+        return _tool_project_write_rhai_script(args)
+    if name == "project_list_snapshots":
+        return _tool_project_list_snapshots()
+    if name == "project_create_snapshot":
+        return _tool_project_create_snapshot(args)
+    if name == "project_restore_snapshot":
+        return _tool_project_restore_snapshot(args)
 
     return {"ok": False, "error": f"Unknown tool: {name}"}
 
@@ -427,7 +670,8 @@ def handle_rpc_request(req: dict[str, Any]) -> dict[str, Any] | None:
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOL_SPECS}}
+        tools = TOOL_SPECS if PROJECT_ROOT is None else [*TOOL_SPECS, *PROJECT_TOOL_SPECS]
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
 
     if method == "tools/call":
         tool_name = params.get("name", "")
@@ -488,7 +732,14 @@ def _write_message(stream: Any, payload: dict[str, Any], framing: str) -> None:
     stream.flush()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Everyone's Game MCP Server")
+    parser.add_argument("--project", default=os.environ.get("EG_PROJECT_ROOT"))
+    parser.add_argument("--base-pack", default=os.environ.get("EG_BASE_PACK"))
+    parsed, _ = parser.parse_known_args(argv)
+    if parsed.project or parsed.base_pack:
+        configure_project(parsed.project, parsed.base_pack)
+
     stdin = sys.stdin.buffer
     stdout = sys.stdout.buffer
     while True:

@@ -27,14 +27,32 @@ _SLUG_RE = re.compile(r"^[a-z0-9_]+$")
 
 def _load_entities(root: Path) -> list[dict[str, Any]]:
     p = root / "data" / "entities.json"
-    if not p.is_file():
-        return []
-    return json.loads(p.read_text(encoding="utf-8"))
+    if p.is_file():
+        return json.loads(p.read_text(encoding="utf-8"))
+    ent_dir = root / "entities"
+    if ent_dir.is_dir():
+        records: list[dict[str, Any]] = []
+        for f in sorted(ent_dir.glob("*.json")):
+            data = json.loads(f.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                records.extend(item for item in data if isinstance(item, dict))
+            elif isinstance(data, dict):
+                records.append(data)
+        return records
+    return []
 
 
 def _save_entities(root: Path, entities: list[dict[str, Any]]) -> None:
     p = root / "data" / "entities.json"
-    atomic_write_bytes(p, (json.dumps(entities, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    if p.is_file() or not (root / "entities").is_dir():
+        atomic_write_bytes(p, (json.dumps(entities, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        return
+    ent_dir = root / "entities"
+    for ent in entities:
+        key = str(ent.get("key") or "").strip()
+        if not key:
+            continue
+        atomic_write_bytes(ent_dir / f"{key}.json", (json.dumps(ent, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
 def _find_entity(entities: list[dict[str, Any]], key: str) -> dict[str, Any] | None:
@@ -692,9 +710,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_st = sub.add_parser("status")
     p_st.add_argument("--root", type=Path, default=ROOT)
+    p_st.add_argument("--project", type=Path, default=None)
 
     p_vox = sub.add_parser("generate-voxel")
     p_vox.add_argument("--root", type=Path, default=ROOT)
+    p_vox.add_argument("--project", type=Path, default=None)
     p_vox.add_argument("--entity-key", required=True)
     p_vox.add_argument("--model-slug", default=None)
     p_vox.add_argument("--style", default="auto")
@@ -706,6 +726,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_prov = sub.add_parser("generate-provider")
     p_prov.add_argument("--root", type=Path, default=ROOT)
+    p_prov.add_argument("--project", type=Path, default=None)
     p_prov.add_argument("--provider", required=True)
     p_prov.add_argument("--entity-key", required=True)
     p_prov.add_argument("--prompt", default=None)
@@ -714,6 +735,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_norm = sub.add_parser("normalize")
     p_norm.add_argument("--root", type=Path, default=ROOT)
+    p_norm.add_argument("--project", type=Path, default=None)
     p_norm.add_argument("--entity-key", required=True)
     p_norm.add_argument("--input", type=Path, required=True)
     p_norm.add_argument("--model-slug", default=None)
@@ -724,16 +746,18 @@ def main(argv: list[str] | None = None) -> int:
 
     p_starters = sub.add_parser("generate-starter-models")
     p_starters.add_argument("--root", type=Path, default=ROOT)
+    p_starters.add_argument("--project", type=Path, default=None)
     p_starters.add_argument("--activate", action="store_true")
     p_starters.add_argument("--no-blender", action="store_true")
 
     args = parser.parse_args(argv)
+    target_root = args.project.resolve() if args.project is not None else args.root
     try:
         if args.command == "status":
-            out = cmd_status(args.root)
+            out = cmd_status(target_root)
         elif args.command == "generate-voxel":
             out = generate_voxel_for_entity(
-                args.root,
+                target_root,
                 entity_key=args.entity_key,
                 model_slug=args.model_slug,
                 style=args.style,
@@ -745,7 +769,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.command == "generate-provider":
             out = generate_with_external_provider(
-                args.root,
+                target_root,
                 provider=args.provider,
                 entity_key=args.entity_key,
                 prompt=args.prompt,
@@ -754,7 +778,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.command == "normalize":
             out = normalize_model_for_entity(
-                args.root,
+                target_root,
                 entity_key=args.entity_key,
                 input_path=args.input,
                 model_slug=args.model_slug,
@@ -764,7 +788,7 @@ def main(argv: list[str] | None = None) -> int:
                 activate=args.activate,
             )
         else:
-            out = generate_starter_models(args.root, activate=args.activate, use_blender=not args.no_blender)
+            out = generate_starter_models(target_root, activate=args.activate, use_blender=not args.no_blender)
     except ProviderNotConfiguredError as exc:
         print(json.dumps({"ok": False, "code": "provider_not_configured", "provider": exc.provider, "required_env": exc.required_env, "error": str(exc), "hint": exc.hint}, ensure_ascii=False))
         return 2

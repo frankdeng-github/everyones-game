@@ -171,3 +171,27 @@ def test_concept_palette_extraction(tmp_path: Path) -> None:
     assert pal["head"] == "#c82828"
     assert pal["torso"] == "#2878c8"
     assert pal["legs"] == "#323232"
+
+
+def test_project_flag_sandboxes_3d_pipeline(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = tmp_path / "repo"
+    (repo / "assets").mkdir(parents=True)
+    proj = tmp_path / "my_project"
+    (proj / "entities").mkdir(parents=True)
+    (proj / "entities" / "slime_king.json").write_text(
+        json.dumps({"key": "slime_king", "name": "Slime King", "model": "slime_king"}),
+        encoding="utf-8",
+    )
+
+    rc = entity_3d_pipeline.main(
+        ["generate-voxel", "--root", str(repo), "--project", str(proj), "--entity-key", "slime_king", "--no-blender", "--activate"]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is True
+    assert (proj / "assets" / "models" / "entities" / "slime_king.glb").is_file()
+    assert (proj / "assets" / "manifest.json").is_file()
+    updated_ent = json.loads((proj / "entities" / "slime_king.json").read_text(encoding="utf-8"))
+    assert updated_ent["model"] == "slime_king"
+    assert not (repo / "assets" / "models" / "entities" / "slime_king.glb").exists()
+    assert not (repo / "assets" / "manifest.json").exists()

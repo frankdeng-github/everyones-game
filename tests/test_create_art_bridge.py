@@ -279,3 +279,41 @@ def test_entity_concept_scan_enqueue_override_and_highres_postprocess(tmp_path: 
     assert concept_file.is_file()
     with Image.open(concept_file) as img:
         assert img.size == (512, 512)
+
+
+def test_project_flag_sandboxes_scan_and_generate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    proj = tmp_path / "my_project"
+    (proj / "blocks").mkdir(parents=True)
+    (proj / "entities").mkdir(parents=True)
+    (proj / "blocks" / "moss_stone.json").write_text(
+        json.dumps({"key": "moss_stone", "name": "Moss Stone", "textures": {"top": "moss_stone_top"}}),
+        encoding="utf-8",
+    )
+    (proj / "entities" / "slime.json").write_text(
+        json.dumps({"key": "slime", "name": "Slime", "sprite": "slime_icon"}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+    rc = create_art_bridge.main(["scan", "--root", str(repo), "--project", str(proj)])
+    assert rc == 0
+    scan_out = json.loads(capsys.readouterr().out)
+    ids = {item["id"] for item in scan_out["items"]}
+    assert "moss_stone_top" in ids
+    assert "slime_icon" in ids
+    assert "coal" not in ids  # repo data/ was not scanned
+
+    state = _MockCreateArtState()
+    server, url = _start_mock_server(state)
+    try:
+        rc_gen = create_art_bridge.main(
+            ["generate", "--root", str(repo), "--project", str(proj), "--create-art-url", url, "--asset-id", "moss_stone_top"]
+        )
+        assert rc_gen == 0
+    finally:
+        server.shutdown()
+
+    assert (proj / "assets" / "textures" / "blocks" / "moss_stone_top.png").is_file()
+    assert (proj / "assets" / "manifest.json").is_file()
+    assert not (repo / "assets" / "textures" / "blocks" / "moss_stone_top.png").exists()

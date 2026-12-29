@@ -36,3 +36,9 @@
 - `godot-mcp` (`feat/m4-godot-mcp`): `godot/addons/eg_mcp_bridge/*`, `godot/project.godot`, `tools/mcp/everyones_game_mcp.py`, `.mcp.json`, `scripts/install_mcp_config.py`, `tests/test_mcp_server.py`.
 - `wb-backend` (`feat/m4-wb-backend`): `services/multiplayer/internal/gateway/workbench.go`, `services/multiplayer/internal/gateway/workbench_ai.go`, `services/multiplayer/internal/gateway/workbench_test.go`.
 - `wb-ui` (`feat/m4-wb-ui`): `services/multiplayer/internal/gateway/web/{index.html,styles.css,app.js}`, `godot/scripts/ui/ui_catalog.gd`.
+
+## M1 Phase 1 Parallel Ownership (Project API, Snapshot & Project-Sandboxed AI/MCP)
+- **Frozen Phase 0 Contracts**: `sample_project/*`, `rust/crates/voxel-schema/*`, `scripts/arch_guard.py`.
+- `assets-bridge-docs` (`feat/m1-assets-bridge`): `tools/assets/{create_art_bridge.py,entity_3d_pipeline.py}`, `tests/{test_create_art_bridge.py,test_entity_3d_pipeline.py}`, `godot/addons/eg_mcp_bridge/{plugin.gd,bridge_ops.gd}`, `docs/{CONTRACT_OWNERSHIP.md,ARCHITECTURE.md}`.
+- `wb-project-api`: `services/multiplayer/internal/gateway/*` (Project API, Snapshot endpoints, project-scoped workbench).
+- `mcp-sandbox`: `tools/mcp/everyones_game_mcp.py`, `tests/test_mcp_server.py` (Project-sandboxed MCP tools & `reload_project` bridge client).
