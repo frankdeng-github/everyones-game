@@ -33,3 +33,10 @@ python3 scripts/verify.py --fast
 
 - **Code (`rust/`, `godot/`, `services/`, `scripts/`, `tools/`)**: GNU GPL v3.0 ([LICENSE](LICENSE))
 - **Assets (`assets/`)**: All Rights Reserved ([assets/LICENSE-ASSETS.md](assets/LICENSE-ASSETS.md))
+
+
+## Voxel Studio (M0–M5)
+- **Studio**: Launch `godot/studio/main_window.tscn` (Project Hub, 3D RID Viewport, Trigger Graph & Rhai Editor, Schema Inspector, AI Dock, and Export Game dialog).
+- **Export**: Click **Export Game** in the top toolbar to export `game_data` or `pck` bundles via `studio_daemon`.
+- **Multiplayer Control Plane**: `services/multiplayer/` provides lobby, node registry, and signed join tickets.
+- **Verification**: Run `python3 scripts/verify.py --fast` or `./scripts/verify.sh --full`.

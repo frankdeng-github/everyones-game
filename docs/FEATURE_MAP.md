@@ -18,3 +18,5 @@
 | `godot` | `godot/scenes/`, `godot/scripts/`, `godot/runtime/`, `godot/studio/` | `OurWorld.tscn`、`main_runtime.tscn`、`main_window.tscn`、玩家控制（Rust AABB）、HUD（含 `/` 指令栏与动态容器 UI）、Studio UI（ProjectHub/Inspector/Viewport/GraphEditor/AiDock）、无头 E2E | 严禁 `OS.execute` / `voxel_sim` / `voxel_server`；`godot/runtime/` 严禁 `res://studio/` | `/` 指令同步、RID 零节点渲染、热重载、存读档恢复、Studio 表单/触发器往返与 SSE | `./scripts/verify.sh --full` | 已验收 |
 | `multiplayer-cp` | `services/multiplayer/` | Go 标准库多人控制面（节点注册、大厅调度、签名票据） | 零第三方依赖；严禁嵌入体素模拟规则 | `-race` 并发安全、HMAC 票据防篡改 | `cd services/multiplayer && go test -race ./...` | 已验收 |
 | `tools-assets` | `tools/`, `assets/`, `data/`, `scripts/` | 素材同步管线、`blocks.json` ↔ `manifest.json` 交叉校验 | 严禁硬编码 `/tmp/`；必须保留 `LICENSE-ASSETS.md` | 2 的幂尺寸校验、JSON 交叉引用完整性 | `python3 scripts/arch_guard.py` | 已验收 |
+
+- **M5 Export & Multiplayer**: `StudioExportDialog` (`godot/studio/export_dialog/export_dialog.gd`), `StudioApiClient.get_export_templates` / `export_project`, `services/multiplayer/` (Go control plane), and `godot/runtime/multiplayer_client.gd`.

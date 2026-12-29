@@ -29,13 +29,26 @@ func setup(ctx: Node, api: Node) -> void:
 	refresh_catalog()
 
 
+func _project_dir() -> String:
+	if _ctx == null:
+		return ""
+	var d: Variant = _ctx.get("active_project_dir")
+	if d != null and not str(d).is_empty():
+		return str(d)
+	var p: Variant = _ctx.get("active_project_path")
+	if p != null and not str(p).is_empty():
+		return str(p)
+	return ""
+
+
 func refresh_catalog() -> void:
 	if _catalog_list == null:
 		return
 	_catalog_list.clear()
-	if _ctx == null or _ctx.active_project_dir.is_empty():
+	var proj_dir: String = _project_dir()
+	if proj_dir.is_empty():
 		return
-	var data_dir: String = str(_ctx.active_project_dir).path_join("data")
+	var data_dir: String = proj_dir.path_join("data")
 	var dir := DirAccess.open(data_dir)
 	if dir == null:
 		return
@@ -58,7 +71,7 @@ func refresh_catalog() -> void:
 
 
 func load_entry(sector: String, entry_key: String) -> bool:
-	if _ctx == null or _ctx.active_project_dir.is_empty():
+	if _project_dir().is_empty():
 		return false
 	var entry_path := _entry_file_path(sector, entry_key)
 	if not FileAccess.file_exists(entry_path):
@@ -82,7 +95,7 @@ func load_entry(sector: String, entry_key: String) -> bool:
 
 
 func save_current_entry() -> bool:
-	if _ctx == null or _ctx.active_project_dir.is_empty():
+	if _project_dir().is_empty():
 		return false
 	if _current_sector.is_empty() or _current_entry_key.is_empty():
 		return false
@@ -143,4 +156,4 @@ func _build_ui() -> void:
 
 
 func _entry_file_path(sector: String, entry_key: String) -> String:
-	return _ctx.active_project_dir.path_join("data").path_join(sector).path_join(entry_key + ".json")
+	return _project_dir().path_join("data").path_join(sector).path_join(entry_key + ".json")
