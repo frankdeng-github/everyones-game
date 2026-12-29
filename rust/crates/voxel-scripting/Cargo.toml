@@ -9,3 +9,6 @@ thiserror.workspace = true
 rhai.workspace = true
 voxel-schema = { path = "../voxel-schema" }
 voxel-core = { path = "../voxel-core" }
+
+[dev-dependencies]
+serde_json.workspace = true
