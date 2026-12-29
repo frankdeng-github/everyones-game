@@ -101,6 +101,14 @@ func abort_ai_chat(id: String, session_id: String, cb: Callable) -> void:
 	_request_json(HTTPClient.METHOD_POST, "/api/v1/projects/" + id.uri_encode() + "/ai/abort", {"session_id": session_id}, cb)
 
 
+func get_export_templates(cb: Callable) -> void:
+	_request_json(HTTPClient.METHOD_GET, "/api/v1/export/templates", null, cb)
+
+
+func export_project(project_id: String, payload: Dictionary, cb: Callable) -> void:
+	_request_json(HTTPClient.METHOD_POST, "/api/v1/projects/" + project_id.uri_encode() + "/export", payload, cb)
+
+
 func start_ai_stream(project_id: String, payload: Dictionary) -> bool:
 	stop_ai_stream()
 	var parsed_url := _parse_host_port(base_url)

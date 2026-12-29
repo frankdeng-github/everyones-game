@@ -55,3 +55,9 @@
 
 ## M4 Phase 1 Parallel Ownership (Trigger Graph, Rhai Editor & Dynamic Container HUD)
 - `m4-studio-graph-hud` (`feat/m4-studio-graph-hud`): `godot/studio/graph_editor/**`, `godot/studio/main_window.{tscn,gd}`, `godot/runtime/hud_and_menus.gd`, `godot/scripts/verify_studio_headless.gd`, `docs/{ARCHITECTURE.md,CONTRACT_OWNERSHIP.md,FEATURE_MAP.md}`.
+
+
+## M5 Ownership
+- `godot/studio/export_dialog/export_dialog.gd` (`StudioExportDialog`) — Studio export UI (`game_data` / `pck`).
+- `services/multiplayer/` — Go stdlib-only multiplayer control plane (lobby, node registry, signed join tickets).
+- `godot/runtime/multiplayer_client.gd` — Runtime multiplayer client.

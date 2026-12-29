@@ -2,6 +2,7 @@ extends Control
 class_name StudioMainWindow
 
 const DEFAULT_PROJECT_ID := "sample_project"
+const ExportDialogScript := preload("res://studio/export_dialog/export_dialog.gd")
 
 @onready var project_badge: Label = %ProjectBadge
 @onready var switch_project_button: Button = %SwitchProjectButton
@@ -27,6 +28,7 @@ var viewport_panel: Control = null
 var graph_editor_panel: Control = null
 var inspector_panel: Control = null
 var ai_dock_panel: Control = null
+var export_dialog: AcceptDialog = null
 
 
 func _ready() -> void:
@@ -51,7 +53,7 @@ func _init_theme_and_services() -> void:
 				studio_ctx.set("base_pack_path", ProjectSettings.globalize_path("res://../data"))
 				var default_proj_path: String = ProjectSettings.globalize_path("res://../sample_project")
 				if studio_ctx.has_method("set_active_project"):
-					studio_ctx.call("set_active_project", DEFAULT_PROJECT_ID, default_proj_path)
+					studio_ctx.call("set_active_project", {"id": DEFAULT_PROJECT_ID, "path": default_proj_path}, {})
 				else:
 					studio_ctx.set("active_project_id", DEFAULT_PROJECT_ID)
 					studio_ctx.set("active_project_path", default_proj_path)
@@ -183,4 +185,14 @@ func _on_play_runtime_pressed() -> void:
 
 
 func _on_export_placeholder_pressed() -> void:
-	status_label.text = "Export is scheduled for M5"
+	if export_dialog == null and ExportDialogScript != null:
+		export_dialog = ExportDialogScript.new() as AcceptDialog
+		if export_dialog != null:
+			add_child(export_dialog)
+			if export_dialog.has_method("setup"):
+				export_dialog.call("setup", studio_ctx, api_client)
+	if export_dialog != null:
+		export_dialog.popup_centered()
+		status_label.text = "Export dialog opened for %s" % current_project_id
+	else:
+		status_label.text = "Export dialog unavailable"
