@@ -1,9 +1,9 @@
 # Everyone's Game — Multiplayer Control Plane (Go)
 
-Stdlib-only Go control-plane service (`services/multiplayer/`) following the **Go Control Plane ↔ Rust `voxel-server` Data Plane** architecture:
+Stdlib-only Go control-plane service (`services/multiplayer/`) following the **Go Control Plane ↔ Rust `voxel-core` Data Plane** architecture:
 
-- **Go Control Plane (`services/multiplayer/`)**: Guest session auth, HMAC-SHA256 signed join tickets, Rust `voxel-server` node registry & least-loaded room scheduler, heartbeat stale-node sweeper, and HTTP JSON gateway (`ProtocolVersion = 2`).
-- **Rust Data Plane (`rust/crates/voxel-server`)**: Authoritative 20 TPS simulation, terrain generation, chunk tickets, AABB physics, and `.egr` region persistence.
+- **Go Control Plane (`services/multiplayer/`)**: Guest session auth, HMAC-SHA256 signed join tickets, Rust `voxel-core` node registry & least-loaded room scheduler, heartbeat stale-node sweeper, and HTTP JSON gateway (`ProtocolVersion = 2`).
+- **Rust Data Plane (`rust/crates/voxel-core`)**: Authoritative 20 TPS simulation, terrain generation, chunk tickets, AABB physics, and `.egr` region persistence.
 
 ## Endpoints
 - `GET /healthz`
@@ -17,7 +17,7 @@ Stdlib-only Go control-plane service (`services/multiplayer/`) following the **G
 - `POST /api/v1/rooms/{id}/join` (returns signed `join_token` + `node_addr`)
 - `POST /api/v1/rooms/{id}/leave`
 - `DELETE /api/v1/rooms/{id}` (host only)
-- `POST /api/v1/tickets/verify` (for Rust `voxel-server` handshake validation)
+- `POST /api/v1/tickets/verify` (for Rust `voxel-core` handshake validation)
 
 ## Environment Variables
 - `EG_MP_ADDR` (default `127.0.0.1:18080`)

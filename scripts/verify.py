@@ -127,8 +127,8 @@ def run_fast(env: dict[str, str]) -> int:
         if shutil.which("cargo"):
             offline = _cargo_offline_args(env)
             steps.append((
-                "cargo_test_data",
-                ["cargo", "test", *offline, "--manifest-path", "rust/Cargo.toml", "-p", "voxel-data"],
+                "cargo_test_schema",
+                ["cargo", "test", *offline, "--manifest-path", "rust/Cargo.toml", "-p", "voxel-schema"],
                 None,
             ))
             steps.append((
@@ -136,6 +136,16 @@ def run_fast(env: dict[str, str]) -> int:
                 ["cargo", "check", *offline, "--manifest-path", "rust/Cargo.toml", "--workspace"],
                 None,
             ))
+            if (ROOT / "sample_project" / "project.json").is_file():
+                steps.append((
+                    "schema_validate",
+                    [
+                        "cargo", "run", *offline, "--manifest-path", "rust/Cargo.toml",
+                        "-p", "voxel-schema", "--bin", "voxel-schema-cli", "--",
+                        "validate", "--project", "sample_project", "--base-pack", "data",
+                    ],
+                    None,
+                ))
         else:
             print(
                 "[cargo] skipped (cargo not installed in this environment; "

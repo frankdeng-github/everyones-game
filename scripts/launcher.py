@@ -240,14 +240,14 @@ def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tupl
 
 
 def ensure_gdext_and_import(env: dict[str, str], rebuild: bool = True) -> None:
-    """Build voxel-gdext if needed and ensure Godot extension_list.cfg is imported."""
-    gdext_so = ROOT / "rust" / "target" / "debug" / "libvoxel_gdext.so"
+    """Build voxel-godot if needed and ensure Godot extension_list.cfg is imported."""
+    gdext_so = ROOT / "rust" / "target" / "debug" / "libvoxel_godot.so"
     rust_sources = [ROOT / "rust" / "crates", ROOT / "rust" / "Cargo.toml", ROOT / "rust" / "Cargo.lock"]
     if rebuild and needs_rebuild(gdext_so, rust_sources, (".rs",), ("Cargo.toml", "Cargo.lock")):
-        _log("Building Rust voxel-gdext...")
+        _log("Building Rust voxel-godot...")
         notify("Everyone's Game", "正在编译 Rust 核心引擎...")
         subprocess.run(
-            ["cargo", "build", "--manifest-path", str(ROOT / "rust" / "Cargo.toml"), "-p", "voxel-gdext"],
+            ["cargo", "build", "--manifest-path", str(ROOT / "rust" / "Cargo.toml"), "-p", "voxel-godot"],
             cwd=str(ROOT),
             env=env,
             check=True,
@@ -263,7 +263,7 @@ def ensure_gdext_and_import(env: dict[str, str], rebuild: bool = True) -> None:
                 "--manifest-path",
                 str(ROOT / "rust" / "Cargo.toml"),
                 "-p",
-                "voxel-world",
+                "voxel-core",
                 "--bin",
                 "voxel-map-preview",
             ],
@@ -477,7 +477,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
 
 def cmd_status(args: argparse.Namespace) -> int:
     healthy = is_backend_healthy(args.addr)
-    gdext_ready = (ROOT / "rust" / "target" / "debug" / "libvoxel_gdext.so").is_file()
+    gdext_ready = (ROOT / "rust" / "target" / "debug" / "libvoxel_godot.so").is_file()
     info = {
         "addr": args.addr,
         "backend_healthy": healthy,

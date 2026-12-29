@@ -10,36 +10,29 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 FORBIDDEN_RUST = {
-    "voxel-data": [
-        "voxel_world",
-        "voxel_protocol",
-        "voxel_server",
-        "voxel_client",
-        "voxel_gdext",
+    "voxel-schema": [
+        "voxel_core",
+        "voxel_mesher",
+        "voxel_scripting",
+        "voxel_godot",
         "godot",
+        "rhai",
     ],
-    "voxel-world": [
-        "voxel_protocol",
-        "voxel_server",
-        "voxel_client",
-        "voxel_gdext",
-        "godot",
-        "GreedyMesher",
-        "ChunkMeshData",
-    ],
-    "voxel-protocol": ["voxel_server", "voxel_client", "voxel_gdext", "godot"],
-    "voxel-server": [
-        "voxel_client",
-        "voxel_gdext",
+    "voxel-core": [
+        "voxel_mesher",
+        "voxel_scripting",
+        "voxel_godot",
         "godot",
         "GreedyMesher",
         "ChunkMeshData",
     ],
-    "voxel-client": ["voxel_server", "voxel_gdext", "godot"],
+    "voxel-mesher": ["voxel_scripting", "voxel_godot", "godot"],
+    "voxel-scripting": ["voxel_mesher", "voxel_godot", "godot"],
 }
 
 GDEXT_BANNED = ["rand::", "tokio::", "std::fs::write"]
 GODOT_BANNED = ["OS.execute", "voxel_sim", "voxel_server"]
+GODOT_RUNTIME_BANNED = [*GODOT_BANNED, "res://studio/"]
 HARDCODED_TMP_RE = re.compile(r"""['"]/tmp/""")
 
 
@@ -53,7 +46,10 @@ def check_repo(root: Path) -> list[str]:
             for rs_file in src_dir.rglob("*.rs"):
                 text = rs_file.read_text(encoding="utf-8")
                 for sym in banned:
-                    if re.search(rf"\b{sym}\b", text):
+                    if sym == "rhai":
+                        if re.search(r"\b(use\s+rhai|rhai::|extern\s+crate\s+rhai)\b", text):
+                            errors.append(f"{rs_file.relative_to(root)} references forbidden '{sym}'")
+                    elif re.search(rf"\b{sym}\b", text):
                         errors.append(f"{rs_file.relative_to(root)} references forbidden '{sym}'")
         cargo_toml = root / "rust" / "crates" / crate / "Cargo.toml"
         if cargo_toml.is_file():
@@ -63,25 +59,26 @@ def check_repo(root: Path) -> list[str]:
                 if re.search(rf"\b({sym}|{kebab})\b", text):
                     errors.append(f"{cargo_toml.relative_to(root)} depends on forbidden '{sym}'")
 
-    # 2. voxel-gdext thinness
-    gdext_src = root / "rust" / "crates" / "voxel-gdext" / "src"
+    # 2. voxel-godot thinness
+    gdext_src = root / "rust" / "crates" / "voxel-godot" / "src"
     if gdext_src.exists():
         for rs_file in gdext_src.rglob("*.rs"):
             text = rs_file.read_text(encoding="utf-8")
             for sym in GDEXT_BANNED:
                 if sym in text:
-                    errors.append(f"{rs_file.relative_to(root)} violates gdext thinness ('{sym}')")
+                    errors.append(f"{rs_file.relative_to(root)} violates voxel-godot thinness ('{sym}')")
 
-    # 3. godot/scripts/ forbidden patterns
-    godot_scripts = root / "godot" / "scripts"
-    if godot_scripts.exists():
-        for gd_file in godot_scripts.rglob("*.gd"):
-            text = gd_file.read_text(encoding="utf-8")
-            for sym in GODOT_BANNED:
-                if sym in text:
-                    errors.append(f"{gd_file.relative_to(root)} contains forbidden '{sym}'")
-            if HARDCODED_TMP_RE.search(text):
-                errors.append(f"{gd_file.relative_to(root)} contains hardcoded '/tmp/'")
+    # 3. godot/scripts/ and godot/runtime/ forbidden patterns
+    for rel_dir, banned in (("godot/scripts", GODOT_BANNED), ("godot/runtime", GODOT_RUNTIME_BANNED)):
+        gd_dir = root / rel_dir
+        if gd_dir.exists():
+            for gd_file in gd_dir.rglob("*.gd"):
+                text = gd_file.read_text(encoding="utf-8")
+                for sym in banned:
+                    if sym in text:
+                        errors.append(f"{gd_file.relative_to(root)} contains forbidden '{sym}'")
+                if HARDCODED_TMP_RE.search(text):
+                    errors.append(f"{gd_file.relative_to(root)} contains hardcoded '/tmp/'")
 
     # 4. License files
     for lic in ("LICENSE", "assets/LICENSE-ASSETS.md"):
@@ -114,7 +111,15 @@ def check_repo(root: Path) -> list[str]:
                     if not rel or not (root / rel).is_file():
                         errors.append(f"assets/manifest.json {section} entry '{entry.get('name')}' missing file '{rel}'")
 
-    # 6. No hardcoded /tmp/ in tools/, scripts/, tests/
+    # 6. sample_project/project.json valid JSON if present
+    sample_proj = root / "sample_project" / "project.json"
+    if sample_proj.is_file():
+        try:
+            json.loads(sample_proj.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"sample_project/project.json invalid JSON: {exc}")
+
+    # 7. No hardcoded /tmp/ in tools/, scripts/, tests/
     for folder in ("tools", "scripts", "tests"):
         d = root / folder
         if not d.exists():

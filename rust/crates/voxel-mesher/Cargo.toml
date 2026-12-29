@@ -1,0 +1,10 @@
+[package]
+name = "voxel-mesher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+voxel-schema = { path = "../voxel-schema" }
+voxel-core = { path = "../voxel-core" }

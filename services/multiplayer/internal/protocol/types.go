@@ -2,7 +2,7 @@ package protocol
 
 import "time"
 
-// ProtocolVersion matches Rust voxel_protocol::PROTOCOL_VERSION.
+// ProtocolVersion matches Rust voxel_core::protocol::PROTOCOL_VERSION.
 const ProtocolVersion uint32 = 2
 
 const DefaultDimension = "everyones_game:overworld"

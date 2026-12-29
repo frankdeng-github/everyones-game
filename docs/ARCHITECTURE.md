@@ -1,8 +1,8 @@
-# Everyone's Game v0.2 Architecture & Frozen Interface Contract
+# Everyone's Game — 5-Crate Voxel Studio Architecture
 
-> **Status**: Milestone 1 (`voxel-data` v0.2 foundation) implemented; Milestone 2/3 (`voxel-world`, `voxel-protocol`, `voxel-server`, `voxel-client`, `voxel-gdext`) contracts locked below. During Milestone 1, legacy `voxel-core` / `voxel-sim` remain operational until Milestone 2 completes the 6-Crate cutover.
+> **Status**: 5-Crate Voxel Studio architecture (`voxel-schema`, `voxel-core`, `voxel-mesher`, `voxel-scripting`, `voxel-godot`).
 
-## 1. Data Plane (`data/*.json`, `data/tags/*.json` + `voxel-data`)
+## 1. Schema Plane (`data/*.json`, `data/tags/*.json` + `voxel-schema`)
 
 All JSON files use `#[serde(deny_unknown_fields)]`.
 
@@ -20,14 +20,21 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 
 ---
 
-## 2. Frozen v0.2 6-Crate Target Contracts (Milestone 2 / 3)
+## 2. 5-Crate Voxel Studio Contracts
 
-### `voxel-world` (replaces `voxel-core` world/physics; NO meshing)
+### `voxel-core` (simulation, world, physics, protocol; NO meshing, NO scripting, NO Godot)
 - `DimensionId(ResourceId)` (default `everyones_game:overworld`), `DimChunkPos { dim, pos }`.
-- `ChunkData` (palette + RLE/dense + optional `light` / `state_meta` slots), `TerrainGenerator`, `raycast_voxel`.
-- `phys::Aabb`, `sweep_aabb` (axis-separated voxel collision).
+- `ChunkData`, `TerrainGenerator`, `raycast_voxel`, `phys::Aabb`, `sweep_aabb`.
+- `protocol` (`ClientPacket` / `ServerPacket` / `PROTOCOL_VERSION`), `IntegratedServer`, `ChunkTicketManager`, `ClientWorld`.
 
-### `voxel-protocol` (C/S packet & transport boundary)
+### `voxel-mesher` (pure Rust greedy mesher; NO scripting, NO Godot)
+- Multi-threaded `GreedyMesher` + AO, `ChunkMeshData`.
+
+### `voxel-scripting` (Rhai scripting runtime; NO meshing, NO Godot)
+- Sandboxed Rhai script engine & world hooks.
+
+### `voxel-godot` (`OurWorld` Node3D; ONLY crate importing `godot 0.5.6`)
+- Thin GDExtension bridge (`libvoxel_godot.so`, `godot/addons/voxel_runtime.gdextension`).
 - `ClientPacket` / `ServerPacket` (zero-copy `Arc<ChunkData>` on `LocalTransport::pair()`, `BlockDelta`, `WorldSnapshot`, `RunCommand` / `CommandOutput`).
 - `ClientTransport` / `ServerTransport` traits.
 
