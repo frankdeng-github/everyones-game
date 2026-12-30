@@ -115,6 +115,8 @@ def run_fast(env: dict[str, str]) -> int:
     steps: list[tuple[str, list[str], Path | None]] = [
         ("arch_guard", [sys.executable, "scripts/arch_guard.py"], None),
     ]
+    if (ROOT / "scripts" / "sync_skills.py").is_file():
+        steps.append(("skills_sync", [sys.executable, "scripts/sync_skills.py", "--check"], None))
 
     if (ROOT / "tests").is_dir() and any((ROOT / "tests").rglob("test_*.py")):
         pt = _resolve_pytest_cmd(env)

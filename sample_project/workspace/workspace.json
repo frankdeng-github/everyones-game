@@ -1,0 +1,18 @@
+{
+  "format": "eg-workspace",
+  "version": 1,
+  "project_id": "sample_project",
+  "title": "Sample Project Workspace",
+  "updated": "2026-12-30",
+  "context_dir": "context",
+  "sample": true,
+  "steps": [
+    {
+      "id": "2026-12-30_smelter-hub",
+      "title": "Smelter Hub Starter",
+      "path": "2026-12-30_smelter-hub",
+      "status": "review",
+      "sample": true
+    }
+  ]
+}
