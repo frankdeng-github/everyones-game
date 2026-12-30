@@ -11,7 +11,12 @@ async function launchTarget(target, resetSave = false) {
     const res = await fetch("/api/v1/workbench/launch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target, reset_save: resetSave, map: state.catalog.active_map }),
+      body: JSON.stringify({
+        target,
+        reset_save: resetSave,
+        map: state.catalog.active_map,
+        project_id: state.activeProjectId || "",
+      }),
     });
     const data = await res.json().catch(() => ({}));
     showToast(res.ok ? (data.message || "正在启动...") : `启动失败：${formatErr(data, res.status)}`);

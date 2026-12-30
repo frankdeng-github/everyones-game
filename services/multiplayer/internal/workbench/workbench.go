@@ -494,6 +494,7 @@ func (s *Service) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) 
 	}
 	var req struct {
 		Target    string `json:"target"`
+		ProjectID string `json:"project_id,omitempty"`
 		Map       string `json:"map,omitempty"`
 		MapKey    string `json:"map_key,omitempty"`
 		ResetSave bool   `json:"reset_save,omitempty"`
@@ -535,6 +536,11 @@ func (s *Service) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.ResetSave {
 		args = append(args, "--reset-save")
+	}
+	if pid := strings.TrimSpace(req.ProjectID); pid != "" && pid != "__repo__" && s.projectResolver != nil {
+		if projPath, ok := s.projectResolver(pid); ok && strings.TrimSpace(projPath) != "" {
+			args = append(args, "--project-dir", projPath)
+		}
 	}
 
 	cmd := exec.Command("/usr/bin/python3", args...)

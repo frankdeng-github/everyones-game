@@ -26,7 +26,10 @@ pub fn build_surface_arrays(data: &ChunkMeshData) -> Option<VarArray> {
         .iter()
         .map(|c| Color::from_rgba(c[0], c[1], c[2], c[3]))
         .collect();
-    let indices: PackedInt32Array = data.indices.iter().map(|&i| i as i32).collect();
+    let indices: PackedInt32Array = voxel_mesher::to_cw_indices(&data.indices)
+        .into_iter()
+        .map(|i| i as i32)
+        .collect();
 
     let mut arrays = VarArray::new();
     arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
