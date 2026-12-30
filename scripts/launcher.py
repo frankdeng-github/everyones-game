@@ -308,6 +308,7 @@ def _launch_godot(
     map_preset: str | None = None,
     reset_save: bool = False,
     scene: str | None = None,
+    dev_repo_mode: bool = False,
 ) -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     lock_fh = LOCK_FILE.open("w", encoding="utf-8")
@@ -318,15 +319,15 @@ def _launch_godot(
         notify("everyones-game", "工作台正在启动中，请稍候...")
         return 0
 
-    env = build_runtime_env()
-    if getattr(args, "dev_repo_mode", False):
-        env["EG_ENABLE_REPO_MODE"] = "1"
-    if map_preset:
-        env["EVERYONES_GAME_MAP_PRESET"] = map_preset
-    if reset_save:
-        env["EVERYONES_GAME_RESET_SAVE"] = "1"
     started_backend = False
     try:
+        env = build_runtime_env()
+        if dev_repo_mode:
+            env["EG_ENABLE_REPO_MODE"] = "1"
+        if map_preset:
+            env["EVERYONES_GAME_MAP_PRESET"] = map_preset
+        if reset_save:
+            env["EVERYONES_GAME_RESET_SAVE"] = "1"
         started_backend, _ = ensure_backend(addr, env, rebuild=not no_build)
         ensure_gdext_and_import(env, rebuild=not no_build)
 
@@ -396,6 +397,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         no_build=args.no_build,
         map_preset=args.map_preset,
         reset_save=args.reset_save,
+        **({"dev_repo_mode": True} if getattr(args, "dev_repo_mode", False) else {}),
     )
 
 
@@ -484,6 +486,7 @@ def cmd_studio(args: argparse.Namespace) -> int:
         map_preset=args.map_preset,
         reset_save=args.reset_save,
         scene="res://studio/main_window.tscn",
+        **({"dev_repo_mode": True} if getattr(args, "dev_repo_mode", False) else {}),
     )
 
 
@@ -495,6 +498,7 @@ def cmd_editor(args: argparse.Namespace) -> int:
         no_build=args.no_build,
         map_preset=args.map_preset,
         reset_save=args.reset_save,
+        **({"dev_repo_mode": True} if getattr(args, "dev_repo_mode", False) else {}),
     )
 
 

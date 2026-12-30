@@ -541,12 +541,16 @@ func (s *Service) handleLaunchWorkbench(w http.ResponseWriter, r *http.Request) 
 	cmd.Dir = s.root
 	cmd.Env = append(os.Environ(), "EG_REUSE_BACKEND=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		writeError(w, http.StatusInternalServerError, "launch_failed", err.Error())
 		return
 	}
 	go func() {
-		_ = cmd.Wait()
+		if err := cmd.Wait(); err != nil {
+			s.logger.Warn("launcher exited with error", "target", req.Target, "err", err, "stderr", strings.TrimSpace(stderr.String()))
+		}
 	}()
 
 	writeJSON(w, http.StatusAccepted, map[string]any{

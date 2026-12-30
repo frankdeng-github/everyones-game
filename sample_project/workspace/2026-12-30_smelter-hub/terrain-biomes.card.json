@@ -1,0 +1,28 @@
+{
+  "format": "eg-card",
+  "items": [
+    {
+      "body": "Total biome weight = 10.0: plains 24% (Y 15-21, grass/dirt/stone), forest 22% (Y 16-26, grass/dirt/stone), highlands 18% (Y 19-37, stone/cobblestone/stone), alpine_peaks 15% (Y 24-52, cobblestone/stone/stone), shore 11% (Y 12-16, sand/sand/stone), springs 10% (Y 7-13, sand/dirt/stone submerged below sea_level=14).",
+      "id": "biome_proportions",
+      "status": "review",
+      "title": "Biome Proportions & Block Stratification"
+    },
+    {
+      "body": "Raised sea_level from 0 to 14 so springs (1-7 blocks deep) and lower shore banks hold natural water while keeping camp_plateau (Y=18) dry. Lowered cave_threshold from 0.42 to 0.34 and ore_threshold from 0.48 to 0.44 to carve rich tunnels and cliffside cave openings through highlands and alpine_peaks.",
+      "id": "water_and_caves",
+      "status": "review",
+      "title": "Water Level & Cave Carving Parameters"
+    },
+    {
+      "body": "From spawn (0, 20, 0) on camp_plateau (r=14, Y=18): SW (-22, 18) opens to sunlit_spring_pool; NE (38, -30) rises into cedar_mountain_ridge (alpine_peaks); NW (-32, -24) forms slate_cavern_bluff (highlands) for mining and cave exploration. Starter clearing remains safe with zero instant-kill hazards.",
+      "id": "spawn_sightlines",
+      "status": "review",
+      "title": "Sightlines & First-Minute Guardrails"
+    }
+  ],
+  "step_id": "2026-12-30_smelter-hub",
+  "summary": "Biome rebalance, mountain/water/cave worldgen parameters, and spawn sightlines for sunlit_grove.",
+  "template": "research",
+  "title": "Terrain, Biomes & Cave Rebalance Proposal",
+  "version": 1
+}

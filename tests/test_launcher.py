@@ -381,3 +381,44 @@ def test_dev_repo_mode_flag_and_ensure_backend_mismatch(monkeypatch, tmp_path):
     assert started is True
     assert pid == 43210
     assert stopped
+
+
+def test_launch_godot_start_editor_studio_no_nameerror_and_env(monkeypatch, tmp_path):
+    state_dir = tmp_path / "state"
+    monkeypatch.setattr(launcher, "STATE_DIR", state_dir)
+    monkeypatch.setattr(launcher, "LOCK_FILE", state_dir / "startup.lock")
+    monkeypatch.setattr(launcher, "LAUNCHER_LOG", state_dir / "launcher.log")
+    monkeypatch.setattr(launcher, "FRONTEND_LOG", state_dir / "frontend.log")
+    monkeypatch.setattr(launcher, "FRONTEND_PID", state_dir / "frontend.pid")
+    monkeypatch.setattr(launcher, "notify", lambda *_a, **_kw: None)
+    monkeypatch.setattr(launcher, "ensure_backend", lambda *_a, **_kw: (False, None))
+    monkeypatch.setattr(launcher, "ensure_gdext_and_import", lambda *_a, **_kw: None)
+
+    spawned = []
+
+    class DummyProc:
+        pid = 54321
+
+        def wait(self):
+            return 0
+
+    def fake_popen(cmd, **kwargs):
+        spawned.append((list(cmd), dict(kwargs.get("env") or {})))
+        return DummyProc()
+
+    monkeypatch.setattr(launcher.subprocess, "Popen", fake_popen)
+
+    rc_start = launcher.main(["start", "--keep-backend", "--reset-save", "--map", "sunlit_grove", "--no-build"])
+    assert rc_start == 0
+    assert "org.godotengine.Godot" in spawned[-1][0]
+    assert spawned[-1][1].get("EVERYONES_GAME_RESET_SAVE") == "1"
+    assert spawned[-1][1].get("EVERYONES_GAME_MAP_PRESET") == "sunlit_grove"
+
+    rc_editor = launcher.main(["editor", "--dev-repo-mode", "--no-build"])
+    assert rc_editor == 0
+    assert "--editor" in spawned[-1][0]
+    assert spawned[-1][1].get("EG_ENABLE_REPO_MODE") == "1"
+
+    rc_studio = launcher.main(["studio", "--no-build"])
+    assert rc_studio == 0
+    assert "res://studio/main_window.tscn" in spawned[-1][0]

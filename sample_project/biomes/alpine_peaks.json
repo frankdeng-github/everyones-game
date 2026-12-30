@@ -1,0 +1,13 @@
+{
+  "base_height": 38,
+  "deep_block": "stone",
+  "height_amplitude": 14,
+  "key": "alpine_peaks",
+  "map_color": "#4F5961",
+  "name": "Alpine Peaks",
+  "structure_chance": 0.02,
+  "subsurface_block": "stone",
+  "surface_block": "cobblestone",
+  "tree_density": 0.04,
+  "weight": 1.5
+}

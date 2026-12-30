@@ -1,0 +1,13 @@
+{
+  "base_height": 18,
+  "deep_block": "stone",
+  "height_amplitude": 3,
+  "key": "plains",
+  "map_color": "#6B8E4E",
+  "name": "Plains",
+  "structure_chance": 0.02,
+  "subsurface_block": "dirt",
+  "surface_block": "grass",
+  "tree_density": 0.35,
+  "weight": 2.4
+}

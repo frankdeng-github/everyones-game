@@ -1,0 +1,134 @@
+{
+  "description": "包含阳光营地平原、雪松森林、清泉水域、暖沙河岸、页岩高地与高山峰峦的立体体素探索地图，具备丰富地下洞穴与水源。",
+  "enabled_biomes": [
+    "plains",
+    "forest",
+    "highlands",
+    "alpine_peaks",
+    "shore",
+    "springs"
+  ],
+  "gen": {
+    "biome_scale": 0.009,
+    "cave_threshold": 0.34,
+    "enable_caves": true,
+    "enable_structures": true,
+    "enable_trees": true,
+    "ore_threshold": 0.44,
+    "sea_level": 14,
+    "terrain_scale": 0.022,
+    "tree_multiplier": 1
+  },
+  "key": "sunlit_grove",
+  "markers": [
+    {
+      "count": 1,
+      "entity_key": null,
+      "id": "spawn_1",
+      "kind": "player_spawn",
+      "label": "冒险者出生点",
+      "radius": 0,
+      "respawn_secs": 0,
+      "structure_key": null,
+      "x": 0,
+      "y_override": null,
+      "z": 0
+    },
+    {
+      "count": 1,
+      "entity_key": "village_elder",
+      "id": "elder_1",
+      "kind": "npc",
+      "label": "营地村长",
+      "radius": 2,
+      "respawn_secs": 30,
+      "structure_key": null,
+      "x": 4,
+      "y_override": null,
+      "z": 2
+    },
+    {
+      "count": 1,
+      "entity_key": null,
+      "id": "camp_1",
+      "kind": "structure",
+      "label": "起始营地木屋",
+      "radius": 0,
+      "respawn_secs": 0,
+      "structure_key": "starter_camp",
+      "x": -6,
+      "y_override": null,
+      "z": -6
+    },
+    {
+      "count": 2,
+      "entity_key": "forest_goblin",
+      "id": "goblin_nest_1",
+      "kind": "monster_nest",
+      "label": "林地哥布林营哨",
+      "radius": 6,
+      "respawn_secs": 45,
+      "structure_key": null,
+      "x": 28,
+      "y_override": null,
+      "z": 24
+    }
+  ],
+  "name": "阳光林地",
+  "region_overrides": [
+    {
+      "biome": "plains",
+      "center_x": 0,
+      "center_z": 0,
+      "flatten_height": 18,
+      "height_offset": 0,
+      "id": "camp_plateau",
+      "name": "起始营地平地",
+      "radius_x": 14,
+      "radius_z": 14,
+      "shape": "circle"
+    },
+    {
+      "biome": "springs",
+      "center_x": -22,
+      "center_z": 18,
+      "flatten_height": null,
+      "height_offset": -1,
+      "id": "sunlit_spring_pool",
+      "name": "营地清泉水源",
+      "radius_x": 11,
+      "radius_z": 9,
+      "shape": "circle"
+    },
+    {
+      "biome": "alpine_peaks",
+      "center_x": 38,
+      "center_z": -30,
+      "flatten_height": null,
+      "height_offset": 4,
+      "id": "cedar_mountain_ridge",
+      "name": "东北高山峰脊",
+      "radius_x": 22,
+      "radius_z": 18,
+      "shape": "circle"
+    },
+    {
+      "biome": "highlands",
+      "center_x": -32,
+      "center_z": -24,
+      "flatten_height": null,
+      "height_offset": 2,
+      "id": "slate_cavern_bluff",
+      "name": "西北洞穴页岩崖",
+      "radius_x": 16,
+      "radius_z": 14,
+      "shape": "circle"
+    }
+  ],
+  "seed": 42,
+  "spawn": [
+    0,
+    20,
+    0
+  ]
+}
