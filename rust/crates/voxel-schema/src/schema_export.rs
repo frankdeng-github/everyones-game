@@ -5,7 +5,7 @@ use crate::container::ContainerLayoutDef;
 use crate::project::ProjectManifest;
 use crate::trigger::TriggerGraphDef;
 use crate::types::{
-    BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, StructureDef, WorldPresetDef,
+    BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, SoundGroupDef, StructureDef, WorldPresetDef,
 };
 
 pub fn export_all_schemas() -> Value {
@@ -16,6 +16,7 @@ pub fn export_all_schemas() -> Value {
         "recipe": schema_for!(RecipeDef),
         "entity": schema_for!(EntityDef),
         "biome": schema_for!(BiomeDef),
+        "sound_group": schema_for!(SoundGroupDef),
         "structure": schema_for!(StructureDef),
         "world_preset": schema_for!(WorldPresetDef),
         "container_layout": schema_for!(ContainerLayoutDef),

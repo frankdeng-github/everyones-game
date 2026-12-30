@@ -18,6 +18,15 @@ This document records the provenance of all audio, texture, and 3D model assets 
 | `assets/audio/player_footstep.ogg` | sfx | `hybrid_mirli_procedural` | Mirli (`mirli-ai/soundbox`) + `audiocpp-stable-audio-3-sfx` + procedural transient | Stability AI Community License |
 | `assets/audio/player_jump.ogg` | sfx | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
 | `assets/audio/ui_click.ogg` | ui | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
+| `assets/audio/earth_break.ogg`, `earth_place.ogg`, `earth_step.ogg` | sfx | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
+| `assets/audio/stone_break.ogg`, `stone_place.ogg`, `stone_step.ogg` | sfx | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
+| `assets/audio/wood_break.ogg`, `wood_place.ogg`, `wood_step.ogg` | sfx | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
+| `assets/audio/sand_break.ogg`, `sand_place.ogg`, `sand_step.ogg` | sfx | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
+| `assets/audio/foliage_break.ogg`, `foliage_place.ogg`, `foliage_step.ogg` | sfx | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
+| `assets/audio/water_splash.ogg`, `water_step.ogg` | sfx | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
+| `assets/audio/beacon_chime.ogg`, `smelter_open.ogg` | sfx | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
+| `assets/audio/sword_wood_hit.ogg`, `sword_stone_hit.ogg` | sfx | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
+| `assets/audio/player_hurt.ogg`, `slime_hurt.ogg`, `slime_attack.ogg`, `goblin_hurt.ogg`, `goblin_attack.ogg`, `golem_hurt.ogg`, `golem_attack.ogg` | sfx | `procedural_sfx` | `tools/assets/audio_bridge.py` (pure Python math synthesis) | `everyones-game` Original |
 
 ### Stability AI Community License 商业门槛说明 / Commercial Revenue Threshold
 - **Mirli (`mirli-ai/soundbox`)**: MIT License; **`audio.cpp`**: Apache-2.0.

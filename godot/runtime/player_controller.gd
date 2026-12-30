@@ -117,7 +117,10 @@ func _physics_process(delta: float) -> void:
 			_footstep_timer -= delta
 			if _footstep_timer <= 0.0:
 				_footstep_timer = 0.38
-				if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+				var ground_key: String = _get_footstep_block_key()
+				if _audio_manager != null and _audio_manager.has_method("play_block_sfx"):
+					_audio_manager.play_block_sfx(ground_key, "step", -8.0)
+				elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
 					_audio_manager.play_sfx("player_footstep", -8.0)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, MOVE_SPEED)
@@ -158,19 +161,35 @@ func _raycast_target() -> Dictionary:
 	var dir := -_camera.global_transform.basis.z.normalized()
 	return world_bridge.raycast_voxel(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, REACH_DISTANCE)
 
+func _get_footstep_block_key() -> String:
+	if world_bridge == null or not world_bridge.has_method("get_block_key_at"):
+		return "grass"
+	var fx := int(floor(global_position.x))
+	var fz := int(floor(global_position.z))
+	var in_block: String = str(world_bridge.get_block_key_at(fx, int(floor(global_position.y + 0.15)), fz))
+	if in_block == "water" or in_block.ends_with(":water"):
+		return "water"
+	var below: String = str(world_bridge.get_block_key_at(fx, int(floor(global_position.y - 0.1)), fz))
+	if not below.is_empty() and below != "air" and not below.ends_with(":air"):
+		return below
+	return "grass"
+
 func _dig_target() -> void:
 	var hit := _raycast_target()
 	if hit.get("hit", false) and world_bridge.has_method("send_command_json"):
 		var hx := int(hit.get("x", 0))
 		var hy := int(hit.get("y", 0))
 		var hz := int(hit.get("z", 0))
+		var bkey := str(hit.get("block_key", ""))
 		world_bridge.send_command_json(JSON.stringify({
 			"type": "dig_voxel",
 			"x": hx,
 			"y": hy,
 			"z": hz
 		}))
-		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+		if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
+			_audio_manager.play_block_sfx_3d(bkey, "break", Vector3(hx + 0.5, hy + 0.5, hz + 0.5))
+		elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
 			_audio_manager.play_sfx_3d("block_break", Vector3(hx + 0.5, hy + 0.5, hz + 0.5))
 
 func _place_target() -> void:
@@ -179,6 +198,7 @@ func _place_target() -> void:
 		var px := int(hit.get("x", 0)) + int(hit.get("nx", 0))
 		var py := int(hit.get("y", 0)) + int(hit.get("ny", 0))
 		var pz := int(hit.get("z", 0)) + int(hit.get("nz", 0))
+		var bkey := str(hit.get("block_key", ""))
 		world_bridge.send_command_json(JSON.stringify({
 			"type": "place_voxel",
 			"x": px,
@@ -186,17 +206,25 @@ func _place_target() -> void:
 			"z": pz,
 			"slot": selected_hotbar_index
 		}))
-		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+		if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
+			_audio_manager.play_block_sfx_3d(bkey, "place", Vector3(px + 0.5, py + 0.5, pz + 0.5))
+		elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
 			_audio_manager.play_sfx_3d("block_place", Vector3(px + 0.5, py + 0.5, pz + 0.5))
 
 func _interact_target() -> void:
 	var hit := _raycast_target()
 	if hit.get("hit", false) and world_bridge.has_method("send_command_json"):
+		var hx := int(hit.get("x", 0))
+		var hy := int(hit.get("y", 0))
+		var hz := int(hit.get("z", 0))
+		var bkey := str(hit.get("block_key", ""))
 		world_bridge.send_command_json(JSON.stringify({
 			"type": "interact_at",
-			"x": int(hit.get("x", 0)),
-			"y": int(hit.get("y", 0)),
-			"z": int(hit.get("z", 0))
+			"x": hx,
+			"y": hy,
+			"z": hz
 		}))
-		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+		if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
+			_audio_manager.play_block_sfx_3d(bkey, "interact", Vector3(hx + 0.5, hy + 0.5, hz + 0.5), -3.0)
+		elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
 			_audio_manager.play_sfx("interact_chime", -3.0)

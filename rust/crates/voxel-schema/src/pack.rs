@@ -8,7 +8,8 @@ use crate::registry::{DataError, GameDataRegistry};
 use crate::resource_id::ResourceId;
 use crate::tags::TagFileEntry;
 use crate::types::{
-    BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, StructureDef, WorkbenchState, WorldPresetDef,
+    BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, SoundGroupDef, StructureDef, WorkbenchState,
+    WorldPresetDef,
 };
 
 pub const SUPPORTED_PACK_FORMAT: u32 = 1;
@@ -38,6 +39,13 @@ impl DataPackLoader {
 
         let mut structures = read_json_dir::<StructureDef>(&base_dir.join("structures"))?;
         let mut maps = read_json_dir::<WorldPresetDef>(&base_dir.join("maps"))?;
+        let mut sound_groups =
+            read_optional_json::<Vec<SoundGroupDef>>(&base_dir.join("sound_groups.json"))?
+                .unwrap_or_default();
+        let base_sg_dir = read_json_dir::<SoundGroupDef>(&base_dir.join("sound_groups"))?;
+        if !base_sg_dir.is_empty() {
+            merge_by_key(&mut sound_groups, base_sg_dir, |g| g.resource_id())?;
+        }
         let mut workbench = read_optional_json::<WorkbenchState>(&base_dir.join("workbench.json"))?
             .unwrap_or_default();
 
@@ -100,6 +108,15 @@ impl DataPackLoader {
             if !ov_maps.is_empty() {
                 merge_by_key(&mut maps, ov_maps, |m| m.resource_id())?;
             }
+            if let Some(ov_sg) =
+                read_optional_json::<Vec<SoundGroupDef>>(&overlay.join("sound_groups.json"))?
+            {
+                merge_by_key(&mut sound_groups, ov_sg, |g| g.resource_id())?;
+            }
+            let ov_sg_dir = read_json_dir::<SoundGroupDef>(&overlay.join("sound_groups"))?;
+            if !ov_sg_dir.is_empty() {
+                merge_by_key(&mut sound_groups, ov_sg_dir, |g| g.resource_id())?;
+            }
             if let Some(ov_wb) =
                 read_optional_json::<WorkbenchState>(&overlay.join("workbench.json"))?
             {
@@ -115,6 +132,7 @@ impl DataPackLoader {
             entities,
             structures,
             maps,
+            sound_groups,
             workbench.active_map,
             raw_block_tags,
             raw_item_tags,
@@ -248,6 +266,7 @@ impl ProjectLoader {
         let mut entities: Vec<EntityDef> = Vec::new();
         let mut structures: Vec<StructureDef> = Vec::new();
         let mut maps: Vec<WorldPresetDef> = Vec::new();
+        let mut sound_groups: Vec<SoundGroupDef> = Vec::new();
         let mut containers: HashMap<String, crate::container::ContainerLayoutDef> = HashMap::new();
         let mut graphs: HashMap<String, crate::trigger::TriggerGraphDef> = HashMap::new();
         let mut scripts: HashMap<String, String> = HashMap::new();
@@ -268,6 +287,7 @@ impl ProjectLoader {
                     &mut entities,
                     &mut structures,
                     &mut maps,
+                    &mut sound_groups,
                     &mut containers,
                     &mut graphs,
                     &mut scripts,
@@ -288,6 +308,7 @@ impl ProjectLoader {
             &mut entities,
             &mut structures,
             &mut maps,
+            &mut sound_groups,
             &mut containers,
             &mut graphs,
             &mut scripts,
@@ -371,6 +392,7 @@ impl ProjectLoader {
             entities,
             structures,
             maps,
+            sound_groups,
             manifest.active_map.clone(),
             block_tags,
             item_tags,
@@ -397,6 +419,7 @@ impl ProjectLoader {
         entities: &mut Vec<EntityDef>,
         structures: &mut Vec<StructureDef>,
         maps: &mut Vec<WorldPresetDef>,
+        sound_groups: &mut Vec<SoundGroupDef>,
         containers: &mut HashMap<String, crate::container::ContainerLayoutDef>,
         graphs: &mut HashMap<String, crate::trigger::TriggerGraphDef>,
         scripts: &mut HashMap<String, String>,
@@ -412,6 +435,7 @@ impl ProjectLoader {
         Self::merge_optional_vec(dir.join("entities.json"), entities, |e| &e.key)?;
         Self::merge_optional_vec(dir.join("structures.json"), structures, |s| &s.key)?;
         Self::merge_optional_vec(dir.join("maps.json"), maps, |m| &m.key)?;
+        Self::merge_optional_vec(dir.join("sound_groups.json"), sound_groups, |g| &g.key)?;
 
         Self::merge_per_item_dir(dir.join("blocks"), blocks, |b| &b.key)?;
         Self::merge_per_item_dir(dir.join("items"), items, |i| &i.key)?;
@@ -420,6 +444,7 @@ impl ProjectLoader {
         Self::merge_per_item_dir(dir.join("entities"), entities, |e| &e.key)?;
         Self::merge_per_item_dir(dir.join("structures"), structures, |s| &s.key)?;
         Self::merge_per_item_dir(dir.join("maps"), maps, |m| &m.key)?;
+        Self::merge_per_item_dir(dir.join("sound_groups"), sound_groups, |g| &g.key)?;
 
         for c in
             Self::read_per_item_dir::<crate::container::ContainerLayoutDef>(dir.join("containers"))?

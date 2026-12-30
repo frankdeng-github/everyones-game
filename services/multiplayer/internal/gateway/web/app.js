@@ -162,11 +162,15 @@ async function loadProjects() {
     state.activeProjectId = "";
   }
   sel.value = state.activeProjectId || "";
+  state.audioCatalog.loaded = false;
   hooks.onActiveProjectChanged?.();
+  await loadCatalog();
   hooks.renderSelectedEntity3D?.();
   sel.addEventListener("change", async () => {
     state.activeProjectId = sel.value || "";
+    state.audioCatalog.loaded = false;
     hooks.onActiveProjectChanged?.();
+    await loadCatalog();
     await hooks.renderSelectedEntity3D?.();
     if (el("tab-audio")?.getAttribute("aria-selected") === "true") {
       await loadAudioCatalog();

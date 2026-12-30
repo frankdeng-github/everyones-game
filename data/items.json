@@ -7,8 +7,8 @@
   { "key": "sand", "name": "Sand", "max_stack": 64, "place_block": "sand", "kind": "block" },
   { "key": "coal", "name": "Coal", "max_stack": 64, "place_block": null, "kind": "material" },
   { "key": "camp_beacon", "name": "Camp Beacon", "max_stack": 16, "place_block": "camp_beacon", "kind": "block" },
-  { "key": "wood_sword", "name": "木剑", "max_stack": 1, "place_block": null, "kind": "weapon", "attack_damage": 12.0 },
-  { "key": "stone_sword", "name": "石剑", "max_stack": 1, "place_block": null, "kind": "weapon", "attack_damage": 18.0 },
+  { "key": "wood_sword", "name": "木剑", "max_stack": 1, "place_block": null, "kind": "weapon", "attack_damage": 12.0, "sounds": { "hit": "sword_wood_hit" } },
+  { "key": "stone_sword", "name": "石剑", "max_stack": 1, "place_block": null, "kind": "weapon", "attack_damage": 18.0, "sounds": { "hit": "sword_stone_hit" } },
   { "key": "slime_gel", "name": "史莱姆凝胶", "max_stack": 64, "place_block": null, "kind": "material" },
   { "key": "goblin_fang", "name": "哥布林尖牙", "max_stack": 64, "place_block": null, "kind": "material" }
 ]

@@ -114,6 +114,34 @@ var builtinAudioSpecs = []audioSpecDef{
 		Loop:     true,
 		Prompt:   "peaceful sunlit forest grove breeze and distant gentle leaves rustling, seamless ambient bed",
 	},
+	{ID: "earth_break", Title: "草土 · 破碎", Category: "sfx", Layer: "hybrid", Duration: 0.36, Loop: false, Prompt: "soft grassy turf and damp soil crumble break, natural earth foley"},
+	{ID: "earth_place", Title: "草土 · 放置", Category: "sfx", Layer: "hybrid", Duration: 0.24, Loop: false, Prompt: "compact dirt and grass sod placement thump, dry foley"},
+	{ID: "earth_step", Title: "草土 · 脚步", Category: "sfx", Layer: "hybrid", Duration: 0.18, Loop: false, Prompt: "light boot step on soft meadow grass and soil"},
+	{ID: "stone_break", Title: "岩石 · 破碎", Category: "sfx", Layer: "hybrid", Duration: 0.42, Loop: false, Prompt: "sharp rock fracture and mineral debris clatter, dry stone break foley"},
+	{ID: "stone_place", Title: "岩石 · 放置", Category: "sfx", Layer: "hybrid", Duration: 0.26, Loop: false, Prompt: "heavy solid stone block clack placement, crisp masonry impact"},
+	{ID: "stone_step", Title: "岩石 · 脚步", Category: "sfx", Layer: "transient", Duration: 0.16, Loop: false, Prompt: "crisp boot heel tap on hard stone slab"},
+	{ID: "wood_break", Title: "木质 · 破碎", Category: "sfx", Layer: "hybrid", Duration: 0.38, Loop: false, Prompt: "hollow cedar timber split and dry wood crack, warm woody foley"},
+	{ID: "wood_place", Title: "木质 · 放置", Category: "sfx", Layer: "transient", Duration: 0.24, Loop: false, Prompt: "warm hollow wooden plank knock placement, crisp carpentry thud"},
+	{ID: "wood_step", Title: "木质 · 脚步", Category: "sfx", Layer: "transient", Duration: 0.16, Loop: false, Prompt: "hollow wooden floorboard footstep knock"},
+	{ID: "sand_break", Title: "沙砾 · 破碎", Category: "sfx", Layer: "hybrid", Duration: 0.34, Loop: false, Prompt: "dry fine sand digging and granular pour, soft beach foley"},
+	{ID: "sand_place", Title: "沙砾 · 放置", Category: "sfx", Layer: "hybrid", Duration: 0.22, Loop: false, Prompt: "soft dry sand block pat and grain settle"},
+	{ID: "sand_step", Title: "沙砾 · 脚步", Category: "sfx", Layer: "hybrid", Duration: 0.18, Loop: false, Prompt: "soft dry beach sand footstep grain crunch"},
+	{ID: "foliage_break", Title: "枝叶 · 破碎", Category: "sfx", Layer: "hybrid", Duration: 0.34, Loop: false, Prompt: "crisp leafy twig snap and foliage rustle"},
+	{ID: "foliage_place", Title: "枝叶 · 放置", Category: "sfx", Layer: "hybrid", Duration: 0.24, Loop: false, Prompt: "soft leafy hedge placement rustle"},
+	{ID: "foliage_step", Title: "枝叶 · 脚步", Category: "sfx", Layer: "hybrid", Duration: 0.18, Loop: false, Prompt: "light step brushing through dry leaves and brush"},
+	{ID: "water_splash", Title: "水体 · 水花", Category: "sfx", Layer: "hybrid", Duration: 0.42, Loop: false, Prompt: "clear spring water splash and gentle bubbles"},
+	{ID: "water_step", Title: "水体 · 涉水脚步", Category: "sfx", Layer: "hybrid", Duration: 0.24, Loop: false, Prompt: "shallow stream wading footstep splash"},
+	{ID: "beacon_chime", Title: "营地信标共鸣", Category: "sfx", Layer: "transient", Duration: 0.65, Loop: false, Prompt: "warm sunlit amber camp beacon harmonic chime resonance"},
+	{ID: "smelter_open", Title: "熔炉开启炉火", Category: "sfx", Layer: "hybrid", Duration: 0.42, Loop: false, Prompt: "cast iron furnace latch clink with warm hearth ember puff"},
+	{ID: "sword_wood_hit", Title: "木剑挥击命中", Category: "sfx", Layer: "transient", Duration: 0.28, Loop: false, Prompt: "brisk wooden practice sword whoosh and hollow timber whack"},
+	{ID: "sword_stone_hit", Title: "石剑重斩命中", Category: "sfx", Layer: "hybrid", Duration: 0.34, Loop: false, Prompt: "heavy stone blade slash and crisp flint impact strike"},
+	{ID: "player_hurt", Title: "主角受击", Category: "sfx", Layer: "transient", Duration: 0.24, Loop: false, Prompt: "short punchy body hit impact thud"},
+	{ID: "slime_hurt", Title: "史莱姆 · 受击", Category: "sfx", Layer: "transient", Duration: 0.30, Loop: false, Prompt: "squishy gelatinous slime bounce and bubble pop"},
+	{ID: "slime_attack", Title: "史莱姆 · 攻击", Category: "sfx", Layer: "transient", Duration: 0.28, Loop: false, Prompt: "wet elastic slime spring lunge boing"},
+	{ID: "goblin_hurt", Title: "哥布林 · 受击", Category: "sfx", Layer: "hybrid", Duration: 0.28, Loop: false, Prompt: "short sharp goblin flinch impact and leather rattle"},
+	{ID: "goblin_attack", Title: "哥布林 · 攻击", Category: "sfx", Layer: "hybrid", Duration: 0.26, Loop: false, Prompt: "fast feral dagger swipe and sharp snap"},
+	{ID: "golem_hurt", Title: "石魔 · 受击", Category: "sfx", Layer: "hybrid", Duration: 0.45, Loop: false, Prompt: "deep resonant stone golem boulder impact and rock chip"},
+	{ID: "golem_attack", Title: "石魔 · 攻击", Category: "sfx", Layer: "hybrid", Duration: 0.50, Loop: false, Prompt: "massive stone golem fist ground slam rumble"},
 }
 
 func configuredMirliURL() string {
@@ -421,6 +449,13 @@ func (s *Service) handleAudioCatalog(w http.ResponseWriter, r *http.Request) {
 		addManifestKeys(projManifest)
 	}
 
+	projPathForBindings := ""
+	if !isRepo {
+		projPathForBindings = targetRoot
+	}
+	soundGroups := s.loadMergedSoundGroups(projPathForBindings)
+	reverseBindings := s.computeAudioReverseBindings(projPathForBindings, soundGroups)
+
 	items := make([]map[string]any, 0, len(order))
 	presentCount := 0
 	missingCount := 0
@@ -506,6 +541,7 @@ func (s *Service) handleAudioCatalog(w http.ResponseWriter, r *http.Request) {
 			"peak_db":      chosenEntry.PeakDB,
 			"rms_db":       chosenEntry.RmsDB,
 			"model":        chosenEntry.Model,
+			"bound_to":     reverseBindings[id],
 		}
 		items = append(items, item)
 	}
@@ -519,6 +555,7 @@ func (s *Service) handleAudioCatalog(w http.ResponseWriter, r *http.Request) {
 		"default_model": defaultMirliModel,
 		"ffmpeg":        ffmpegErr == nil,
 		"godot_bridge":  probeGodotBridge(),
+		"sound_groups":  soundGroups,
 		"total":         len(items),
 		"present_count": presentCount,
 		"missing_count": missingCount,
@@ -907,4 +944,485 @@ func (s *Service) handleAudioUpload(w http.ResponseWriter, r *http.Request) {
 		"source":   "uploaded",
 		"bytes":    len(data),
 	})
+}
+
+type soundGroupRecord struct {
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	Break    string `json:"break,omitempty"`
+	Place    string `json:"place,omitempty"`
+	Step     string `json:"step,omitempty"`
+	Interact string `json:"interact,omitempty"`
+}
+
+func shortResourceKey(raw string) string {
+	s := strings.TrimSpace(raw)
+	if idx := strings.IndexByte(s, ':'); idx >= 0 && idx+1 < len(s) {
+		return s[idx+1:]
+	}
+	return s
+}
+
+func mergeProjectBlocksOverlay(base []workbenchBlock, projPath string) []workbenchBlock {
+	out := make([]workbenchBlock, len(base))
+	copy(out, base)
+	idxByKey := make(map[string]int, len(out))
+	for i, b := range out {
+		idxByKey[shortResourceKey(b.Key)] = i
+	}
+	applyOne := func(b workbenchBlock) {
+		k := shortResourceKey(b.Key)
+		if k == "" {
+			return
+		}
+		if idx, ok := idxByKey[k]; ok {
+			b.ID = out[idx].ID
+			out[idx] = b
+		} else {
+			b.ID = len(out)
+			idxByKey[k] = len(out)
+			out = append(out, b)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(projPath, "blocks.json")); err == nil {
+		var arr []workbenchBlock
+		if json.Unmarshal(raw, &arr) == nil {
+			for _, b := range arr {
+				applyOne(b)
+			}
+		}
+	}
+	for _, item := range readOptionalJSONDir(filepath.Join(projPath, "blocks")) {
+		if raw, err := json.Marshal(item); err == nil {
+			var b workbenchBlock
+			if json.Unmarshal(raw, &b) == nil {
+				applyOne(b)
+			}
+		}
+	}
+	return out
+}
+
+func mergeProjectRecordsOverlay(base []any, projPath, kindPlural string) []any {
+	out := make([]any, 0, len(base)+4)
+	idxByKey := make(map[string]int, len(base)+4)
+	for _, item := range base {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		cp := make(map[string]any, len(m))
+		for k, v := range m {
+			cp[k] = v
+		}
+		key := shortResourceKey(anyString(cp["key"]))
+		if key != "" {
+			idxByKey[key] = len(out)
+		}
+		out = append(out, cp)
+	}
+	applyMap := func(m map[string]any) {
+		key := shortResourceKey(anyString(m["key"]))
+		if key == "" {
+			return
+		}
+		if idx, ok := idxByKey[key]; ok {
+			out[idx] = m
+		} else {
+			idxByKey[key] = len(out)
+			out = append(out, m)
+		}
+	}
+	for _, item := range readOptionalJSONArray(filepath.Join(projPath, kindPlural+".json")) {
+		if m, ok := item.(map[string]any); ok {
+			applyMap(m)
+		}
+	}
+	for _, item := range readOptionalJSONDir(filepath.Join(projPath, kindPlural)) {
+		if m, ok := item.(map[string]any); ok {
+			applyMap(m)
+		}
+	}
+	return out
+}
+
+func (s *Service) loadMergedSoundGroups(projPath string) []soundGroupRecord {
+	out := make([]soundGroupRecord, 0, 8)
+	idxByKey := make(map[string]int, 8)
+	apply := func(rec soundGroupRecord) {
+		k := shortResourceKey(rec.Key)
+		if k == "" {
+			return
+		}
+		rec.Key = k
+		if strings.TrimSpace(rec.Name) == "" {
+			rec.Name = k
+		}
+		if idx, ok := idxByKey[k]; ok {
+			out[idx] = rec
+		} else {
+			idxByKey[k] = len(out)
+			out = append(out, rec)
+		}
+	}
+	loadFromRoot := func(dir string) {
+		if dir == "" {
+			return
+		}
+		if raw, err := os.ReadFile(filepath.Join(dir, "sound_groups.json")); err == nil {
+			var arr []soundGroupRecord
+			if json.Unmarshal(raw, &arr) == nil {
+				for _, r := range arr {
+					apply(r)
+				}
+			}
+		}
+		for _, item := range readOptionalJSONDir(filepath.Join(dir, "sound_groups")) {
+			if raw, err := json.Marshal(item); err == nil {
+				var r soundGroupRecord
+				if json.Unmarshal(raw, &r) == nil {
+					apply(r)
+				}
+			}
+		}
+	}
+	loadFromRoot(filepath.Join(s.root, "data"))
+	if projPath != "" {
+		loadFromRoot(projPath)
+	}
+	return out
+}
+
+func (s *Service) computeAudioReverseBindings(projPath string, groups []soundGroupRecord) map[string][]string {
+	out := make(map[string][]string)
+	addRef := func(cue, label string) {
+		c := strings.TrimSpace(cue)
+		if c == "" {
+			return
+		}
+		for _, existing := range out[c] {
+			if existing == label {
+				return
+			}
+		}
+		out[c] = append(out[c], label)
+	}
+
+	var baseBlocks []workbenchBlock
+	if raw, err := os.ReadFile(filepath.Join(s.root, "data", "blocks.json")); err == nil {
+		_ = json.Unmarshal(raw, &baseBlocks)
+	}
+	blocks := baseBlocks
+	if projPath != "" {
+		blocks = mergeProjectBlocksOverlay(baseBlocks, projPath)
+	}
+	items := readOptionalJSONArray(filepath.Join(s.root, "data", "items.json"))
+	entities := readOptionalJSONArray(filepath.Join(s.root, "data", "entities.json"))
+	if projPath != "" {
+		items = mergeProjectRecordsOverlay(items, projPath, "items")
+		entities = mergeProjectRecordsOverlay(entities, projPath, "entities")
+	}
+
+	blocksByGroup := make(map[string][]string)
+	for _, b := range blocks {
+		if b.Key == "air" {
+			continue
+		}
+		disp := b.Name
+		if disp == "" {
+			disp = b.Key
+		}
+		if sg := shortResourceKey(b.SoundGroup); sg != "" {
+			blocksByGroup[sg] = append(blocksByGroup[sg], disp)
+		}
+		actionLabels := [][2]string{
+			{"break", "破碎"},
+			{"place", "放置"},
+			{"step", "脚步"},
+			{"interact", "交互"},
+		}
+		for _, pair := range actionLabels {
+			if cue := strings.TrimSpace(b.Sounds[pair[0]]); cue != "" {
+				addRef(cue, fmt.Sprintf("方块覆盖: %s · %s", disp, pair[1]))
+			}
+		}
+	}
+
+	for _, g := range groups {
+		memberHint := ""
+		if members := blocksByGroup[g.Key]; len(members) > 0 {
+			if len(members) <= 3 {
+				memberHint = " (" + strings.Join(members, "、") + ")"
+			} else {
+				memberHint = fmt.Sprintf(" (%s 等%d种)", strings.Join(members[:2], "、"), len(members))
+			}
+		}
+		addRef(g.Break, fmt.Sprintf("材质组[%s] · 破碎%s", g.Name, memberHint))
+		addRef(g.Place, fmt.Sprintf("材质组[%s] · 放置%s", g.Name, memberHint))
+		addRef(g.Step, fmt.Sprintf("材质组[%s] · 脚步%s", g.Name, memberHint))
+		addRef(g.Interact, fmt.Sprintf("材质组[%s] · 交互%s", g.Name, memberHint))
+	}
+
+	for _, rawIt := range items {
+		m, ok := rawIt.(map[string]any)
+		if !ok {
+			continue
+		}
+		disp := strings.TrimSpace(anyString(m["name"]))
+		if disp == "" {
+			disp = anyString(m["key"])
+		}
+		soundsMap, _ := m["sounds"].(map[string]any)
+		if soundsMap == nil {
+			continue
+		}
+		for _, pair := range [][2]string{{"use", "使用"}, {"hit", "命中"}, {"place", "放置"}} {
+			if cue := strings.TrimSpace(anyString(soundsMap[pair[0]])); cue != "" {
+				addRef(cue, fmt.Sprintf("物品: %s · %s", disp, pair[1]))
+			}
+		}
+	}
+
+	for _, rawEnt := range entities {
+		m, ok := rawEnt.(map[string]any)
+		if !ok {
+			continue
+		}
+		disp := strings.TrimSpace(anyString(m["name"]))
+		if disp == "" {
+			disp = anyString(m["key"])
+		}
+		soundsMap, _ := m["sounds"].(map[string]any)
+		if soundsMap == nil {
+			continue
+		}
+		for _, pair := range [][2]string{{"hurt", "受击"}, {"attack", "攻击"}, {"interact", "对话"}} {
+			if cue := strings.TrimSpace(anyString(soundsMap[pair[0]])); cue != "" {
+				addRef(cue, fmt.Sprintf("生物: %s · %s", disp, pair[1]))
+			}
+		}
+	}
+	return out
+}
+
+func cleanSoundOverridesMap(raw map[string]string, allowed []string) map[string]string {
+	if len(raw) == 0 {
+		return nil
+	}
+	allowSet := make(map[string]struct{}, len(allowed))
+	for _, k := range allowed {
+		allowSet[k] = struct{}{}
+	}
+	out := make(map[string]string)
+	for k, v := range raw {
+		if _, ok := allowSet[k]; !ok {
+			continue
+		}
+		val := strings.TrimSpace(v)
+		if val == "" {
+			continue
+		}
+		if validAudioCueIDRe.MatchString(val) {
+			out[k] = val
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (s *Service) handlePutSoundGroup(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.PathValue("key"))
+	if !validSlugRe.MatchString(key) {
+		writeError(w, http.StatusBadRequest, "invalid_sound_group_key", "sound group key must match ^[a-z0-9_]+$")
+		return
+	}
+	var req struct {
+		ProjectID string `json:"project_id"`
+		Name      string `json:"name"`
+		Break     string `json:"break"`
+		Place     string `json:"place"`
+		Step      string `json:"step"`
+		Interact  string `json:"interact"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = key
+	}
+	for _, cue := range []string{req.Break, req.Place, req.Step, req.Interact} {
+		c := strings.TrimSpace(cue)
+		if c != "" && !validAudioCueIDRe.MatchString(c) {
+			writeError(w, http.StatusBadRequest, "invalid_cue_id", "cue ID must match ^[a-z0-9_]+$")
+			return
+		}
+	}
+	pid := strings.TrimSpace(req.ProjectID)
+	if pid == "" {
+		pid = strings.TrimSpace(r.URL.Query().Get("project_id"))
+	}
+	targetRoot, isRepo, ok := s.resolvePromptTargetRoot(w, r, pid, true)
+	if !ok {
+		return
+	}
+	rec := soundGroupRecord{
+		Key:      key,
+		Name:     name,
+		Break:    strings.TrimSpace(req.Break),
+		Place:    strings.TrimSpace(req.Place),
+		Step:     strings.TrimSpace(req.Step),
+		Interact: strings.TrimSpace(req.Interact),
+	}
+	if !isRepo {
+		target := filepath.Join(targetRoot, "sound_groups", key+".json")
+		if err := writeAtomicJSON(target, rec); err != nil {
+			writeError(w, http.StatusInternalServerError, "write_sound_group_failed", err.Error())
+			return
+		}
+	} else {
+		groups := s.loadMergedSoundGroups("")
+		updated := false
+		for i := range groups {
+			if groups[i].Key == key {
+				groups[i] = rec
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			groups = append(groups, rec)
+		}
+		if err := writeAtomicJSON(filepath.Join(s.root, "data", "sound_groups.json"), groups); err != nil {
+			writeError(w, http.StatusInternalServerError, "write_sound_groups_failed", err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sound_group": rec})
+}
+
+func (s *Service) handlePutAudioBinding(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ProjectID  string            `json:"project_id"`
+		TargetKind string            `json:"target_kind"`
+		Key        string            `json:"key"`
+		SoundGroup string            `json:"sound_group"`
+		Sounds     map[string]string `json:"sounds"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	kind := strings.TrimSpace(req.TargetKind)
+	key := shortResourceKey(req.Key)
+	if !validSlugRe.MatchString(key) {
+		writeError(w, http.StatusBadRequest, "invalid_key", "key must match ^[a-z0-9_]+$")
+		return
+	}
+	sg := strings.TrimSpace(req.SoundGroup)
+	if sg != "" && !validSlugRe.MatchString(sg) {
+		writeError(w, http.StatusBadRequest, "invalid_sound_group", "sound_group must match ^[a-z0-9_]+$")
+		return
+	}
+	targetRoot, isRepo, ok := s.resolvePromptTargetRoot(w, r, req.ProjectID, true)
+	if !ok {
+		return
+	}
+
+	switch kind {
+	case "block":
+		var baseBlocks []workbenchBlock
+		raw, err := os.ReadFile(filepath.Join(s.root, "data", "blocks.json"))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "read_blocks_failed", err.Error())
+			return
+		}
+		if err := json.Unmarshal(raw, &baseBlocks); err != nil {
+			writeError(w, http.StatusInternalServerError, "parse_blocks_failed", err.Error())
+			return
+		}
+		merged := baseBlocks
+		if !isRepo {
+			merged = mergeProjectBlocksOverlay(baseBlocks, targetRoot)
+		}
+		foundIdx := -1
+		for i := range merged {
+			if shortResourceKey(merged[i].Key) == key {
+				foundIdx = i
+				break
+			}
+		}
+		if foundIdx < 0 {
+			writeError(w, http.StatusNotFound, "block_not_found", "unknown block: "+key)
+			return
+		}
+		merged[foundIdx].SoundGroup = sg
+		merged[foundIdx].Sounds = cleanSoundOverridesMap(req.Sounds, []string{"break", "place", "step", "interact"})
+		if !isRepo {
+			blk := merged[foundIdx]
+			blk.ID = 0
+			if err := writeAtomicJSON(filepath.Join(targetRoot, "blocks", key+".json"), blk); err != nil {
+				writeError(w, http.StatusInternalServerError, "write_block_overlay_failed", err.Error())
+				return
+			}
+		} else {
+			if err := writeAtomicJSON(filepath.Join(s.root, "data", "blocks.json"), merged); err != nil {
+				writeError(w, http.StatusInternalServerError, "write_blocks_failed", err.Error())
+				return
+			}
+		}
+
+	case "item", "entity":
+		plural := "items"
+		allowed := []string{"use", "hit", "place"}
+		if kind == "entity" {
+			plural = "entities"
+			allowed = []string{"hurt", "attack", "interact"}
+		}
+		baseList := readOptionalJSONArray(filepath.Join(s.root, "data", plural+".json"))
+		merged := baseList
+		if !isRepo {
+			merged = mergeProjectRecordsOverlay(baseList, targetRoot, plural)
+		}
+		foundIdx := -1
+		var foundMap map[string]any
+		for i, rawRec := range merged {
+			m, ok := rawRec.(map[string]any)
+			if ok && shortResourceKey(anyString(m["key"])) == key {
+				foundIdx = i
+				foundMap = m
+				break
+			}
+		}
+		if foundIdx < 0 || foundMap == nil {
+			writeError(w, http.StatusNotFound, kind+"_not_found", "unknown "+kind+": "+key)
+			return
+		}
+		cleaned := cleanSoundOverridesMap(req.Sounds, allowed)
+		if len(cleaned) == 0 {
+			delete(foundMap, "sounds")
+		} else {
+			foundMap["sounds"] = cleaned
+		}
+		if !isRepo {
+			if err := writeAtomicJSON(filepath.Join(targetRoot, plural, key+".json"), foundMap); err != nil {
+				writeError(w, http.StatusInternalServerError, "write_overlay_failed", err.Error())
+				return
+			}
+		} else {
+			if err := writeAtomicJSON(filepath.Join(s.root, "data", plural+".json"), merged); err != nil {
+				writeError(w, http.StatusInternalServerError, "write_data_failed", err.Error())
+				return
+			}
+		}
+
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_target_kind", "target_kind must be block, item, or entity")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "target_kind": kind, "key": key})
 }

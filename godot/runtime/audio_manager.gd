@@ -15,6 +15,10 @@ var _current_ambient_cue: String = ""
 var _current_ambient_base_db: float = -12.0
 var _cues: Dictionary = {} # cue_name -> AudioStream
 var _categories: Dictionary = {} # cue_name -> String
+var _sound_groups: Dictionary = {} # group_key -> Dictionary
+var _block_bindings: Dictionary = {} # block_key -> Dictionary
+var _item_bindings: Dictionary = {} # item_key -> Dictionary
+var _entity_bindings: Dictionary = {} # entity_key -> Dictionary
 var _players_2d: Array[AudioStreamPlayer] = []
 var _players_3d: Array[AudioStreamPlayer3D] = []
 var _ambient_player: AudioStreamPlayer
@@ -121,7 +125,174 @@ func reload_audio(project_dir: String = "") -> int:
 		_cues[base_name] = rand
 		_categories[base_name] = str(items[0]["cat"])
 
+	_reload_sound_bindings()
 	return _cues.size()
+
+static func _short_key(raw_key: String) -> String:
+	var trimmed := raw_key.strip_edges()
+	var colon := trimmed.find(":")
+	if colon >= 0 and colon + 1 < trimmed.length():
+		return trimmed.substr(colon + 1)
+	return trimmed
+
+func _read_json_value(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return null
+	return JSON.parse_string(f.get_as_text())
+
+func _merge_records_from_path(path: String, out_map: Dictionary) -> void:
+	var parsed: Variant = _read_json_value(path)
+	if typeof(parsed) == TYPE_ARRAY:
+		var arr: Array = parsed
+		for rec in arr:
+			if typeof(rec) == TYPE_DICTIONARY:
+				var d: Dictionary = rec
+				var k := _short_key(str(d.get("key", "")))
+				if not k.is_empty():
+					out_map[k] = d
+	elif typeof(parsed) == TYPE_DICTIONARY:
+		var d2: Dictionary = parsed
+		var k2 := _short_key(str(d2.get("key", "")))
+		if not k2.is_empty():
+			out_map[k2] = d2
+
+func _merge_records_from_dir(dir_path: String, out_map: Dictionary) -> void:
+	var abs_dir := ProjectSettings.globalize_path(dir_path)
+	var dir := DirAccess.open(abs_dir)
+	if dir == null:
+		return
+	var files: PackedStringArray = PackedStringArray()
+	dir.list_dir_begin()
+	var fname := dir.get_next()
+	while fname != "":
+		if not dir.current_is_dir() and fname.ends_with(".json"):
+			files.append(fname)
+		fname = dir.get_next()
+	dir.list_dir_end()
+	files.sort()
+	for fn in files:
+		_merge_records_from_path(abs_dir.path_join(fn), out_map)
+
+func _reload_sound_bindings() -> void:
+	_sound_groups.clear()
+	_block_bindings.clear()
+	_item_bindings.clear()
+	_entity_bindings.clear()
+
+	var base_data := ProjectSettings.globalize_path("res://../data")
+	_merge_records_from_path(base_data.path_join("sound_groups.json"), _sound_groups)
+	_merge_records_from_dir(base_data.path_join("sound_groups"), _sound_groups)
+	_merge_records_from_path(base_data.path_join("blocks.json"), _block_bindings)
+	_merge_records_from_dir(base_data.path_join("blocks"), _block_bindings)
+	_merge_records_from_path(base_data.path_join("items.json"), _item_bindings)
+	_merge_records_from_dir(base_data.path_join("items"), _item_bindings)
+	_merge_records_from_path(base_data.path_join("entities.json"), _entity_bindings)
+	_merge_records_from_dir(base_data.path_join("entities"), _entity_bindings)
+
+	if not _project_dir.is_empty():
+		var proj := ProjectSettings.globalize_path(_project_dir)
+		_merge_records_from_path(proj.path_join("sound_groups.json"), _sound_groups)
+		_merge_records_from_dir(proj.path_join("sound_groups"), _sound_groups)
+		_merge_records_from_path(proj.path_join("blocks.json"), _block_bindings)
+		_merge_records_from_dir(proj.path_join("blocks"), _block_bindings)
+		_merge_records_from_path(proj.path_join("items.json"), _item_bindings)
+		_merge_records_from_dir(proj.path_join("items"), _item_bindings)
+		_merge_records_from_path(proj.path_join("entities.json"), _entity_bindings)
+		_merge_records_from_dir(proj.path_join("entities"), _entity_bindings)
+
+	# Normalize BlockComponent::Sounds if present in components[]
+	for bk in _block_bindings.keys():
+		var rec: Dictionary = _block_bindings[bk]
+		var comps: Variant = rec.get("components", null)
+		if typeof(comps) == TYPE_ARRAY:
+			var arr: Array = comps
+			for comp in arr:
+				if typeof(comp) == TYPE_DICTIONARY and str(comp.get("type", "")) == "sounds":
+					if not rec.has("sound_group") and comp.has("group"):
+						rec["sound_group"] = comp.get("group")
+					if not rec.has("sounds") and comp.has("overrides"):
+						rec["sounds"] = comp.get("overrides")
+
+func resolve_block_cue(block_key: String, action: String) -> String:
+	var bk := _short_key(block_key)
+	if not bk.is_empty() and _block_bindings.has(bk):
+		var rec: Dictionary = _block_bindings[bk]
+		var ov: Variant = rec.get("sounds", null)
+		if typeof(ov) == TYPE_DICTIONARY:
+			var ov_cue := str((ov as Dictionary).get(action, "")).strip_edges()
+			if not ov_cue.is_empty() and _cues.has(ov_cue):
+				return ov_cue
+		var sg_key := _short_key(str(rec.get("sound_group", "")))
+		if not sg_key.is_empty() and _sound_groups.has(sg_key):
+			var sg: Dictionary = _sound_groups[sg_key]
+			var sg_cue := str(sg.get(action, "")).strip_edges()
+			if not sg_cue.is_empty() and _cues.has(sg_cue):
+				return sg_cue
+	if action == "place":
+		return "block_place"
+	if action == "step":
+		return "player_footstep"
+	if action == "interact":
+		return "interact_chime"
+	return "block_break"
+
+func resolve_item_cue(item_key: String, action: String) -> String:
+	var ik := _short_key(item_key)
+	if not ik.is_empty() and _item_bindings.has(ik):
+		var rec: Dictionary = _item_bindings[ik]
+		var ov: Variant = rec.get("sounds", null)
+		if typeof(ov) == TYPE_DICTIONARY:
+			var ov_cue := str((ov as Dictionary).get(action, "")).strip_edges()
+			if not ov_cue.is_empty() and _cues.has(ov_cue):
+				return ov_cue
+		if action == "place":
+			var pb_val: Variant = rec.get("place_block", null)
+			var pb := _short_key(str(pb_val)) if typeof(pb_val) == TYPE_STRING else ""
+			if not pb.is_empty():
+				return resolve_block_cue(pb, "place")
+	elif action == "place" and not ik.is_empty():
+		return resolve_block_cue(ik, "place")
+	if action == "place":
+		return "block_place"
+	if action == "hit":
+		return "combat_hit"
+	return "ui_click"
+
+func resolve_entity_cue(entity_key: String, action: String) -> String:
+	var ek := _short_key(entity_key)
+	if not ek.is_empty() and _entity_bindings.has(ek):
+		var rec: Dictionary = _entity_bindings[ek]
+		var ov: Variant = rec.get("sounds", null)
+		if typeof(ov) == TYPE_DICTIONARY:
+			var ov_cue := str((ov as Dictionary).get(action, "")).strip_edges()
+			if not ov_cue.is_empty() and _cues.has(ov_cue):
+				return ov_cue
+	if action == "interact":
+		return "interact_chime"
+	if action == "hurt" and ek == "player" and _cues.has("player_hurt"):
+		return "player_hurt"
+	return "combat_hit"
+
+func play_block_sfx(block_key: String, action: String, volume_db: float = 0.0) -> bool:
+	return play_sfx(resolve_block_cue(block_key, action), volume_db)
+
+func play_block_sfx_3d(block_key: String, action: String, world_pos: Vector3, volume_db: float = 0.0) -> bool:
+	return play_sfx_3d(resolve_block_cue(block_key, action), world_pos, volume_db)
+
+func play_item_sfx(item_key: String, action: String, volume_db: float = 0.0) -> bool:
+	return play_sfx(resolve_item_cue(item_key, action), volume_db)
+
+func play_item_sfx_3d(item_key: String, action: String, world_pos: Vector3, volume_db: float = 0.0) -> bool:
+	return play_sfx_3d(resolve_item_cue(item_key, action), world_pos, volume_db)
+
+func play_entity_sfx(entity_key: String, action: String, volume_db: float = 0.0) -> bool:
+	return play_sfx(resolve_entity_cue(entity_key, action), volume_db)
+
+func play_entity_sfx_3d(entity_key: String, action: String, world_pos: Vector3, volume_db: float = 0.0) -> bool:
+	return play_sfx_3d(resolve_entity_cue(entity_key, action), world_pos, volume_db)
 
 func _strip_variant_suffix(cue_name: String) -> String:
 	var idx := cue_name.rfind("_")

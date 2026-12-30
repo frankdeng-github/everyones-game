@@ -198,6 +198,17 @@
       "prompt": "peaceful sunlit forest grove breeze and distant gentle leaves rustling, seamless ambient bed"
     },
     {
+      "name": "beacon_chime",
+      "path": "assets/audio/beacon_chime.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.65,
+      "peak_db": -1.5,
+      "rms_db": -15.83
+    },
+    {
       "name": "block_break",
       "path": "assets/audio/block_break.ogg",
       "format": "ogg",
@@ -237,6 +248,116 @@
       "prompt": "punchy melee sword impact hit on stone golem, crisp attack, short tail"
     },
     {
+      "name": "earth_break",
+      "path": "assets/audio/earth_break.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.36,
+      "peak_db": -1.5,
+      "rms_db": -19.48
+    },
+    {
+      "name": "earth_place",
+      "path": "assets/audio/earth_place.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.24,
+      "peak_db": -1.5,
+      "rms_db": -18.31
+    },
+    {
+      "name": "earth_step",
+      "path": "assets/audio/earth_step.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.18,
+      "peak_db": -1.5,
+      "rms_db": -17.14
+    },
+    {
+      "name": "foliage_break",
+      "path": "assets/audio/foliage_break.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.34,
+      "peak_db": -1.5,
+      "rms_db": -21.15
+    },
+    {
+      "name": "foliage_place",
+      "path": "assets/audio/foliage_place.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.24,
+      "peak_db": -1.5,
+      "rms_db": -19.15
+    },
+    {
+      "name": "foliage_step",
+      "path": "assets/audio/foliage_step.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.18,
+      "peak_db": -1.5,
+      "rms_db": -17.87
+    },
+    {
+      "name": "goblin_attack",
+      "path": "assets/audio/goblin_attack.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.26,
+      "peak_db": -1.5,
+      "rms_db": -16.25
+    },
+    {
+      "name": "goblin_hurt",
+      "path": "assets/audio/goblin_hurt.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.28,
+      "peak_db": -1.5,
+      "rms_db": -15.25
+    },
+    {
+      "name": "golem_attack",
+      "path": "assets/audio/golem_attack.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.5,
+      "peak_db": -1.5,
+      "rms_db": -13.96
+    },
+    {
+      "name": "golem_hurt",
+      "path": "assets/audio/golem_hurt.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.45,
+      "peak_db": -1.5,
+      "rms_db": -13.44
+    },
+    {
       "name": "interact_chime",
       "path": "assets/audio/interact_chime.ogg",
       "format": "ogg",
@@ -263,6 +384,17 @@
       "prompt": "single soft grass and dirt footstep crunch, short dry foley"
     },
     {
+      "name": "player_hurt",
+      "path": "assets/audio/player_hurt.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.24,
+      "peak_db": -1.5,
+      "rms_db": -14.66
+    },
+    {
       "name": "player_jump",
       "path": "assets/audio/player_jump.ogg",
       "format": "ogg",
@@ -274,6 +406,127 @@
       "rms_db": -8.01
     },
     {
+      "name": "sand_break",
+      "path": "assets/audio/sand_break.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.34,
+      "peak_db": -1.5,
+      "rms_db": -17.33
+    },
+    {
+      "name": "sand_place",
+      "path": "assets/audio/sand_place.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.22,
+      "peak_db": -1.5,
+      "rms_db": -17.54
+    },
+    {
+      "name": "sand_step",
+      "path": "assets/audio/sand_step.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.18,
+      "peak_db": -1.5,
+      "rms_db": -16.34
+    },
+    {
+      "name": "slime_attack",
+      "path": "assets/audio/slime_attack.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.28,
+      "peak_db": -1.5,
+      "rms_db": -10.45
+    },
+    {
+      "name": "slime_hurt",
+      "path": "assets/audio/slime_hurt.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.3,
+      "peak_db": -1.5,
+      "rms_db": -10.9
+    },
+    {
+      "name": "smelter_open",
+      "path": "assets/audio/smelter_open.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.42,
+      "peak_db": -1.5,
+      "rms_db": -21.16
+    },
+    {
+      "name": "stone_break",
+      "path": "assets/audio/stone_break.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.42,
+      "peak_db": -1.5,
+      "rms_db": -19.32
+    },
+    {
+      "name": "stone_place",
+      "path": "assets/audio/stone_place.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.26,
+      "peak_db": -1.5,
+      "rms_db": -19.94
+    },
+    {
+      "name": "stone_step",
+      "path": "assets/audio/stone_step.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.16,
+      "peak_db": -1.5,
+      "rms_db": -19.14
+    },
+    {
+      "name": "sword_stone_hit",
+      "path": "assets/audio/sword_stone_hit.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.34,
+      "peak_db": -1.5,
+      "rms_db": -17.51
+    },
+    {
+      "name": "sword_wood_hit",
+      "path": "assets/audio/sword_wood_hit.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.28,
+      "peak_db": -1.5,
+      "rms_db": -17.06
+    },
+    {
       "name": "ui_click",
       "path": "assets/audio/ui_click.ogg",
       "format": "ogg",
@@ -283,6 +536,61 @@
       "duration_sec": 0.12,
       "peak_db": -1.5,
       "rms_db": -18.18
+    },
+    {
+      "name": "water_splash",
+      "path": "assets/audio/water_splash.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.42,
+      "peak_db": -1.5,
+      "rms_db": -20.42
+    },
+    {
+      "name": "water_step",
+      "path": "assets/audio/water_step.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.24,
+      "peak_db": -1.5,
+      "rms_db": -16.37
+    },
+    {
+      "name": "wood_break",
+      "path": "assets/audio/wood_break.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.38,
+      "peak_db": -1.5,
+      "rms_db": -16.41
+    },
+    {
+      "name": "wood_place",
+      "path": "assets/audio/wood_place.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.24,
+      "peak_db": -1.5,
+      "rms_db": -17.6
+    },
+    {
+      "name": "wood_step",
+      "path": "assets/audio/wood_step.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "procedural_sfx",
+      "duration_sec": 0.16,
+      "peak_db": -1.5,
+      "rms_db": -17.19
     }
   ],
   "models": [

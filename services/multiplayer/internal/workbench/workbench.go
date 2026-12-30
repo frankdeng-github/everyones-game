@@ -41,6 +41,9 @@ type workbenchBlock struct {
 	LightEmission int               `json:"light_emission"`
 	Textures      map[string]string `json:"textures"`
 	DropItem      *string           `json:"drop_item"`
+	SoundGroup    string            `json:"sound_group,omitempty"`
+	Sounds        map[string]string `json:"sounds,omitempty"`
+	Components    []any             `json:"components,omitempty"`
 }
 
 type workbenchRecipeIO struct {
@@ -103,6 +106,8 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/workbench/audio/generate", s.handleAudioGenerate)
 	mux.HandleFunc("POST /api/v1/workbench/audio/generate-starter", s.handleAudioGenerateStarter)
 	mux.HandleFunc("POST /api/v1/workbench/audio/upload/{name}", s.handleAudioUpload)
+	mux.HandleFunc("PUT /api/v1/workbench/sound-groups/{key}", s.handlePutSoundGroup)
+	mux.HandleFunc("PUT /api/v1/workbench/audio/bindings", s.handlePutAudioBinding)
 	mux.HandleFunc("GET /api/v1/workbench/godot/status", s.handleGodotStatus)
 	mux.HandleFunc("POST /api/v1/workbench/godot/reimport", s.handleGodotReimport)
 	mux.HandleFunc("POST /api/v1/workbench/map-preview", s.handleMapPreview)
@@ -267,8 +272,20 @@ func (s *Service) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 	items := readOptionalJSONArray(filepath.Join(s.root, "data", "items.json"))
 	entities := readOptionalJSONArray(filepath.Join(s.root, "data", "entities.json"))
 	biomes := readOptionalJSONArray(filepath.Join(s.root, "data", "biomes.json"))
+	soundGroups := s.loadMergedSoundGroups("")
 	maps := readOptionalJSONDir(filepath.Join(s.root, "data", "maps"))
 	structures := readOptionalJSONDir(filepath.Join(s.root, "data", "structures"))
+
+	pid := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	if pid != "" && pid != "__repo__" && s.projectResolver != nil {
+		if projPath, ok := s.projectResolver(pid); ok && strings.TrimSpace(projPath) != "" {
+			blocks = mergeProjectBlocksOverlay(blocks, projPath)
+			items = mergeProjectRecordsOverlay(items, projPath, "items")
+			entities = mergeProjectRecordsOverlay(entities, projPath, "entities")
+			biomes = mergeProjectRecordsOverlay(biomes, projPath, "biomes")
+			soundGroups = s.loadMergedSoundGroups(projPath)
+		}
+	}
 	sprites := s.readManifestArray("sprites")
 	icons := s.readManifestArray("icons")
 	models := s.readManifestArray("models")
@@ -295,6 +312,7 @@ func (s *Service) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 		"recipes":        recipes,
 		"entities":       entities,
 		"biomes":         biomes,
+		"sound_groups":   soundGroups,
 		"maps":           maps,
 		"structures":     structures,
 		"sprites":        sprites,

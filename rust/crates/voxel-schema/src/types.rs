@@ -75,6 +75,81 @@ pub enum EntityAiProfile {
     PatrolChaseMelee,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BlockSoundOverrides {
+    #[serde(rename = "break", default, skip_serializing_if = "Option::is_none")]
+    pub break_sfx: Option<String>,
+    #[serde(rename = "place", default, skip_serializing_if = "Option::is_none")]
+    pub place_sfx: Option<String>,
+    #[serde(rename = "step", default, skip_serializing_if = "Option::is_none")]
+    pub step_sfx: Option<String>,
+    #[serde(rename = "interact", default, skip_serializing_if = "Option::is_none")]
+    pub interact_sfx: Option<String>,
+}
+
+impl BlockSoundOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.break_sfx.as_deref().unwrap_or("").is_empty()
+            && self.place_sfx.as_deref().unwrap_or("").is_empty()
+            && self.step_sfx.as_deref().unwrap_or("").is_empty()
+            && self.interact_sfx.as_deref().unwrap_or("").is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ItemSoundOverrides {
+    #[serde(rename = "use", default, skip_serializing_if = "Option::is_none")]
+    pub use_sfx: Option<String>,
+    #[serde(rename = "hit", default, skip_serializing_if = "Option::is_none")]
+    pub hit_sfx: Option<String>,
+    #[serde(rename = "place", default, skip_serializing_if = "Option::is_none")]
+    pub place_sfx: Option<String>,
+}
+
+impl ItemSoundOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.use_sfx.as_deref().unwrap_or("").is_empty()
+            && self.hit_sfx.as_deref().unwrap_or("").is_empty()
+            && self.place_sfx.as_deref().unwrap_or("").is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntitySoundOverrides {
+    #[serde(rename = "hurt", default, skip_serializing_if = "Option::is_none")]
+    pub hurt_sfx: Option<String>,
+    #[serde(rename = "attack", default, skip_serializing_if = "Option::is_none")]
+    pub attack_sfx: Option<String>,
+    #[serde(rename = "interact", default, skip_serializing_if = "Option::is_none")]
+    pub interact_sfx: Option<String>,
+}
+
+impl EntitySoundOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.hurt_sfx.as_deref().unwrap_or("").is_empty()
+            && self.attack_sfx.as_deref().unwrap_or("").is_empty()
+            && self.interact_sfx.as_deref().unwrap_or("").is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SoundGroupDef {
+    pub key: String,
+    pub name: String,
+    #[serde(rename = "break", default, skip_serializing_if = "Option::is_none")]
+    pub break_sfx: Option<String>,
+    #[serde(rename = "place", default, skip_serializing_if = "Option::is_none")]
+    pub place_sfx: Option<String>,
+    #[serde(rename = "step", default, skip_serializing_if = "Option::is_none")]
+    pub step_sfx: Option<String>,
+    #[serde(rename = "interact", default, skip_serializing_if = "Option::is_none")]
+    pub interact_sfx: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BlockTextures {
@@ -117,6 +192,12 @@ pub enum BlockComponent {
         #[serde(default)]
         script: Option<String>,
     },
+    Sounds {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        overrides: Option<BlockSoundOverrides>,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -137,6 +218,10 @@ pub struct BlockDef {
     pub textures: BlockTextures,
     #[serde(default)]
     pub drop_item: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sounds: Option<BlockSoundOverrides>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<BlockComponent>,
 }
@@ -183,6 +268,14 @@ impl BlockDef {
                     BlockComponent::LootDrop { item, .. } => {
                         self.drop_item = Some(item.clone());
                     }
+                    BlockComponent::Sounds { group, overrides } => {
+                        if group.is_some() {
+                            self.sound_group = group.clone();
+                        }
+                        if overrides.is_some() {
+                            self.sounds = overrides.clone();
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -203,6 +296,8 @@ pub struct ItemDef {
     pub attack_damage: f32,
     #[serde(default)]
     pub heal_amount: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sounds: Option<ItemSoundOverrides>,
 }
 
 impl ItemDef {
@@ -345,6 +440,8 @@ pub struct EntityDef {
     pub spawn_rules: Option<EntitySpawnRules>,
     #[serde(default)]
     pub dialogue: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sounds: Option<EntitySoundOverrides>,
 }
 
 impl EntityDef {
@@ -612,6 +709,12 @@ impl StructureDef {
 }
 
 impl WorldPresetDef {
+    pub fn resource_id(&self) -> Result<ResourceId, DataError> {
+        ResourceId::parse(&self.key)
+    }
+}
+
+impl SoundGroupDef {
     pub fn resource_id(&self) -> Result<ResourceId, DataError> {
         ResourceId::parse(&self.key)
     }

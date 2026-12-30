@@ -18,7 +18,10 @@
     "drops": [],
     "spawn_rules": null,
     "dialogue": [],
-    "model": "hero"
+    "model": "hero",
+    "sounds": {
+      "hurt": "player_hurt"
+    }
   },
   {
     "key": "pixel_companion",
@@ -63,7 +66,10 @@
       "欢迎来到阳光林地！按 C 可以打开制作台合成木剑与营地信标。",
       "森林深处与高地常有怪物出没，记得带上武器再出发。"
     ],
-    "model": "elder_npc"
+    "model": "elder_npc",
+    "sounds": {
+      "interact": "interact_chime"
+    }
   },
   {
     "key": "meadow_slime",
@@ -100,7 +106,11 @@
       "max_group": 2
     },
     "dialogue": [],
-    "model": "slime"
+    "model": "slime",
+    "sounds": {
+      "hurt": "slime_hurt",
+      "attack": "slime_attack"
+    }
   },
   {
     "key": "forest_goblin",
@@ -142,7 +152,11 @@
       "max_group": 2
     },
     "dialogue": [],
-    "model": "goblin"
+    "model": "goblin",
+    "sounds": {
+      "hurt": "goblin_hurt",
+      "attack": "goblin_attack"
+    }
   },
   {
     "key": "stone_golem",
@@ -184,6 +198,10 @@
       "max_group": 1
     },
     "dialogue": [],
-    "model": "golem"
+    "model": "golem",
+    "sounds": {
+      "hurt": "golem_hurt",
+      "attack": "golem_attack"
+    }
   }
 ]

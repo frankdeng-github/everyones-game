@@ -664,6 +664,36 @@
           </div>
         </div>
 
+        <details class="prompt-spec-drawer audio-groups-drawer" id="audio-groups-drawer" open>
+          <summary>材质音色组配置（方块按材质组继承破碎 / 放置 / 脚步 / 交互音效）</summary>
+          <div class="audio-groups-toolbar">
+            <span class="muted">修改材质组即可批量切换同类方块的声音；单个方块也可在「内容工坊 → 编辑」中单独覆盖。</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-audio-group-toggle-new">+ 新增材质音色组</button>
+          </div>
+          <div class="card audio-new-group-card" id="audio-new-group-card" hidden>
+            <div class="params-grid">
+              <label for="audio-group-new-key">
+                <span>材质组标识 (英文/下划线)</span>
+                <input type="text" id="audio-group-new-key" name="group_key" placeholder="例如 crystal" pattern="[a-z0-9_]+" autocorrect="off" autocapitalize="none" spellcheck="false">
+              </label>
+              <label for="audio-group-new-name">
+                <span>显示名称</span>
+                <input type="text" id="audio-group-new-name" name="group_name" placeholder="例如 水晶 / 琉璃">
+              </label>
+            </div>
+            <div class="audio-new-footer">
+              <span class="muted">创建后可在下方列表直接绑定四类动作音效</span>
+              <div class="btn-group">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-audio-group-cancel-new">取消</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-audio-group-create-btn">创建材质组</button>
+              </div>
+            </div>
+          </div>
+          <div id="audio-groups-list" class="audio-groups-list">
+            <p class="muted">正在加载材质音色组...</p>
+          </div>
+        </details>
+
         <div class="section-head">
           <div class="filter-pills" id="audio-filter-pills" role="group" aria-label="音效分类筛选">
             <button type="button" class="pill active" data-audio-filter="all">全部音效</button>
@@ -748,6 +778,46 @@
         <label><input type="checkbox" id="edit-block-solid"> 实体碰撞</label>
         <label><input type="checkbox" id="edit-block-transparent"> 透明材质</label>
       </div>
+      <fieldset class="sound-binding-fieldset">
+        <legend>音效绑定（三级回退：单方块覆盖 → 材质音色组 → 全局默认）</legend>
+        <div class="sound-binding-head">
+          <label class="sound-group-select-label" for="edit-block-sound-group">材质音色组</label>
+          <div class="sound-select-row">
+            <select id="edit-block-sound-group" name="sound_group"></select>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-block-open-audio-workshop">去音效工坊定制 ↗</button>
+          </div>
+        </div>
+        <div class="sound-overrides-grid">
+          <div class="sound-field">
+            <label for="edit-block-sfx-break">挖掘破碎覆盖</label>
+            <div class="sound-select-row">
+              <select id="edit-block-sfx-break" name="sfx_break"></select>
+              <button type="button" class="btn btn-ghost btn-sm btn-sfx-preview" data-preview-for="edit-block-sfx-break" data-preview-block-action="break" title="试听当前生效音效" aria-label="试听挖掘破碎音效">▶</button>
+            </div>
+          </div>
+          <div class="sound-field">
+            <label for="edit-block-sfx-place">放置落定覆盖</label>
+            <div class="sound-select-row">
+              <select id="edit-block-sfx-place" name="sfx_place"></select>
+              <button type="button" class="btn btn-ghost btn-sm btn-sfx-preview" data-preview-for="edit-block-sfx-place" data-preview-block-action="place" title="试听当前生效音效" aria-label="试听放置落定音效">▶</button>
+            </div>
+          </div>
+          <div class="sound-field">
+            <label for="edit-block-sfx-step">行走脚步覆盖</label>
+            <div class="sound-select-row">
+              <select id="edit-block-sfx-step" name="sfx_step"></select>
+              <button type="button" class="btn btn-ghost btn-sm btn-sfx-preview" data-preview-for="edit-block-sfx-step" data-preview-block-action="step" title="试听当前生效音效" aria-label="试听行走脚步音效">▶</button>
+            </div>
+          </div>
+          <div class="sound-field">
+            <label for="edit-block-sfx-interact">右键交互覆盖</label>
+            <div class="sound-select-row">
+              <select id="edit-block-sfx-interact" name="sfx_interact"></select>
+              <button type="button" class="btn btn-ghost btn-sm btn-sfx-preview" data-preview-for="edit-block-sfx-interact" data-preview-block-action="interact" title="试听当前生效音效" aria-label="试听右键交互音效">▶</button>
+            </div>
+          </div>
+        </div>
+      </fieldset>
       <section class="block-textures-section" id="block-textures-section">
         <div class="block-textures-head">
           <span>方块贴图导入（自动像素化为 16×16 PNG，支持 PNG / WebP / JPG）</span>
@@ -762,24 +832,56 @@
   </dialog>
 
   <!-- Native Modal Dialog: Add/Edit Item -->
-  <dialog id="item-dialog" closedby="any" aria-labelledby="item-dialog-title">
+  <dialog id="item-dialog" closedby="any" aria-labelledby="item-dialog-title" class="dialog-wide">
     <h1 id="item-dialog-title">编辑物品 / 武器</h1>
     <form id="item-form" method="dialog" class="dialog-form">
-      <label><span>唯一标识 (key)</span><input type="text" id="edit-item-key" required></label>
-      <label><span>显示名称</span><input type="text" id="edit-item-name" required></label>
-      <label>
-        <span>类型</span>
-        <select id="edit-item-kind">
-          <option value="block">方块物品 (block)</option>
-          <option value="material">材料 (material)</option>
-          <option value="weapon">武器 (weapon)</option>
-          <option value="tool">工具 (tool)</option>
-          <option value="consumable">消耗品 (consumable)</option>
-        </select>
-      </label>
-      <label><span>最大堆叠</span><input type="number" id="edit-item-stack" min="1" max="999" required></label>
-      <label><span>放置方块 Key（可选）</span><input type="text" id="edit-item-place"></label>
-      <label><span>攻击力（武器可选）</span><input type="number" id="edit-item-damage" step="0.5" min="0"></label>
+      <div class="form-grid-2">
+        <label><span>唯一标识 (key)</span><input type="text" id="edit-item-key" autocorrect="off" autocapitalize="none" spellcheck="false" required></label>
+        <label><span>显示名称</span><input type="text" id="edit-item-name" required></label>
+        <label>
+          <span>类型</span>
+          <select id="edit-item-kind">
+            <option value="block">方块物品 (block)</option>
+            <option value="material">材料 (material)</option>
+            <option value="weapon">武器 (weapon)</option>
+            <option value="tool">工具 (tool)</option>
+            <option value="consumable">消耗品 (consumable)</option>
+          </select>
+        </label>
+        <label><span>最大堆叠</span><input type="number" id="edit-item-stack" min="1" max="999" required></label>
+        <label><span>放置方块 Key（可选）</span><input type="text" id="edit-item-place" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
+        <label><span>攻击力（武器可选）</span><input type="number" id="edit-item-damage" step="0.5" min="0"></label>
+      </div>
+      <fieldset class="sound-binding-fieldset">
+        <legend>音效绑定（留空则按放置方块材质组或全局默认回退）</legend>
+        <div class="sound-binding-head">
+          <span class="muted">武器挥砍命中可绑定专属打击音；方块类物品留空即自动继承目标方块放置音。</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-item-open-audio-workshop">去音效工坊定制 ↗</button>
+        </div>
+        <div class="sound-overrides-grid">
+          <div class="sound-field">
+            <label for="edit-item-sfx-hit">攻击命中 (hit)</label>
+            <div class="sound-select-row">
+              <select id="edit-item-sfx-hit" name="sfx_hit"></select>
+              <button type="button" class="btn btn-ghost btn-sm btn-sfx-preview" data-preview-for="edit-item-sfx-hit" data-preview-fallback="combat_hit" title="试听命中音效" aria-label="试听攻击命中音效">▶</button>
+            </div>
+          </div>
+          <div class="sound-field">
+            <label for="edit-item-sfx-use">使用 / 挥动 (use)</label>
+            <div class="sound-select-row">
+              <select id="edit-item-sfx-use" name="sfx_use"></select>
+              <button type="button" class="btn btn-ghost btn-sm btn-sfx-preview" data-preview-for="edit-item-sfx-use" data-preview-fallback="interact_chime" title="试听使用音效" aria-label="试听使用音效">▶</button>
+            </div>
+          </div>
+          <div class="sound-field">
+            <label for="edit-item-sfx-place">放置覆盖 (place)</label>
+            <div class="sound-select-row">
+              <select id="edit-item-sfx-place" name="sfx_place"></select>
+              <button type="button" class="btn btn-ghost btn-sm btn-sfx-preview" data-preview-for="edit-item-sfx-place" data-preview-item-place="1" title="试听放置音效" aria-label="试听物品放置音效">▶</button>
+            </div>
+          </div>
+        </div>
+      </fieldset>
       <div class="dialog-actions">
         <button type="button" class="btn btn-ghost" id="btn-item-cancel">取消</button>
         <button type="submit" class="btn btn-primary">保存</button>
@@ -861,6 +963,36 @@
       <label><span>NPC 对话台词（每行一句）</span>
         <textarea id="edit-ent-dialogue" rows="2" placeholder="欢迎来到阳光林地！"></textarea>
       </label>
+      <fieldset class="sound-binding-fieldset">
+        <legend>角色与生物音效绑定（受击 / 攻击 / 对话交互）</legend>
+        <div class="sound-binding-head">
+          <span class="muted">留空时自动回退至通用受击或对话提示音。</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-ent-open-audio-workshop">去音效工坊定制 ↗</button>
+        </div>
+        <div class="sound-overrides-grid">
+          <div class="sound-field">
+            <label for="edit-ent-sfx-hurt">受击音效 (hurt)</label>
+            <div class="sound-select-row">
+              <select id="edit-ent-sfx-hurt" name="sfx_hurt"></select>
+              <button type="button" class="btn btn-ghost btn-sm btn-sfx-preview" data-preview-for="edit-ent-sfx-hurt" data-preview-fallback="combat_hit" title="试听受击音效" aria-label="试听受击音效">▶</button>
+            </div>
+          </div>
+          <div class="sound-field">
+            <label for="edit-ent-sfx-attack">攻击音效 (attack)</label>
+            <div class="sound-select-row">
+              <select id="edit-ent-sfx-attack" name="sfx_attack"></select>
+              <button type="button" class="btn btn-ghost btn-sm btn-sfx-preview" data-preview-for="edit-ent-sfx-attack" data-preview-fallback="combat_hit" title="试听攻击音效" aria-label="试听攻击音效">▶</button>
+            </div>
+          </div>
+          <div class="sound-field">
+            <label for="edit-ent-sfx-interact">对话交互 (interact)</label>
+            <div class="sound-select-row">
+              <select id="edit-ent-sfx-interact" name="sfx_interact"></select>
+              <button type="button" class="btn btn-ghost btn-sm btn-sfx-preview" data-preview-for="edit-ent-sfx-interact" data-preview-fallback="interact_chime" title="试听对话交互音效" aria-label="试听对话交互音效">▶</button>
+            </div>
+          </div>
+        </div>
+      </fieldset>
       <div class="dialog-actions">
         <button type="button" class="btn btn-ghost" id="btn-ent-cancel">取消</button>
         <button type="submit" class="btn btn-primary">保存</button>

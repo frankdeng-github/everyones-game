@@ -1215,6 +1215,11 @@ macro_rules! define_world_bridge_class {
                         let place_x = hit.pos.x + hit.normal[0];
                         let place_y = hit.pos.y + hit.normal[1];
                         let place_z = hit.pos.z + hit.normal[2];
+                        let block_key = cli
+                            .registry
+                            .block(hit.block_id)
+                            .map(|b| b.key.as_str())
+                            .unwrap_or("air");
                         let _ = dict.insert("hit", true);
                         let _ = dict.insert("x", hit.pos.x);
                         let _ = dict.insert("y", hit.pos.y);
@@ -1225,11 +1230,22 @@ macro_rules! define_world_bridge_class {
                         let _ = dict.insert("place_x", place_x);
                         let _ = dict.insert("place_y", place_y);
                         let _ = dict.insert("place_z", place_z);
+                        let _ = dict.insert("block_key", block_key);
                         return dict;
                     }
                 }
                 let _ = dict.insert("hit", false);
                 dict
+            }
+
+            #[func]
+            pub fn get_block_key_at(&self, x: i32, y: i32, z: i32) -> GString {
+                if let Some(cli) = self.core.client.as_ref() {
+                    if let Some(k) = cli.block_key_at(x, y, z) {
+                        return GString::from(k);
+                    }
+                }
+                GString::from("air")
             }
 
             #[func]

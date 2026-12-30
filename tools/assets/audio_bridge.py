@@ -104,6 +104,239 @@ DEFAULT_AUDIO_SPECS: list[dict[str, Any]] = [
         "loop": True,
         "prompt": "peaceful sunlit forest grove breeze and distant gentle leaves rustling, seamless ambient bed",
     },
+    # Material group: earth
+    {
+        "id": "earth_break",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.36,
+        "loop": False,
+        "prompt": "soft grassy turf and damp soil crumble break, natural earth foley",
+    },
+    {
+        "id": "earth_place",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.24,
+        "loop": False,
+        "prompt": "compact dirt and grass sod placement thump, dry foley",
+    },
+    {
+        "id": "earth_step",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.18,
+        "loop": False,
+        "prompt": "light boot step on soft meadow grass and soil",
+    },
+    # Material group: stone
+    {
+        "id": "stone_break",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.42,
+        "loop": False,
+        "prompt": "sharp rock fracture and mineral debris clatter, dry stone break foley",
+    },
+    {
+        "id": "stone_place",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.26,
+        "loop": False,
+        "prompt": "heavy solid stone block clack placement, crisp masonry impact",
+    },
+    {
+        "id": "stone_step",
+        "category": "sfx",
+        "layer": "transient",
+        "duration": 0.16,
+        "loop": False,
+        "prompt": "crisp boot heel tap on hard stone slab",
+    },
+    # Material group: wood
+    {
+        "id": "wood_break",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.38,
+        "loop": False,
+        "prompt": "hollow cedar timber split and dry wood crack, warm woody foley",
+    },
+    {
+        "id": "wood_place",
+        "category": "sfx",
+        "layer": "transient",
+        "duration": 0.24,
+        "loop": False,
+        "prompt": "warm hollow wooden plank knock placement, crisp carpentry thud",
+    },
+    {
+        "id": "wood_step",
+        "category": "sfx",
+        "layer": "transient",
+        "duration": 0.16,
+        "loop": False,
+        "prompt": "hollow wooden floorboard footstep knock",
+    },
+    # Material group: sand
+    {
+        "id": "sand_break",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.34,
+        "loop": False,
+        "prompt": "dry fine sand digging and granular pour, soft beach foley",
+    },
+    {
+        "id": "sand_place",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.22,
+        "loop": False,
+        "prompt": "soft dry sand block pat and grain settle",
+    },
+    {
+        "id": "sand_step",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.18,
+        "loop": False,
+        "prompt": "soft dry beach sand footstep grain crunch",
+    },
+    # Material group: foliage
+    {
+        "id": "foliage_break",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.34,
+        "loop": False,
+        "prompt": "crisp leafy twig snap and foliage rustle",
+    },
+    {
+        "id": "foliage_place",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.24,
+        "loop": False,
+        "prompt": "soft leafy hedge placement rustle",
+    },
+    {
+        "id": "foliage_step",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.18,
+        "loop": False,
+        "prompt": "light step brushing through dry leaves and brush",
+    },
+    # Material group: water
+    {
+        "id": "water_splash",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.42,
+        "loop": False,
+        "prompt": "clear spring water splash and gentle bubbles",
+    },
+    {
+        "id": "water_step",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.24,
+        "loop": False,
+        "prompt": "shallow stream wading footstep splash",
+    },
+    # Special functional blocks
+    {
+        "id": "beacon_chime",
+        "category": "sfx",
+        "layer": "transient",
+        "duration": 0.65,
+        "loop": False,
+        "prompt": "warm sunlit amber camp beacon harmonic chime resonance",
+    },
+    {
+        "id": "smelter_open",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.42,
+        "loop": False,
+        "prompt": "cast iron furnace latch clink with warm hearth ember puff",
+    },
+    # Weapons
+    {
+        "id": "sword_wood_hit",
+        "category": "sfx",
+        "layer": "transient",
+        "duration": 0.28,
+        "loop": False,
+        "prompt": "brisk wooden practice sword whoosh and hollow timber whack",
+    },
+    {
+        "id": "sword_stone_hit",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.34,
+        "loop": False,
+        "prompt": "heavy stone blade slash and crisp flint impact strike",
+    },
+    # Entities & Monsters
+    {
+        "id": "player_hurt",
+        "category": "sfx",
+        "layer": "transient",
+        "duration": 0.24,
+        "loop": False,
+        "prompt": "short punchy body hit impact thud",
+    },
+    {
+        "id": "slime_hurt",
+        "category": "sfx",
+        "layer": "transient",
+        "duration": 0.30,
+        "loop": False,
+        "prompt": "squishy gelatinous slime bounce and bubble pop",
+    },
+    {
+        "id": "slime_attack",
+        "category": "sfx",
+        "layer": "transient",
+        "duration": 0.28,
+        "loop": False,
+        "prompt": "wet elastic slime spring lunge boing",
+    },
+    {
+        "id": "goblin_hurt",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.28,
+        "loop": False,
+        "prompt": "short sharp goblin flinch impact and leather rattle",
+    },
+    {
+        "id": "goblin_attack",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.26,
+        "loop": False,
+        "prompt": "fast feral dagger swipe and sharp snap",
+    },
+    {
+        "id": "golem_hurt",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.45,
+        "loop": False,
+        "prompt": "deep resonant stone golem boulder impact and rock chip",
+    },
+    {
+        "id": "golem_attack",
+        "category": "sfx",
+        "layer": "hybrid",
+        "duration": 0.50,
+        "loop": False,
+        "prompt": "massive stone golem fist ground slam rumble",
+    },
 ]
 
 
@@ -375,6 +608,176 @@ def synthesize_procedural_wav(
             lp = lp * 0.96 + white * 0.04
             breeze = lp * (0.65 + 0.35 * math.sin(2.0 * math.pi * 0.35 * t))
             samples[i] = breeze * 2.4
+    elif asset_id.startswith("wood_"):
+        # Hollow modal wood resonance (two coupled woody modes + crisp bark transient)
+        is_break = asset_id.endswith("_break")
+        is_step = asset_id.endswith("_step")
+        f1, f2 = (310.0, 525.0) if not is_step else (260.0, 430.0)
+        decay = 16.0 if is_break else (34.0 if is_step else 24.0)
+        for i in range(n):
+            t = i / sample_rate
+            knock = (
+                0.65 * math.sin(2.0 * math.pi * f1 * t) * math.exp(-t * decay)
+                + 0.42 * math.sin(2.0 * math.pi * f2 * t) * math.exp(-t * (decay * 1.35))
+            )
+            bark = (rng.random() * 2.0 - 1.0) * math.exp(-t * 140.0) * 0.5
+            crack2 = 0.0
+            if is_break and t > 0.055:
+                dt = t - 0.055
+                crack2 = (
+                    0.55 * math.sin(2.0 * math.pi * 390.0 * dt) * math.exp(-dt * 26.0)
+                    + (rng.random() * 2.0 - 1.0) * math.exp(-dt * 95.0) * 0.55
+                )
+            samples[i] = knock + bark + crack2
+    elif asset_id.startswith("stone_"):
+        # Hard mineral clack: high-Q crystalline modes + sharp gravel bursts
+        is_break = asset_id.endswith("_break")
+        is_step = asset_id.endswith("_step")
+        lp = 0.0
+        for i in range(n):
+            t = i / sample_rate
+            white = rng.random() * 2.0 - 1.0
+            lp = lp * 0.55 + white * 0.45
+            hp = white - lp
+            clack = (
+                0.5 * math.sin(2.0 * math.pi * (820.0 if not is_step else 680.0) * t) * math.exp(-t * 52.0)
+                + 0.45 * math.sin(2.0 * math.pi * 145.0 * t) * math.exp(-t * (22.0 if not is_step else 38.0))
+            )
+            burst = hp * math.exp(-t * (26.0 if is_break else 85.0)) * (0.85 if is_break else 0.55)
+            chip = 0.0
+            if is_break and t > 0.08:
+                dt = t - 0.08
+                chip = (hp * 0.6 + 0.35 * math.sin(2.0 * math.pi * 1120.0 * dt)) * math.exp(-dt * 38.0)
+            samples[i] = clack + burst + chip
+    elif asset_id.startswith("earth_"):
+        # Soft damp soil + turf root thump
+        is_break = asset_id.endswith("_break")
+        is_step = asset_id.endswith("_step")
+        lp = 0.0
+        for i in range(n):
+            t = i / sample_rate
+            white = rng.random() * 2.0 - 1.0
+            lp = lp * 0.78 + white * 0.22
+            sod = lp * math.exp(-t * (18.0 if is_break else (36.0 if is_step else 26.0))) * 1.15
+            thump = math.sin(2.0 * math.pi * (98.0 * math.exp(-t * 8.0) + 48.0) * t) * math.exp(-t * 24.0) * 0.65
+            samples[i] = sod + thump
+    elif asset_id.startswith("sand_"):
+        # Fine high-frequency dry granular hiss
+        is_break = asset_id.endswith("_break")
+        prev = 0.0
+        for i in range(n):
+            t = i / sample_rate
+            white = rng.random() * 2.0 - 1.0
+            grain = white - 0.72 * prev
+            prev = white
+            env = (1.0 - math.exp(-t * 95.0)) * math.exp(-t * (14.0 if is_break else 26.0))
+            pat = math.sin(2.0 * math.pi * 130.0 * t) * math.exp(-t * 42.0) * 0.22
+            samples[i] = grain * env * 0.65 + pat
+    elif asset_id.startswith("foliage_"):
+        # Fluttering leaf rustle + snappy twig on break
+        is_break = asset_id.endswith("_break")
+        bp = 0.0
+        for i in range(n):
+            t = i / sample_rate
+            white = rng.random() * 2.0 - 1.0
+            bp = bp * 0.62 + white * 0.38
+            flutter = 0.55 + 0.45 * math.sin(2.0 * math.pi * 28.0 * t)
+            rustle = (white - bp * 0.5) * flutter * math.exp(-t * (15.0 if is_break else 24.0)) * 0.65
+            twig = 0.0
+            if is_break:
+                twig = math.sin(2.0 * math.pi * 1350.0 * t) * math.exp(-t * 95.0) * 0.55
+            samples[i] = rustle + twig
+    elif asset_id.startswith("water_"):
+        # Bubbly pitch-rising droplets + filtered splash
+        is_step = asset_id.endswith("_step")
+        lp = 0.0
+        for i in range(n):
+            t = i / sample_rate
+            white = rng.random() * 2.0 - 1.0
+            lp = lp * 0.84 + white * 0.16
+            splash = lp * math.exp(-t * (16.0 if not is_step else 26.0)) * 1.1
+            b1 = math.sin(2.0 * math.pi * (380.0 + 900.0 * t) * t) * math.exp(-t * 28.0) * 0.38
+            b2 = 0.0
+            if t > 0.06:
+                dt = t - 0.06
+                b2 = math.sin(2.0 * math.pi * (520.0 + 1200.0 * dt) * dt) * math.exp(-dt * 34.0) * 0.34
+            samples[i] = splash + b1 + b2
+    elif asset_id == "beacon_chime":
+        for i in range(n):
+            t = i / sample_rate
+            env = (1.0 - math.exp(-t * 140.0)) * math.exp(-t * 4.2)
+            chord = (
+                0.45 * math.sin(2.0 * math.pi * 523.25 * t)
+                + 0.35 * math.sin(2.0 * math.pi * 659.25 * t)
+                + 0.28 * math.sin(2.0 * math.pi * 783.99 * t)
+                + 0.18 * math.sin(2.0 * math.pi * 1046.5 * t) * math.exp(-t * 7.0)
+            )
+            samples[i] = chord * env
+    elif asset_id == "smelter_open":
+        lp = 0.0
+        for i in range(n):
+            t = i / sample_rate
+            white = rng.random() * 2.0 - 1.0
+            lp = lp * 0.90 + white * 0.10
+            clink = (
+                0.55 * math.sin(2.0 * math.pi * 940.0 * t) * math.exp(-t * 46.0)
+                + 0.35 * math.sin(2.0 * math.pi * 1410.0 * t) * math.exp(-t * 65.0)
+            )
+            ember = lp * (1.0 - math.exp(-t * 35.0)) * math.exp(-t * 8.5) * 1.4
+            samples[i] = clink + ember
+    elif asset_id == "sword_wood_hit":
+        for i in range(n):
+            t = i / sample_rate
+            whoosh = (rng.random() * 2.0 - 1.0) * math.sin(math.pi * min(t / 0.12, 1.0)) * 0.35
+            whack = 0.0
+            if t > 0.03:
+                dt = t - 0.03
+                whack = (
+                    0.65 * math.sin(2.0 * math.pi * 340.0 * dt) * math.exp(-dt * 26.0)
+                    + 0.4 * math.sin(2.0 * math.pi * 560.0 * dt) * math.exp(-dt * 38.0)
+                )
+            samples[i] = whoosh + whack
+    elif asset_id == "sword_stone_hit":
+        for i in range(n):
+            t = i / sample_rate
+            cleave = (rng.random() * 2.0 - 1.0) * math.exp(-t * 32.0) * 0.55
+            strike = (
+                0.6 * math.sin(2.0 * math.pi * (240.0 * math.exp(-t * 14.0) + 75.0) * t) * math.exp(-t * 14.0)
+                + 0.4 * math.sin(2.0 * math.pi * 1080.0 * t) * math.exp(-t * 58.0)
+            )
+            samples[i] = cleave + strike
+    elif asset_id == "player_hurt":
+        for i in range(n):
+            t = i / sample_rate
+            thud = math.sin(2.0 * math.pi * (190.0 * math.exp(-t * 16.0) + 55.0) * t) * math.exp(-t * 16.0) * 0.85
+            snap = (rng.random() * 2.0 - 1.0) * math.exp(-t * 75.0) * 0.45
+            samples[i] = thud + snap
+    elif asset_id.startswith("slime_"):
+        is_atk = asset_id.endswith("_attack")
+        for i in range(n):
+            t = i / sample_rate
+            fm = math.sin(2.0 * math.pi * 26.0 * t) * 85.0
+            base = (240.0 + 320.0 * t) if is_atk else (420.0 - 210.0 * min(t * 4.0, 1.0))
+            env = (1.0 - math.exp(-t * 90.0)) * math.exp(-t * 11.0)
+            samples[i] = math.sin(2.0 * math.pi * (base + fm) * t) * env * 0.85
+    elif asset_id.startswith("goblin_"):
+        is_atk = asset_id.endswith("_attack")
+        for i in range(n):
+            t = i / sample_rate
+            f = (520.0 - 260.0 * min(t * 5.0, 1.0)) if not is_atk else (340.0 + 220.0 * math.exp(-t * 18.0))
+            rasp = math.tanh(2.2 * math.sin(2.0 * math.pi * f * t) * (0.7 + 0.3 * math.sin(2.0 * math.pi * 48.0 * t)))
+            swipe = (rng.random() * 2.0 - 1.0) * math.exp(-t * 55.0) * (0.55 if is_atk else 0.25)
+            samples[i] = rasp * math.exp(-t * 14.0) * 0.65 + swipe
+    elif asset_id.startswith("golem_"):
+        is_atk = asset_id.endswith("_attack")
+        lp = 0.0
+        for i in range(n):
+            t = i / sample_rate
+            white = rng.random() * 2.0 - 1.0
+            lp = lp * 0.92 + white * 0.08
+            sub = math.sin(2.0 * math.pi * ((95.0 if is_atk else 130.0) * math.exp(-t * 6.0) + 38.0) * t) * math.exp(-t * 7.5) * 0.9
+            crag = (white - lp) * math.exp(-t * 42.0) * (0.45 if not is_atk else 0.65)
+            samples[i] = sub + crag + lp * math.exp(-t * 6.0) * 0.8
     else:
         base_freq = 240.0 + (seed % 400)
         for i in range(n):

@@ -564,7 +564,10 @@ func _physics_process(delta: float) -> void:
 				_footstep_dist = fmod(_footstep_dist, stride)
 				if _footstep_cooldown <= 0.0:
 					_footstep_cooldown = 0.16
-					if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+					var ground_key: String = _get_footstep_block_key()
+					if _audio_manager != null and _audio_manager.has_method("play_block_sfx"):
+						_audio_manager.play_block_sfx(ground_key, "step", -8.0)
+					elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
 						_audio_manager.play_sfx("player_footstep", -8.0)
 	else:
 		_move_weight = move_toward(_move_weight, 0.0, delta * 10.0)
@@ -587,6 +590,21 @@ func _physics_process(delta: float) -> void:
 		)
 	_sync_player_pos_to_sim(false)
 	_update_voxel_cursor()
+
+func _get_footstep_block_key() -> String:
+	if _world_node == null or not _world_node.has_method("get_block_key_at"):
+		return "grass"
+	var fx := int(floor(global_position.x))
+	var fz := int(floor(global_position.z))
+	var feet_y := int(floor(global_position.y + 0.15))
+	var in_block: String = str(_world_node.get_block_key_at(fx, feet_y, fz))
+	if in_block == "water" or in_block.ends_with(":water"):
+		return "water"
+	var below_y := int(floor(global_position.y - 0.1))
+	var below_block: String = str(_world_node.get_block_key_at(fx, below_y, fz))
+	if not below_block.is_empty() and below_block != "air" and not below_block.ends_with(":air"):
+		return below_block
+	return "grass"
 
 func _sync_player_pos_to_sim(force: bool) -> void:
 	if _world_node == null or not _world_node.has_method("send_command_json"):
@@ -647,7 +665,8 @@ func _get_target_voxel() -> Dictionary:
 				return {}
 			return {
 				"pos": Vector3i(hx, hy, hz),
-				"place_pos": Vector3i(int(hit.get("place_x", 0)), int(hit.get("place_y", 0)), int(hit.get("place_z", 0)))
+				"place_pos": Vector3i(int(hit.get("place_x", 0)), int(hit.get("place_y", 0)), int(hit.get("place_z", 0))),
+				"block_key": str(hit.get("block_key", ""))
 			}
 	return {}
 
@@ -684,13 +703,16 @@ func _handle_left_click() -> void:
 		voxel_dist = origin.distance_to(Vector3(float(vp.x) + 0.5, float(vp.y) + 0.5, float(vp.z) + 0.5))
 	if float(entity_hit["dist"]) < voxel_dist:
 		var target_pos: Vector3 = entity_hit["pos"]
+		var target_ent_key: String = str(entity_hit.get("entity_key", ""))
 		_face_world_point(target_pos)
 		if str(entity_hit.get("category", "")) == "npc":
 			_world_node.send_command_json(JSON.stringify({
 				"type": "interact_entity",
 				"entity_id": int(entity_hit.get("id", -1))
 			}))
-			if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+			if _audio_manager != null and _audio_manager.has_method("play_entity_sfx"):
+				_audio_manager.play_entity_sfx(target_ent_key, "interact", -3.0)
+			elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
 				_audio_manager.play_sfx("interact_chime", -3.0)
 			return
 		_attack_anim_timer = 0.28
@@ -703,7 +725,12 @@ func _handle_left_click() -> void:
 			"dir": [attack_dir.x, attack_dir.y, attack_dir.z],
 			"max_dist": max_reach
 		}))
-		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+		var held_item: String = hotbar_items[clampi(selected_hotbar_index, 0, hotbar_items.size() - 1)]
+		if _audio_manager != null and _audio_manager.has_method("play_item_sfx_3d"):
+			_audio_manager.play_item_sfx_3d(held_item, "hit", target_pos)
+			if not target_ent_key.is_empty() and _audio_manager.has_method("play_entity_sfx_3d"):
+				_audio_manager.play_entity_sfx_3d(target_ent_key, "hurt", target_pos, -2.5)
+		elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
 			_audio_manager.play_sfx_3d("combat_hit", target_pos)
 	else:
 		_attack_anim_timer = 0.28
@@ -714,6 +741,7 @@ func _raycast_entity_hit(origin: Vector3, dir: Vector3, max_dist: float, eye_pos
 	var best_pos := Vector3.ZERO
 	var best_id := -1
 	var best_cat := ""
+	var best_key := ""
 	for e in _latest_entities:
 		if typeof(e) != TYPE_DICTIONARY:
 			continue
@@ -738,13 +766,15 @@ func _raycast_entity_hit(origin: Vector3, dir: Vector3, max_dist: float, eye_pos
 			best_pos = center
 			best_id = int(e.get("id", -1))
 			best_cat = cat
-	return {"dist": best_t, "pos": best_pos, "id": best_id, "category": best_cat}
+			best_key = str(e.get("entity_key", ""))
+	return {"dist": best_t, "pos": best_pos, "id": best_id, "category": best_cat, "entity_key": best_key}
 
 func _handle_interact() -> void:
 	if _world_node == null or not _world_node.has_method("send_command_json"):
 		return
 	var best_id := -1
 	var best_pos := Vector3.ZERO
+	var best_key := ""
 	var ray := _get_aim_ray()
 	if not ray.is_empty():
 		var origin: Vector3 = ray["origin"]
@@ -754,6 +784,7 @@ func _handle_interact() -> void:
 		if str(aimed.get("category", "")) == "npc" and int(aimed.get("id", -1)) >= 0:
 			best_id = int(aimed["id"])
 			best_pos = aimed["pos"]
+			best_key = str(aimed.get("entity_key", ""))
 	if best_id < 0:
 		var best_dist := 4.5
 		for e in _latest_entities:
@@ -767,14 +798,29 @@ func _handle_interact() -> void:
 				best_dist = d
 				best_id = int(e.get("id", -1))
 				best_pos = pos
+				best_key = str(e.get("entity_key", ""))
 	if best_id >= 0:
 		_face_world_point(best_pos)
 		_world_node.send_command_json(JSON.stringify({
 			"type": "interact_entity",
 			"entity_id": best_id
 		}))
-		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+		if _audio_manager != null and _audio_manager.has_method("play_entity_sfx"):
+			_audio_manager.play_entity_sfx(best_key, "interact", -3.0)
+		elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
 			_audio_manager.play_sfx("interact_chime", -3.0)
+		return
+	var vhit := _get_target_voxel()
+	if not vhit.is_empty() and _world_node.has_method("trigger_block_interact"):
+		var vp: Vector3i = vhit["pos"]
+		var bkey: String = str(vhit.get("block_key", ""))
+		var res_str: String = str(_world_node.trigger_block_interact(vp))
+		var res_parsed: Variant = JSON.parse_string(res_str)
+		if typeof(res_parsed) == TYPE_DICTIONARY and bool((res_parsed as Dictionary).get("ok", false)):
+			var bcenter := Vector3(float(vp.x) + 0.5, float(vp.y) + 0.5, float(vp.z) + 0.5)
+			_face_world_point(bcenter)
+			if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
+				_audio_manager.play_block_sfx_3d(bkey, "interact", bcenter, -2.0)
 
 func _send_voxel_action(is_dig: bool) -> void:
 	if _world_node == null or not _world_node.has_method("send_command_json"):
@@ -786,10 +832,13 @@ func _send_voxel_action(is_dig: bool) -> void:
 		return
 	if is_dig:
 		var p: Vector3i = hit["pos"]
+		var bkey: String = str(hit.get("block_key", ""))
 		var target_center := Vector3(float(p.x) + 0.5, float(p.y) + 0.5, float(p.z) + 0.5)
 		_face_world_point(target_center)
 		_world_node.send_command_json(JSON.stringify({"type": "break_block", "x": p.x, "y": p.y, "z": p.z}))
-		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+		if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
+			_audio_manager.play_block_sfx_3d(bkey, "break", target_center)
+		elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
 			_audio_manager.play_sfx_3d("block_break", target_center)
 	else:
 		var p: Vector3i = hit["place_pos"]
@@ -799,5 +848,7 @@ func _send_voxel_action(is_dig: bool) -> void:
 		var target_center := Vector3(float(p.x) + 0.5, float(p.y) + 0.5, float(p.z) + 0.5)
 		_face_world_point(target_center)
 		_world_node.send_command_json(JSON.stringify({"type": "place_block", "x": p.x, "y": p.y, "z": p.z, "item_key": item_key}))
-		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+		if _audio_manager != null and _audio_manager.has_method("play_item_sfx_3d"):
+			_audio_manager.play_item_sfx_3d(item_key, "place", target_center)
+		elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
 			_audio_manager.play_sfx_3d("block_place", target_center)

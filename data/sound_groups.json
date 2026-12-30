@@ -1,0 +1,44 @@
+[
+  {
+    "key": "earth",
+    "name": "草土",
+    "break": "earth_break",
+    "place": "earth_place",
+    "step": "earth_step"
+  },
+  {
+    "key": "stone",
+    "name": "岩石",
+    "break": "stone_break",
+    "place": "stone_place",
+    "step": "stone_step"
+  },
+  {
+    "key": "wood",
+    "name": "木质",
+    "break": "wood_break",
+    "place": "wood_place",
+    "step": "wood_step"
+  },
+  {
+    "key": "sand",
+    "name": "沙砾",
+    "break": "sand_break",
+    "place": "sand_place",
+    "step": "sand_step"
+  },
+  {
+    "key": "foliage",
+    "name": "枝叶",
+    "break": "foliage_break",
+    "place": "foliage_place",
+    "step": "foliage_step"
+  },
+  {
+    "key": "water",
+    "name": "水体",
+    "break": "water_splash",
+    "place": "water_splash",
+    "step": "water_step"
+  }
+]
