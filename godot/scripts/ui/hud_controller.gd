@@ -9,6 +9,7 @@ signal ui_blocking_changed(is_blocking: bool)
 var _world: Node = null
 var _our_world: Node = null
 var _player: Node = null
+var _audio_manager: Node = null
 
 var _root: Control
 var _status_pill: PanelContainer
@@ -31,6 +32,14 @@ var _workbench_modal: PanelContainer
 var _recipe_list: VBoxContainer
 var _backpack_grid: GridContainer
 var _menu_modal: PanelContainer
+var _mute_check: CheckBox
+var _master_slider: HSlider
+var _master_val_lbl: Label
+var _sfx_slider: HSlider
+var _sfx_val_lbl: Label
+var _ambient_slider: HSlider
+var _ambient_val_lbl: Label
+var _syncing_audio_ui: bool = false
 var _licenses_modal: PanelContainer
 var _licenses_text: TextEdit
 var _dialogue_modal: PanelContainer
@@ -63,6 +72,7 @@ func _ready() -> void:
 	_world = get_parent().get_node_or_null("WorldController")
 	_our_world = get_parent().get_node_or_null("OurWorld")
 	_player = get_parent().get_node_or_null("PlayerRig")
+	_audio_manager = get_parent().get_node_or_null("AudioManager")
 
 	_slot_style_normal = UiTheme.make_panel_style(UiTheme.BG_SLOT, 6, UiTheme.BORDER_SUBTLE, 1)
 	_slot_style_hover = UiTheme.make_panel_style(UiTheme.BG_SLOT_HOVER, 6, UiTheme.BORDER_SUBTLE, 1)
@@ -443,10 +453,10 @@ func _build_menu_modal() -> void:
 	_menu_modal = PanelContainer.new()
 	_menu_modal.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_SURFACE, 10))
 	_menu_modal.set_anchors_preset(Control.PRESET_CENTER)
-	_menu_modal.offset_left = -160
-	_menu_modal.offset_top = -155
-	_menu_modal.offset_right = 160
-	_menu_modal.offset_bottom = 155
+	_menu_modal.offset_left = -210
+	_menu_modal.offset_top = -245
+	_menu_modal.offset_right = 210
+	_menu_modal.offset_bottom = 245
 	_menu_modal.visible = false
 	_root.add_child(_menu_modal)
 
@@ -475,6 +485,67 @@ func _build_menu_modal() -> void:
 	resume_btn.pressed.connect(close_all_modals)
 	vbox.add_child(resume_btn)
 
+	# Audio Settings Card
+	var audio_card := PanelContainer.new()
+	audio_card.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_CARD, 8))
+	vbox.add_child(audio_card)
+
+	var audio_margin := MarginContainer.new()
+	audio_margin.add_theme_constant_override("margin_left", 12)
+	audio_margin.add_theme_constant_override("margin_right", 12)
+	audio_margin.add_theme_constant_override("margin_top", 10)
+	audio_margin.add_theme_constant_override("margin_bottom", 10)
+	audio_card.add_child(audio_margin)
+
+	var audio_vbox := VBoxContainer.new()
+	audio_vbox.add_theme_constant_override("separation", 8)
+	audio_margin.add_child(audio_vbox)
+
+	var audio_hdr := HBoxContainer.new()
+	audio_hdr.add_theme_constant_override("separation", 8)
+	audio_vbox.add_child(audio_hdr)
+
+	var audio_title := Label.new()
+	audio_title.text = "声音设置"
+	audio_title.add_theme_font_size_override("font_size", 14)
+	audio_title.add_theme_color_override("font_color", UiTheme.TEXT_DARK)
+	audio_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	audio_hdr.add_child(audio_title)
+
+	_mute_check = CheckBox.new()
+	_mute_check.text = "静音"
+	_mute_check.add_theme_color_override("font_color", UiTheme.TEXT_DARK)
+	_mute_check.add_theme_color_override("font_pressed_color", UiTheme.ACCENT_TERRACOTTA)
+	_mute_check.add_theme_color_override("font_hover_color", UiTheme.TEXT_DARK)
+	_mute_check.toggled.connect(_on_mute_toggled)
+	audio_hdr.add_child(_mute_check)
+
+	var test_sfx_btn := Button.new()
+	test_sfx_btn.text = "试听"
+	test_sfx_btn.add_theme_stylebox_override("normal", UiTheme.make_button_style(UiTheme.BG_SLOT, 4))
+	test_sfx_btn.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+	test_sfx_btn.add_theme_font_size_override("font_size", 12)
+	test_sfx_btn.pressed.connect(func():
+		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+			_audio_manager.play_sfx("interact_chime", -2.0)
+	)
+	audio_hdr.add_child(test_sfx_btn)
+
+	var master_row := _make_volume_slider_row("总音量", Callable(self, "_on_master_volume_changed"))
+	_master_slider = master_row["slider"]
+	_master_val_lbl = master_row["value_label"]
+	audio_vbox.add_child(master_row["row"])
+
+	var sfx_row := _make_volume_slider_row("动作音效", Callable(self, "_on_sfx_volume_changed"))
+	_sfx_slider = sfx_row["slider"]
+	_sfx_val_lbl = sfx_row["value_label"]
+	audio_vbox.add_child(sfx_row["row"])
+
+	var amb_row := _make_volume_slider_row("环境风声", Callable(self, "_on_ambient_volume_changed"))
+	_ambient_slider = amb_row["slider"]
+	_ambient_val_lbl = amb_row["value_label"]
+	audio_vbox.add_child(amb_row["row"])
+
 	var save_btn := Button.new()
 	save_btn.text = "保存世界"
 	save_btn.add_theme_stylebox_override("normal", UiTheme.make_button_style(UiTheme.ACCENT_SAGE))
@@ -495,6 +566,94 @@ func _build_menu_modal() -> void:
 	licenses_btn.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
 	licenses_btn.pressed.connect(open_licenses)
 	vbox.add_child(licenses_btn)
+
+	_sync_audio_settings_ui()
+
+func _make_volume_slider_row(label_text: String, on_changed: Callable) -> Dictionary:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.custom_minimum_size = Vector2(64, 0)
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", UiTheme.TEXT_DARK)
+	row.add_child(lbl)
+
+	var slider := HSlider.new()
+	slider.min_value = 0.0
+	slider.max_value = 100.0
+	slider.step = 1.0
+	slider.value = 100.0
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.value_changed.connect(on_changed)
+	row.add_child(slider)
+
+	var val_lbl := Label.new()
+	val_lbl.text = "100%"
+	val_lbl.custom_minimum_size = Vector2(42, 0)
+	val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	val_lbl.add_theme_font_size_override("font_size", 12)
+	val_lbl.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
+	row.add_child(val_lbl)
+
+	return {"row": row, "slider": slider, "value_label": val_lbl}
+
+func _sync_audio_settings_ui() -> void:
+	if _audio_manager == null or not _audio_manager.has_method("get_audio_settings"):
+		return
+	var st: Dictionary = _audio_manager.get_audio_settings()
+	_syncing_audio_ui = true
+	var muted: bool = bool(st.get("muted", false))
+	var mv: float = roundf(clampf(float(st.get("master_volume", 1.0)), 0.0, 1.0) * 100.0)
+	var sv: float = roundf(clampf(float(st.get("sfx_volume", 1.0)), 0.0, 1.0) * 100.0)
+	var av: float = roundf(clampf(float(st.get("ambient_volume", 1.0)), 0.0, 1.0) * 100.0)
+	if _mute_check != null:
+		_mute_check.button_pressed = muted
+	if _master_slider != null:
+		_master_slider.value = mv
+	if _master_val_lbl != null:
+		_master_val_lbl.text = "%d%%" % int(mv)
+	if _sfx_slider != null:
+		_sfx_slider.value = sv
+	if _sfx_val_lbl != null:
+		_sfx_val_lbl.text = "%d%%" % int(sv)
+	if _ambient_slider != null:
+		_ambient_slider.value = av
+	if _ambient_val_lbl != null:
+		_ambient_val_lbl.text = "%d%%" % int(av)
+	_syncing_audio_ui = false
+
+func _on_mute_toggled(pressed: bool) -> void:
+	if _syncing_audio_ui:
+		return
+	if _audio_manager != null and _audio_manager.has_method("set_muted"):
+		_audio_manager.set_muted(pressed)
+
+func _on_master_volume_changed(val: float) -> void:
+	if _master_val_lbl != null:
+		_master_val_lbl.text = "%d%%" % int(roundf(val))
+	if _syncing_audio_ui:
+		return
+	if _audio_manager != null and _audio_manager.has_method("set_master_volume"):
+		_audio_manager.set_master_volume(val / 100.0)
+
+func _on_sfx_volume_changed(val: float) -> void:
+	if _sfx_val_lbl != null:
+		_sfx_val_lbl.text = "%d%%" % int(roundf(val))
+	if _syncing_audio_ui:
+		return
+	if _audio_manager != null and _audio_manager.has_method("set_sfx_volume"):
+		_audio_manager.set_sfx_volume(val / 100.0)
+
+func _on_ambient_volume_changed(val: float) -> void:
+	if _ambient_val_lbl != null:
+		_ambient_val_lbl.text = "%d%%" % int(roundf(val))
+	if _syncing_audio_ui:
+		return
+	if _audio_manager != null and _audio_manager.has_method("set_ambient_volume"):
+		_audio_manager.set_ambient_volume(val / 100.0)
 
 func _build_licenses_modal() -> void:
 	_licenses_modal = PanelContainer.new()
@@ -919,6 +1078,7 @@ func toggle_workbench() -> void:
 func open_menu() -> void:
 	close_all_modals()
 	_menu_open = true
+	_sync_audio_settings_ui()
 	if _menu_modal != null:
 		_menu_modal.visible = true
 	_emit_blocking_state()

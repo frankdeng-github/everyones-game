@@ -64,6 +64,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /assets/icons/items/{file}", s.handleItemIconAsset)
 	mux.HandleFunc("GET /assets/models/entities/{file}", s.handleModelAsset)
 	mux.HandleFunc("GET /assets/concepts/entities/{file}", s.handleConceptAsset)
+	mux.HandleFunc("GET /assets/audio/{file}", s.handleAudioAsset)
 
 	mux.HandleFunc("GET /api/v1/workbench/catalog", s.handleGetCatalog)
 	mux.HandleFunc("PUT /api/v1/workbench/blocks", s.handlePutBlocks)
@@ -98,6 +99,10 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/workbench/art/prompt/specs", s.handleGetPromptSpecs)
 	mux.HandleFunc("PUT /api/v1/workbench/art/prompt/specs/{asset_id}", s.handlePutPromptSpec)
 	mux.HandleFunc("POST /api/v1/workbench/art/prompt/compile", s.handleCompilePrompt)
+	mux.HandleFunc("GET /api/v1/workbench/audio/catalog", s.handleAudioCatalog)
+	mux.HandleFunc("POST /api/v1/workbench/audio/generate", s.handleAudioGenerate)
+	mux.HandleFunc("POST /api/v1/workbench/audio/generate-starter", s.handleAudioGenerateStarter)
+	mux.HandleFunc("POST /api/v1/workbench/audio/upload/{name}", s.handleAudioUpload)
 	mux.HandleFunc("GET /api/v1/workbench/godot/status", s.handleGodotStatus)
 	mux.HandleFunc("POST /api/v1/workbench/godot/reimport", s.handleGodotReimport)
 	mux.HandleFunc("POST /api/v1/workbench/map-preview", s.handleMapPreview)

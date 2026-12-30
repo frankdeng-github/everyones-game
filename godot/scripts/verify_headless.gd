@@ -201,6 +201,36 @@ func _init() -> void:
 		return
 	audio_mgr.stop_ambient()
 
+	var audio_cfg_path := save_dir.path_join("audio_settings_test.json")
+	audio_mgr.set_master_volume(0.6)
+	audio_mgr.set_sfx_volume(0.5)
+	audio_mgr.set_ambient_volume(0.4)
+	if not audio_mgr.save_settings(audio_cfg_path):
+		printerr("[HEADLESS_VERIFY] FAIL: AudioManager.save_settings failed")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	audio_mgr.set_muted(true)
+	if audio_mgr.play_sfx("ui_click"):
+		printerr("[HEADLESS_VERIFY] FAIL: muted AudioManager should suppress play_sfx")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	audio_mgr.set_master_volume(1.0)
+	audio_mgr.set_muted(false)
+	if not audio_mgr.load_settings(audio_cfg_path) or absf(audio_mgr.get_master_volume() - 0.6) > 0.01 or absf(audio_mgr.get_sfx_volume() - 0.5) > 0.01 or absf(audio_mgr.get_ambient_volume() - 0.4) > 0.01:
+		printerr("[HEADLESS_VERIFY] FAIL: AudioManager.load_settings round-trip mismatch: %s" % str(audio_mgr.get_audio_settings()))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	audio_mgr.set_master_volume(1.0)
+	audio_mgr.set_sfx_volume(1.0)
+	audio_mgr.set_ambient_volume(1.0)
+	var hud_initial := root_node.get_node_or_null("HudLayer")
+	if hud_initial != null and hud_initial.has_method("open_menu") and hud_initial.has_method("close_all_modals"):
+		hud_initial.open_menu()
+		hud_initial.close_all_modals()
+
 	# Assert active_map == "sunlit_grove" in data/workbench.json
 	var wb_file := FileAccess.open("res://../data/workbench.json", FileAccess.READ)
 	var wb_parsed = JSON.parse_string(wb_file.get_as_text()) if wb_file != null else null

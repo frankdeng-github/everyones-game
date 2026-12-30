@@ -12,6 +12,7 @@ var _container_panel: PanelContainer
 var _container_grid: GridContainer
 var _licenses_panel: PanelContainer
 var _licenses_text: TextEdit
+var _audio_btn: Button
 var _selected_slot: int = 0
 
 func _ready() -> void:
@@ -84,6 +85,16 @@ func _build_ui() -> void:
 	_container_grid = GridContainer.new()
 	_container_grid.columns = 4
 	_container_panel.add_child(_container_grid)
+
+	_audio_btn = Button.new()
+	_audio_btn.text = "声音: 开"
+	_audio_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_audio_btn.offset_left = -256
+	_audio_btn.offset_top = 16
+	_audio_btn.offset_right = -160
+	_audio_btn.offset_bottom = 48
+	_audio_btn.pressed.connect(_toggle_runtime_mute)
+	root.add_child(_audio_btn)
 
 	var licenses_btn := Button.new()
 	licenses_btn.text = "开源许可 / 声明"
@@ -239,6 +250,15 @@ func _show_licenses_tab(tab: String) -> void:
 			"everyones-game uses Godot Engine (MIT), FreeType, ENet, Mbed TLS, gdext (MPL-2.0), and Rust/Go open-source packages."
 		)
 
+
+func _toggle_runtime_mute() -> void:
+	var am := get_node_or_null("../AudioManager")
+	if am == null or not am.has_method("set_muted") or not am.has_method("is_muted"):
+		return
+	var next_muted: bool = not bool(am.is_muted())
+	am.set_muted(next_muted)
+	if _audio_btn != null:
+		_audio_btn.text = "声音: 静音" if next_muted else "声音: 开"
 
 func open_licenses_modal() -> void:
 	_show_licenses_tab("oss")

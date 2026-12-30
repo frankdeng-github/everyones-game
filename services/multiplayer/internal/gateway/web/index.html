@@ -124,6 +124,7 @@
         <button type="button" role="tab" id="tab-maps" aria-selected="false">地图设计</button>
         <button type="button" role="tab" id="tab-lobby" aria-selected="false">联机大厅</button>
         <button type="button" role="tab" id="tab-art" aria-selected="false">美术工坊</button>
+        <button type="button" role="tab" id="tab-audio" aria-selected="false">音效工坊</button>
         <button type="button" role="tab" id="tab-cards" aria-selected="false">创作评审板</button>
         <button type="button" role="tab" id="tab-engine" aria-selected="false">引擎与体检</button>
       </div>
@@ -623,6 +624,102 @@
 
         <div class="art-gaps-list" id="art-gaps-list">
           <p class="muted">点击「扫描缺口」或等待自动加载...</p>
+        </div>
+      </div>
+
+      <!-- Panel 5B: Audio Workshop -->
+      <div role="tabpanel" id="panel-audio" aria-labelledby="tab-audio" class="tabpanel" hidden>
+        <div class="art-status-bar">
+          <div class="art-badges">
+            <span class="art-badge" id="audio-badge-mirli">Mirli AI · 检测中</span>
+            <span class="art-badge" id="audio-badge-ffmpeg">音频编码 · 检测中</span>
+            <span class="art-badge" id="audio-badge-summary">已就绪音效: 加载中</span>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-audio-ask-ai">让 AI 设计音效</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-audio-refresh">刷新清单</button>
+          </div>
+        </div>
+
+        <div class="audio-settings-card">
+          <div class="audio-settings-row">
+            <label class="control-label">
+              <span>Mirli 服务地址</span>
+              <input type="url" id="audio-mirli-url" class="audio-url-input" value="http://127.0.0.1:17494" placeholder="http://127.0.0.1:17494">
+            </label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-audio-probe">检测连接</button>
+            <label class="control-label">
+              <span>默认生成方式</span>
+              <select id="audio-default-provider" aria-label="默认音效生成方式">
+                <option value="auto" selected>自动路由 (AI + 程序化混合)</option>
+                <option value="procedural">纯程序化波形合成 (免 AI 秒出)</option>
+                <option value="hybrid">AI + 程序化起音混合</option>
+                <option value="mirli">纯 Mirli AI 生成</option>
+              </select>
+            </label>
+            <label class="audio-check-label">
+              <input type="checkbox" id="audio-fallback-procedural" checked>
+              <span>Mirli 离线时自动回退程序化合成</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="section-head">
+          <div class="filter-pills" id="audio-filter-pills" role="group" aria-label="音效分类筛选">
+            <button type="button" class="pill active" data-audio-filter="all">全部音效</button>
+            <button type="button" class="pill" data-audio-filter="sfx">动作音效</button>
+            <button type="button" class="pill" data-audio-filter="ui">界面提示</button>
+            <button type="button" class="pill" data-audio-filter="ambient">环境风声</button>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-audio-toggle-new">+ 新增自定义音效</button>
+            <button type="button" class="btn btn-sage btn-sm" id="btn-audio-generate-starter">一键生成全套项目音效</button>
+          </div>
+        </div>
+
+        <div class="card" id="audio-new-cue-card" hidden>
+          <form id="audio-new-form" class="audio-new-form">
+            <div class="params-grid">
+              <label>
+                <span>音效标识 (英文/下划线)</span>
+                <input type="text" id="audio-new-id" placeholder="例如 chest_open" pattern="[a-z0-9_]+" required>
+              </label>
+              <label>
+                <span>中文名称</span>
+                <input type="text" id="audio-new-title" placeholder="例如 宝箱开启">
+              </label>
+              <label>
+                <span>分类</span>
+                <select id="audio-new-category">
+                  <option value="sfx">动作音效</option>
+                  <option value="ui">界面提示</option>
+                  <option value="ambient">环境风声</option>
+                </select>
+              </label>
+              <label>
+                <span>时长 (秒)</span>
+                <input type="number" id="audio-new-duration" value="0.45" min="0.08" max="30" step="0.05">
+              </label>
+            </div>
+            <label class="audio-new-prompt-label">
+              <span>声音提示词 (Prompt)</span>
+              <input type="text" id="audio-new-prompt" placeholder="例如 wooden treasure chest latch click and warm creak">
+            </label>
+            <div class="audio-new-footer">
+              <label class="audio-check-label">
+                <input type="checkbox" id="audio-new-loop">
+                <span>无缝循环播放 (适合环境音)</span>
+              </label>
+              <div class="btn-group">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-audio-cancel-new">取消</button>
+                <button type="submit" class="btn btn-primary btn-sm" id="btn-audio-create-submit">创建并生成</button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <div class="art-gaps-list" id="audio-cues-list">
+          <p class="muted">正在加载项目音效清单...</p>
         </div>
       </div>
 

@@ -6,36 +6,63 @@ import { initMap, renderMapPreset, refreshMapPreview } from "./js/map.js";
 import { initStructure, renderStructureEditor, refreshLobby } from "./js/structure.js";
 import { initAI, loadRuntimes, loadSessions } from "./js/ai.js";
 import { initArt, loadArtGaps } from "./js/art.js";
+import { initAudio, loadAudioCatalog } from "./js/audio.js";
 import { initCards, loadWorkspaceCards, openWorkspaceCard } from "./js/cards.js";
 import { initActivity, loadFileActivity } from "./js/activity.js";
 
 function initTabs() {
+  const tablist = document.querySelector(".studio-pane > .tablist");
   const tabs = Array.from(document.querySelectorAll('.studio-pane > .tablist > [role="tab"]'));
   const panels = Array.from(document.querySelectorAll('.studio-pane > [role="tabpanel"]'));
-  tabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
-      panels.forEach((p) => {
-        p.hidden = p.getAttribute("aria-labelledby") !== tab.id;
-      });
-      if (tab.id === "tab-content") setActiveSector("blocks");
-      if (tab.id === "tab-entities") setActiveSector("entities");
-      if (tab.id === "tab-maps") {
-        setActiveSector("maps");
-        renderMapPreset();
-        renderStructureEditor();
-      }
-      if (tab.id === "tab-art") {
-        setActiveSector("art");
-        loadArtGaps();
-      }
-      if (tab.id === "tab-cards") {
-        setActiveSector("cards");
-        loadWorkspaceCards(state.activeProjectId);
-      }
-      if (tab.id === "tab-engine") setActiveSector("review");
-      setEntity3DVisible(tab.id === "tab-entities");
+  const activateTab = (tab) => {
+    tabs.forEach((t) => {
+      const selected = t === tab;
+      t.setAttribute("aria-selected", String(selected));
+      t.tabIndex = selected ? 0 : -1;
     });
+    tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    panels.forEach((p) => {
+      p.hidden = p.getAttribute("aria-labelledby") !== tab.id;
+    });
+    if (tab.id === "tab-content") setActiveSector("blocks");
+    if (tab.id === "tab-entities") setActiveSector("entities");
+    if (tab.id === "tab-maps") {
+      setActiveSector("maps");
+      renderMapPreset();
+      renderStructureEditor();
+    }
+    if (tab.id === "tab-art") {
+      setActiveSector("art");
+      loadArtGaps();
+    }
+    if (tab.id === "tab-audio") {
+      setActiveSector("audio");
+      loadAudioCatalog();
+    }
+    if (tab.id === "tab-cards") {
+      setActiveSector("cards");
+      loadWorkspaceCards(state.activeProjectId);
+    }
+    if (tab.id === "tab-engine") setActiveSector("review");
+    setEntity3DVisible(tab.id === "tab-entities");
+  };
+  tabs.forEach((tab, idx) => {
+    tab.tabIndex = idx === 0 ? 0 : -1;
+    tab.addEventListener("click", () => activateTab(tab));
+  });
+  tablist?.addEventListener("keydown", (e) => {
+    const curIdx = tabs.indexOf(document.activeElement);
+    if (curIdx < 0) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (curIdx + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") nextIdx = (curIdx - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = tabs.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      tabs[nextIdx].focus();
+      activateTab(tabs[nextIdx]);
+    }
   });
 
   document.querySelectorAll(".subtab").forEach((btn) => {
@@ -141,6 +168,9 @@ async function loadProjects() {
     state.activeProjectId = sel.value || "";
     hooks.onActiveProjectChanged?.();
     await hooks.renderSelectedEntity3D?.();
+    if (el("tab-audio")?.getAttribute("aria-selected") === "true") {
+      await loadAudioCatalog();
+    }
     await loadWorkspaceCards(state.activeProjectId);
     await loadFileActivity(state.activeProjectId, state.sessionId);
     await hooks.refreshProjectSessions();
@@ -166,6 +196,8 @@ async function applyDeepLink() {
   const tab = params.get("tab");
   if (tab === "cards") {
     el("tab-cards")?.click();
+  } else if (tab === "audio") {
+    el("tab-audio")?.click();
   }
   const cardParam = params.get("card");
   if (cardParam) {
@@ -188,6 +220,7 @@ initMap();
 initStructure();
 initAI();
 initArt();
+initAudio();
 initCards();
 initActivity();
 
