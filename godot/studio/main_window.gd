@@ -119,7 +119,7 @@ func _wire_panels() -> void:
 			studio_ctx.connect("ai_context_requested", Callable(self, "_on_ai_context_requested"))
 
 
-func _on_project_mutated() -> void:
+func _on_project_mutated(_reason: String = "") -> void:
 	if viewport_panel != null and viewport_panel.has_method("hot_reload"):
 		viewport_panel.call("hot_reload")
 	if inspector_panel != null and inspector_panel.has_method("refresh_catalog"):

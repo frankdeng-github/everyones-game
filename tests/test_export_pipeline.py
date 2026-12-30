@@ -301,3 +301,19 @@ def test_export_project_excludes_project_local_dev_assets(tmp_path: Path) -> Non
         ".inspect.json",
     ):
         assert not (gd / "assets" / "models" / "entities" / f"hero{suffix}").exists()
+
+
+def test_validate_project_runs_cli_with_base_pack_when_extending(tmp_path: Path) -> None:
+    fake_repo = _make_fake_repo(tmp_path / "repo")
+    cli_bin = fake_repo / "rust" / "target" / "debug" / "voxel-schema-cli"
+    cli_bin.parent.mkdir(parents=True)
+    cli_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+    proj_dir = _make_fake_project(tmp_path / "proj_base", extends_base=True)
+    with patch("subprocess.run") as mock_run:
+        ep.validate_project(proj_dir, repo_root=fake_repo)
+
+    mock_run.assert_called_once_with(
+        [str(cli_bin), "validate", "--project", str(proj_dir), "--base-pack", str(fake_repo / "data")],
+        check=True,
+    )

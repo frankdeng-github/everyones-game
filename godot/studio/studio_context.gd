@@ -18,7 +18,9 @@ var schemas: Dictionary = {}
 func set_active_project(record: Dictionary, manifest_dict: Dictionary) -> void:
 	active_project_id = str(record.get("id", ""))
 	active_project_path = str(record.get("path", ""))
-	base_pack_path = str(record.get("base_pack_path", manifest_dict.get("base_pack_path", "")))
+	var next_base_pack: String = str(record.get("base_pack_path", manifest_dict.get("base_pack_path", "")))
+	if not next_base_pack.is_empty():
+		base_pack_path = next_base_pack
 	manifest = manifest_dict.duplicate(true)
 	project_opened.emit(record.duplicate(true), manifest)
 
