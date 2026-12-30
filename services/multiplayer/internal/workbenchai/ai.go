@@ -701,6 +701,10 @@ func (svc *Service) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	if !svc.requireLocal(w, r, true) {
 		return
 	}
+	if !svc.IsRepoModeEnabled() {
+		writeError(w, http.StatusForbidden, ErrCodeRepoModeDisabled, "repo mode is disabled; start server with EG_ENABLE_REPO_MODE=1")
+		return
+	}
 	var req struct {
 		SessionID  string `json:"session_id"`
 		Runtime    string `json:"runtime"`
@@ -1092,6 +1096,174 @@ func buildAgySettingsJSON(configDir string, extraAllow, extraDeny []string) stri
 	return string(b)
 }
 
+func normalizeProjectPermission(permission string) string {
+	switch strings.TrimSpace(permission) {
+	case PermissionReadOnly:
+		return PermissionReadOnly
+	default:
+		return PermissionWorkspaceWrite
+	}
+}
+
+var projectReadOnlyMCPAllowRules = []string{
+	"mcp(everyones-game/eg_get_catalog)",
+	"mcp(everyones-game/project_get_manifest)",
+	"mcp(everyones-game/project_get_schemas)",
+	"mcp(everyones-game/project_list_snapshots)",
+	"mcp(everyones-game/workspace_list_cards)",
+	"mcp(everyones-game/workspace_get_card)",
+	"mcp(everyones-game/art_scan_gaps)",
+	"mcp(everyones-game/audio_scan_gaps)",
+	"mcp(everyones-game/entity_get_3d_status)",
+	"mcp(everyones-game/entity_inspect_3d_model)",
+	"mcp(everyones-game/godot_get_status)",
+	"mcp(everyones-game/godot_get_scene_tree)",
+	"mcp(everyones-game/godot_get_runtime_errors)",
+	"mcp(everyones-game/cc0_search_assets)",
+}
+
+func buildAgyProjectSettingsJSON(configDir, projectPath, repoRoot, permission string) string {
+	perm := normalizeProjectPermission(permission)
+	cleanRepo := filepath.Clean(strings.TrimSpace(repoRoot))
+	cleanProj := filepath.Clean(strings.TrimSpace(projectPath))
+
+	deny := []string{"command(*)"}
+	if cleanRepo != "" && cleanRepo != "." {
+		deny = append(deny,
+			"write_file("+cleanRepo+")",
+			"edit_file("+cleanRepo+")",
+			"replace_file_content("+cleanRepo+")",
+			"multi_replace_file_content("+cleanRepo+")",
+		)
+	}
+
+	var allow []string
+	if perm == PermissionReadOnly {
+		deny = append(deny,
+			"write_file(*)",
+			"edit_file(*)",
+			"replace_file_content(*)",
+			"multi_replace_file_content(*)",
+		)
+		allow = append(allow, projectReadOnlyMCPAllowRules...)
+	} else {
+		allow = append(allow, "mcp(everyones-game/*)")
+		if cleanProj != "" && cleanProj != "." {
+			allow = append(allow, "write_file("+cleanProj+")")
+		}
+	}
+	return buildAgySettingsJSON(configDir, allow, deny)
+}
+
+func tomlQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func buildProjectAICommand(
+	ctx context.Context,
+	runtimeID, execPath, projectPath, repoRoot, mcpPath, permission, model, configDir, nativeID, sysPrompt, prompt string,
+) (*exec.Cmd, string) {
+	perm := normalizeProjectPermission(permission)
+	var cmd *exec.Cmd
+	var stdinPayload string
+
+	switch runtimeID {
+	case "antigravity":
+		body := prompt
+		if nativeID == "" {
+			body = sysPrompt + "\n\n---\nUser request:\n" + prompt
+		}
+		args := []string{
+			"--no-server",
+			"--output-format", "stream-json",
+			"--mode", "auto",
+			"--sandbox",
+			"--settings", buildAgyProjectSettingsJSON(configDir, projectPath, repoRoot, perm),
+		}
+		if nativeID != "" {
+			args = append(args, "--resume", nativeID)
+		}
+		if strings.TrimSpace(model) != "" {
+			args = append(args, "--model", strings.TrimSpace(model))
+		}
+		args = append(args, "-p="+body)
+		cmd = exec.CommandContext(ctx, execPath, args...)
+		cmd.Dir = projectPath
+
+	case "claude":
+		permMode := "acceptEdits"
+		if perm == PermissionReadOnly {
+			permMode = "plan"
+		}
+		args := []string{
+			"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+			"--restricted", "--strict-mcp-config", "--mcp-config", mcpPath,
+			"--permission-mode", permMode,
+			"--append-system-prompt", sysPrompt,
+		}
+		if nativeID != "" {
+			args = append(args, "--resume", nativeID)
+		}
+		if strings.TrimSpace(model) != "" {
+			args = append(args, "--model", strings.TrimSpace(model))
+		}
+		cmd = exec.CommandContext(ctx, execPath, args...)
+		cmd.Dir = projectPath
+		env := append(os.Environ(),
+			"CLAUDE_CODE_ENTRYPOINT=everyones-game-workbench",
+			"CLAUDE_CODE_DISABLE_ARTIFACT=1",
+			"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1",
+			"CLAUDE_CODE_DISABLE_CRON=1",
+		)
+		if strings.TrimSpace(configDir) != "" {
+			env = append(env, "CLAUDE_CONFIG_DIR="+strings.TrimSpace(configDir))
+		}
+		cmd.Env = env
+		stdinPayload = prompt
+
+	case "codex":
+		var args []string
+		if nativeID != "" {
+			args = []string{"exec", "resume", nativeID}
+		} else {
+			args = []string{"exec"}
+		}
+		args = append(args, "--json", "--skip-git-repo-check", "-s", perm)
+		if nativeID == "" {
+			args = append(args, "-C", projectPath)
+		}
+		mcpScript := filepath.Join(repoRoot, "tools", "mcp", "everyones_game_mcp.py")
+		basePack := filepath.Join(repoRoot, "data")
+		args = append(args,
+			"-c", fmt.Sprintf("mcp_servers.everyones-game.command=%s", tomlQuote("python3")),
+			"-c", fmt.Sprintf("mcp_servers.everyones-game.args=[%s, %s, %s, %s, %s]",
+				tomlQuote(mcpScript),
+				tomlQuote("--project"),
+				tomlQuote(projectPath),
+				tomlQuote("--base-pack"),
+				tomlQuote(basePack),
+			),
+			"-c", fmt.Sprintf("mcp_servers.everyones-game.cwd=%s", tomlQuote(projectPath)),
+		)
+		if strings.TrimSpace(model) != "" {
+			args = append(args, "-m", strings.TrimSpace(model))
+		}
+		args = append(args, "-")
+		cmd = exec.CommandContext(ctx, execPath, args...)
+		cmd.Dir = projectPath
+		if strings.TrimSpace(configDir) != "" {
+			cmd.Env = append(os.Environ(), "CODEX_HOME="+strings.TrimSpace(configDir))
+		}
+		if nativeID == "" {
+			stdinPayload = sysPrompt + "\n\n---\nUser request:\n" + prompt
+		} else {
+			stdinPayload = prompt
+		}
+	}
+	return cmd, stdinPayload
+}
+
 func buildAICommand(
 	ctx context.Context,
 	runtimeID, execPath, workdir, permission, model, configDir, nativeID, sysPrompt, prompt string,
@@ -1235,6 +1407,7 @@ func (svc *Service) RegisterRoutes(mux *http.ServeMux, requireLocal func(http.Re
 	mux.HandleFunc("POST /api/v1/workbench/chat/stream", svc.handleChatStream)
 	mux.HandleFunc("POST /api/v1/workbench/chat/abort", svc.handleChatAbort)
 	mux.HandleFunc("POST /api/v1/workbench/verify", svc.handleRunVerify)
+	mux.HandleFunc("GET /api/v1/workbench/skills/health", svc.handleGetSkillsHealth)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
