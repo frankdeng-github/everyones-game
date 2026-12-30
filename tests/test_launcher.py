@@ -320,3 +320,50 @@ def test_ensure_backend_reuses_healthy_backend_when_env_flag_set(
         False,
         None,
     )
+
+
+def test_dev_repo_mode_flag_and_ensure_backend_mismatch(monkeypatch, tmp_path):
+    captured_envs = []
+
+    def fake_ensure_backend(addr, env, rebuild=True):
+        captured_envs.append(dict(env))
+        return False, None
+
+    monkeypatch.setattr(launcher, "ensure_backend", fake_ensure_backend)
+    monkeypatch.setattr(launcher, "open_browser", lambda *_a, **_kw: True)
+    rc = launcher.main(["workbench", "--dev-repo-mode", "--no-build"])
+    assert rc == 0
+    assert captured_envs and captured_envs[0].get("EG_ENABLE_REPO_MODE") == "1"
+
+    # When health reports repo_mode_enabled=False but EG_ENABLE_REPO_MODE=1, ensure_backend must restart
+    monkeypatch.undo()
+    backend_bin = tmp_path / "controlplane"
+    backend_bin.write_bytes(b"bin")
+    monkeypatch.setattr(launcher, "ROOT", tmp_path)
+    monkeypatch.setattr(launcher, "BACKEND_BIN", backend_bin)
+    monkeypatch.setattr(launcher, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(launcher, "LAUNCHER_LOG", tmp_path / "state" / "launcher.log")
+    monkeypatch.setattr(
+        launcher,
+        "get_backend_health",
+        lambda _addr, timeout=0.5: {"status": "ok", "workbench_enabled": True, "repo_mode_enabled": False},
+    )
+    stopped = []
+    monkeypatch.setattr(launcher, "stop_pid_file", lambda p: stopped.append(p))
+    health_calls = [0]
+
+    def fake_is_healthy(*_a, **_kw):
+        health_calls[0] += 1
+        return health_calls[0] > 1
+
+    monkeypatch.setattr(launcher, "is_backend_healthy", fake_is_healthy)
+
+    class DummyProc:
+        pid = 43210
+
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *_a, **_kw: DummyProc())
+
+    started, pid = launcher.ensure_backend("127.0.0.1:18080", {"EG_ENABLE_REPO_MODE": "1"}, rebuild=False)
+    assert started is True
+    assert pid == 43210
+    assert stopped

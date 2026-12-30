@@ -12,7 +12,7 @@ Prepare a complete, verifiable handoff package after implementation and visual r
    - Run `project_validate` and `project_create_snapshot` before packaging.
    - Export project artifacts via `project_export` if applicable.
 2. **Engine & Catalog Verification**:
-   - Run `eg_run_verify` and confirm `godot_get_runtime_errors` reports zero errors.
+   - Run `eg_run_verify` (**Engine Dev Mode only**; in **Project Mode**, use `project_validate` + `godot_reload_project`) and confirm `godot_get_runtime_errors` reports zero errors.
    - Verify `art_scan_gaps` and `audio_scan_gaps` have no unaddressed blockers for the feature.
 3. **Delivery Manifest Gate**:
    - Run `workspace_verify_delivery` and confirm `ok: true`, `integrity_verified: true`, `visual_approved: true`, and `engine_ready: true`.

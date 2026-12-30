@@ -71,10 +71,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/rooms/{id}", s.handleCloseRoom)
 
 	s.mux.HandleFunc("POST /api/v1/tickets/verify", s.handleVerifyTicket)
-	workbench.New(s.cfg.WorkbenchRoot, s.cfg.StateDir, workbenchFS, s.logger).RegisterRoutes(s.mux)
+	wbSvc := workbench.New(s.cfg.WorkbenchRoot, s.cfg.StateDir, workbenchFS, s.logger)
+	aiSvc := workbenchai.NewService(s.cfg.StateDir)
+	aiSvc.SetRepoModeEnabled(s.cfg.EnableRepoMode)
+	wbSvc.SetAIService(aiSvc)
+	wbSvc.SetRepoModeEnabled(s.cfg.EnableRepoMode)
+	wbSvc.RegisterRoutes(s.mux)
 	projectsSvc := projects.NewService(s.cfg.WorkbenchRoot, s.cfg.StateDir, s.logger)
 	projectsSvc.RegisterRoutes(s.mux)
-	aiSvc := workbenchai.NewService(s.cfg.StateDir)
 	projAdapter := &projectProviderAdapter{svc: projectsSvc}
 	aiSvc.RegisterProjectRoutes(s.mux, projAdapter)
 	aiSvc.RegisterFileActivityRoutes(s.mux, projAdapter)
@@ -127,9 +131,10 @@ func (a *workspaceCardsProviderAdapter) GetProject(id string) (workspacecards.Pr
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":           "ok",
-		"protocol_version": protocol.ProtocolVersion,
+		"status":            "ok",
+		"protocol_version":  protocol.ProtocolVersion,
 		"workbench_enabled": s.cfg.WorkbenchRoot != "",
+		"repo_mode_enabled": s.cfg.EnableRepoMode,
 	})
 }
 

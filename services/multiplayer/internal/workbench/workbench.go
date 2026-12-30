@@ -183,6 +183,17 @@ func (s *Service) requireWorkbenchLocal(w http.ResponseWriter, r *http.Request, 
 	return true
 }
 
+func (s *Service) requireRepoWrite(w http.ResponseWriter, r *http.Request) bool {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return false
+	}
+	if !s.repoModeEnabled {
+		writeError(w, http.StatusForbidden, "repo_mode_disabled", "引擎源码/基础包默认只读；请使用项目模式 AI / Godot Studio，或以 EG_ENABLE_REPO_MODE=1 启动开发者模式")
+		return false
+	}
+	return true
+}
+
 func isLoopbackRequest(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
 	if err != nil {
@@ -288,7 +299,7 @@ func (s *Service) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handlePutBlocks(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	var blocks []workbenchBlock
@@ -334,7 +345,7 @@ func (s *Service) handlePutBlocks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handlePostBlockTexture(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	name := strings.TrimSpace(r.PathValue("name"))
@@ -437,7 +448,7 @@ func (s *Service) handlePostBlockTexture(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Service) handlePutRecipes(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	var recipes []workbenchRecipe
@@ -742,7 +753,7 @@ func validateKeyedRecords(records []map[string]any, kind string) (map[string]str
 }
 
 func (s *Service) handlePutItems(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	var items []map[string]any
@@ -762,7 +773,7 @@ func (s *Service) handlePutItems(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handlePutEntities(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	var entities []map[string]any
@@ -787,7 +798,7 @@ func (s *Service) handlePutEntities(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handlePutBiomes(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	var biomes []map[string]any
@@ -811,7 +822,7 @@ func (s *Service) handlePutBiomes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handlePutMap(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
@@ -839,7 +850,7 @@ func (s *Service) handlePutMap(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleDeleteMap(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
@@ -880,7 +891,7 @@ func (s *Service) handleDeleteMap(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handlePutActiveMap(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	var req struct {
@@ -909,7 +920,7 @@ func (s *Service) handlePutActiveMap(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handlePutStructure(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
@@ -944,7 +955,7 @@ func (s *Service) handlePutStructure(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleDeleteStructure(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
@@ -997,7 +1008,7 @@ func isValidSpriteDimensions(w, h int) bool {
 }
 
 func (s *Service) handlePostSprite(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	name := r.PathValue("name")
@@ -1141,7 +1152,7 @@ func (s *Service) handleArtGaps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	var req struct {
@@ -1212,7 +1223,7 @@ func (s *Service) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleArtSync(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	var req struct {
@@ -1243,7 +1254,7 @@ func (s *Service) handleArtSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	var req struct {
@@ -1309,7 +1320,7 @@ func (s *Service) handleGodotStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGodotReimport(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
@@ -1501,11 +1512,22 @@ func (s *Service) handleMapPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 type Service struct {
-	root     string
-	stateDir string
-	webFS    fs.FS
-	logger   *slog.Logger
-	ai       *workbenchai.Service
+	root            string
+	stateDir        string
+	webFS           fs.FS
+	logger          *slog.Logger
+	ai              *workbenchai.Service
+	repoModeEnabled bool
+}
+
+func (s *Service) SetRepoModeEnabled(enabled bool) {
+	s.repoModeEnabled = enabled
+}
+
+func (s *Service) SetAIService(ai *workbenchai.Service) {
+	if ai != nil {
+		s.ai = ai
+	}
 }
 
 func New(root, stateDir string, webFS fs.FS, logger *slog.Logger) *Service {

@@ -24,6 +24,10 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tools.assets.wave1_workspace_contracts import ENGINE_ONLY_MCP_TOOLS
 DATA_DIR = REPO_ROOT / "data"
 CREATE_ART_BRIDGE = REPO_ROOT / "tools" / "assets" / "create_art_bridge.py"
 MEDIA_ROUTER = REPO_ROOT / "tools" / "assets" / "media_router.py"
@@ -110,9 +114,26 @@ def _rel_path(path: Path) -> str:
 
 
 def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str = "key") -> dict[str, Any]:
+    item_entry = dict(entry)
+    if PROJECT_ROOT is not None:
+        subdir = filename[:-5] if filename.endswith(".json") else filename
+        if not item_entry.get("key") and item_entry.get("id") is not None:
+            item_entry["key"] = str(item_entry.pop("id")).strip()
+        else:
+            item_entry.pop("id", None)
+        entry_key = str(item_entry.get(key_field) or "").strip()
+        if not entry_key:
+            raise ValueError(f"Missing required field '{key_field}'")
+        if not re.fullmatch(r"[a-z0-9_]+", entry_key):
+            raise ValueError(f"Invalid key {entry_key!r}: must match [a-z0-9_]+")
+        item_entry[key_field] = entry_key
+        target = _resolve_in_project(PROJECT_ROOT, f"{subdir}/{entry_key}.json")
+        action = "updated" if target.exists() else "inserted"
+        _write_json_file(target, item_entry)
+        return {"ok": True, "action": action, "file": _rel_path(target), "id": entry_key}
+
     path = _active_data_dir() / filename
     data = _read_json_file(path, [])
-    item_entry = dict(entry)
 
     if filename == "blocks.json":
         if not item_entry.get("key") and isinstance(item_entry.get("id"), str) and item_entry["id"].strip():
@@ -164,8 +185,59 @@ def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str =
     raise ValueError(f"Unsupported JSON container in {filename}")
 
 
+def _load_project_catalog_kind(kind: str) -> list[Any]:
+    assert PROJECT_ROOT is not None
+    project_meta = _read_json_file(PROJECT_ROOT / "project.json", {})
+    extends_base = (
+        project_meta.get("extends_base_pack", True) is not False
+        if isinstance(project_meta, dict)
+        else True
+    )
+    entries: list[Any] = []
+
+    def _collect_from_root(root: Path) -> None:
+        arr_file = root / f"{kind}.json"
+        if arr_file.exists():
+            loaded = _read_json_file(arr_file, [])
+            if isinstance(loaded, list):
+                entries.extend(loaded)
+            elif isinstance(loaded, dict):
+                entries.append(loaded)
+        sub_dir = root / kind
+        if sub_dir.is_dir():
+            for p in sorted(sub_dir.glob("*.json"), key=lambda x: x.name):
+                loaded = _read_json_file(p, None)
+                if isinstance(loaded, list):
+                    entries.extend(loaded)
+                elif isinstance(loaded, dict):
+                    entries.append(loaded)
+
+    if extends_base:
+        _collect_from_root(BASE_PACK)
+    _collect_from_root(PROJECT_ROOT)
+
+    deduped: dict[Any, Any] = {}
+    unkeyed: list[Any] = []
+    for item in entries:
+        if isinstance(item, dict):
+            dedup_key = item.get("key") or item.get("id")
+            if dedup_key is not None and dedup_key != "":
+                deduped[dedup_key] = item
+                continue
+        unkeyed.append(item)
+    return [*deduped.values(), *unkeyed]
+
+
 def _tool_eg_get_catalog(args: dict[str, Any]) -> dict[str, Any]:
     kind = args.get("kind", "all")
+    if PROJECT_ROOT is not None:
+        kinds = ("blocks", "items", "recipes", "entities", "biomes", "maps", "structures")
+        if kind == "all":
+            return {"ok": True, "catalog": {k: _load_project_catalog_kind(k) for k in kinds}}
+        if kind in kinds:
+            return {"ok": True, "kind": kind, "data": _load_project_catalog_kind(kind)}
+        return {"ok": False, "error": f"Unknown catalog kind: {kind}"}
+
     data_dir = _active_data_dir()
     files = {
         "blocks": data_dir / "blocks.json",
@@ -659,6 +731,14 @@ TOOL_SPECS: list[dict[str, Any]] = [
 
 
 def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    if PROJECT_ROOT is not None and name in ENGINE_ONLY_MCP_TOOLS:
+        return {
+            "ok": False,
+            "error": (
+                f"Tool '{name}' is disabled in project sandbox mode; "
+                "use project_validate / godot_reload_project instead."
+            ),
+        }
     if name == "eg_get_catalog":
         return _tool_eg_get_catalog(args)
     if name == "eg_upsert_block":
@@ -1052,7 +1132,10 @@ def handle_rpc_request(req: dict[str, Any]) -> dict[str, Any] | None:
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
     if method == "tools/list":
-        tools = TOOL_SPECS if PROJECT_ROOT is None else [*TOOL_SPECS, *PROJECT_TOOL_SPECS]
+        if PROJECT_ROOT is None:
+            tools = TOOL_SPECS
+        else:
+            tools = [t for t in TOOL_SPECS if t["name"] not in ENGINE_ONLY_MCP_TOOLS] + PROJECT_TOOL_SPECS
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
 
     if method == "tools/call":

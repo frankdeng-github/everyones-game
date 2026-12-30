@@ -110,7 +110,10 @@ static func build_workspace_cards_path(id: String) -> String:
 
 
 static func build_file_activity_path(id: String, session_id: String) -> String:
-	return "/api/v1/projects/" + id.uri_encode() + "/ai/sessions/" + session_id.uri_encode() + "/activity"
+	var path := "/api/v1/projects/" + id.uri_encode() + "/files/activity"
+	if not session_id.is_empty():
+		path += "?session_id=" + session_id.uri_encode()
+	return path
 
 
 static func build_handoff_path(id: String, session_id: String) -> String:
@@ -134,7 +137,7 @@ func get_file_activity(id: String, session_id: String, cb: Callable) -> void:
 
 
 func create_handoff(id: String, session_id: String, mode: String, cb: Callable) -> void:
-	_request_json(HTTPClient.METHOD_POST, build_handoff_path(id, session_id), {"session_id": session_id, "mode": mode}, cb)
+	_request_json(HTTPClient.METHOD_POST, build_handoff_path(id, session_id), {"mode": mode}, cb)
 
 
 func export_project(project_id: String, payload: Dictionary, cb: Callable) -> void:

@@ -777,7 +777,23 @@ async function streamChatResponse(res, aiCard, startedAt) {
   }
 }
 
+export function syncPermissionOptions() {
+  const sel = el("select-permission");
+  if (!sel) return;
+  const isRepo = state.activeProjectId === "__repo__";
+  const fullOpt = sel.querySelector('option[value="full-access"]');
+  if (fullOpt) {
+    fullOpt.hidden = !isRepo;
+    fullOpt.disabled = !isRepo;
+  }
+  if (!isRepo && sel.value === "full-access") {
+    sel.value = "workspace-write";
+  }
+}
+
 export function initAI() {
+  hooks.onActiveProjectChanged = syncPermissionOptions;
+  syncPermissionOptions();
   hooks.renderEngineCards = renderEngineCards;
   hooks.refreshProjectSessions = async () => {
     state.sessionId = "";
@@ -901,6 +917,8 @@ export function initAI() {
           model,
           session_id: state.sessionId,
           prompt,
+          sector: state.activeSector || "blocks",
+          target_id: state.activeTargetId || "",
         }),
         signal: state.abortController.signal,
       });

@@ -175,7 +175,9 @@ def stop_pid_file(pid_file: Path, wait_seconds: float = 5.0) -> bool:
 def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tuple[bool, int | None]:
     """Ensure Go control plane is running on addr with workbench enabled; returns (started_by_us, pid)."""
     health = get_backend_health(addr)
-    if health is not None and env.get("EG_REUSE_BACKEND") == "1" and health.get("workbench_enabled") is True:
+    desired_repo_mode = env.get("EG_ENABLE_REPO_MODE") == "1"
+    repo_mode_matches = health is not None and bool(health.get("repo_mode_enabled")) == desired_repo_mode
+    if health is not None and env.get("EG_REUSE_BACKEND") == "1" and health.get("workbench_enabled") is True and repo_mode_matches:
         _log(f"Reusing active workbench backend at {addr} (EG_REUSE_BACKEND=1)")
         return False, None
 
@@ -186,7 +188,7 @@ def ensure_backend(addr: str, env: dict[str, str], rebuild: bool = True) -> tupl
         (".go", ".html", ".js", ".css", ".svg"),
         ("go.mod", "go.sum"),
     )
-    if health is not None and not stale and health.get("workbench_enabled") is True:
+    if health is not None and not stale and health.get("workbench_enabled") is True and repo_mode_matches:
         _log(f"Reusing healthy workbench backend at {addr}")
         return False, None
 
@@ -317,6 +319,8 @@ def _launch_godot(
         return 0
 
     env = build_runtime_env()
+    if getattr(args, "dev_repo_mode", False):
+        env["EG_ENABLE_REPO_MODE"] = "1"
     if map_preset:
         env["EVERYONES_GAME_MAP_PRESET"] = map_preset
     if reset_save:
@@ -376,6 +380,8 @@ def _launch_godot(
 
 def cmd_start(args: argparse.Namespace) -> int:
     env = build_runtime_env()
+    if getattr(args, "dev_repo_mode", False):
+        env["EG_ENABLE_REPO_MODE"] = "1"
     if args.backend_only:
         started, pid = ensure_backend(args.addr, env, rebuild=not args.no_build)
         msg = f"后端运行中：http://{args.addr}" + (f" (PID {pid})" if started and pid else "（复用现有实例）")
@@ -453,6 +459,8 @@ def cmd_workbench(args: argparse.Namespace) -> int:
 
     try:
         env = build_runtime_env()
+        if getattr(args, "dev_repo_mode", False):
+            env["EG_ENABLE_REPO_MODE"] = "1"
         ensure_backend(args.addr, env, rebuild=not args.no_build)
         ensure_gdext_and_import(env, rebuild=not args.no_build)
         url = f"http://{args.addr}/"
@@ -535,10 +543,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_start.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
     p_start.add_argument("--map", dest="map_preset", default=None, help="Map preset key (sets EVERYONES_GAME_MAP_PRESET)")
     p_start.add_argument("--reset-save", action="store_true", help="Reset save on startup (sets EVERYONES_GAME_RESET_SAVE=1)")
+    p_start.add_argument("--dev-repo-mode", action="store_true", help="Enable developer repo-mode writes (sets EG_ENABLE_REPO_MODE=1)")
 
     p_wb = sub.add_parser("workbench", help="Start backend + open AI Web Workbench in browser")
     p_wb.add_argument("--no-build", action="store_true", help="Skip Go/Rust incremental rebuild checks")
     p_wb.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
+    p_wb.add_argument("--dev-repo-mode", action="store_true", help="Enable developer repo-mode writes (sets EG_ENABLE_REPO_MODE=1)")
 
     p_studio = sub.add_parser("studio", help="Start backend + Godot Native Studio")
     p_studio.add_argument("--keep-backend", action="store_true", help="Keep backend running after Godot exits")
@@ -546,6 +556,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_studio.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
     p_studio.add_argument("--map", dest="map_preset", default=None, help="Map preset key (sets EVERYONES_GAME_MAP_PRESET)")
     p_studio.add_argument("--reset-save", action="store_true", help="Reset save on startup (sets EVERYONES_GAME_RESET_SAVE=1)")
+    p_studio.add_argument("--dev-repo-mode", action="store_true", help="Enable developer repo-mode writes (sets EG_ENABLE_REPO_MODE=1)")
 
     p_editor = sub.add_parser("editor", help="Start backend + Godot Editor")
     p_editor.add_argument("--keep-backend", action="store_true", help="Keep backend running after Godot exits")
@@ -553,6 +564,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_editor.add_argument("--addr", default=DEFAULT_ADDR, help="Backend listen address")
     p_editor.add_argument("--map", dest="map_preset", default=None, help="Map preset key (sets EVERYONES_GAME_MAP_PRESET)")
     p_editor.add_argument("--reset-save", action="store_true", help="Reset save on startup (sets EVERYONES_GAME_RESET_SAVE=1)")
+    p_editor.add_argument("--dev-repo-mode", action="store_true", help="Enable developer repo-mode writes (sets EG_ENABLE_REPO_MODE=1)")
 
     p_stop = sub.add_parser("stop", help="Stop running frontend and backend")
     p_stop.add_argument("--quiet", action="store_true", help="Suppress desktop notification")

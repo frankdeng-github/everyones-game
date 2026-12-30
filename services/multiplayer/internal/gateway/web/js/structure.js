@@ -164,7 +164,7 @@ export function initStructure() {
   });
 
   el("btn-struct-ai").addEventListener("click", () => {
-    sendPromptToAI("请设计一个新的 5x5x5 体素建筑结构蓝图（如瞭望塔或林地小屋）并保存到 data/structures/");
+    sendPromptToAI("请设计一个新的 5x5x5 体素建筑结构蓝图（如瞭望塔或林地小屋）并保存到 data/structures/", "structures");
   });
 
   el("auth-form").addEventListener("submit", async (e) => {

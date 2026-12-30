@@ -43,11 +43,48 @@ class TestProjectMcpSandbox(unittest.TestCase):
             self.assertIn("workspace_verify_delivery", names)
             self.assertGreater(len(names), 31)
 
+            for engine_tool in (
+                "godot_add_node",
+                "godot_update_node_properties",
+                "godot_delete_node",
+                "godot_save_scene",
+                "godot_reimport_assets",
+                "eg_run_verify",
+            ):
+                self.assertNotIn(engine_tool, names)
+                blocked = mcp.dispatch_tool(engine_tool, {})
+                self.assertFalse(blocked["ok"])
+                self.assertIn("disabled in project sandbox mode", blocked["error"])
+
             res = mcp.dispatch_tool("eg_upsert_item", {"key": "sandbox_gem", "name": "Sandbox Gem"})
             self.assertTrue(res["ok"], msg=res)
-            items = json.loads((proj / "items.json").read_text(encoding="utf-8"))
-            self.assertEqual(len(items), 1)
-            self.assertEqual(items[0]["key"], "sandbox_gem")
+            gem_file = proj / "items" / "sandbox_gem.json"
+            self.assertTrue(gem_file.is_file())
+            gem_data = json.loads(gem_file.read_text(encoding="utf-8"))
+            self.assertEqual(gem_data["key"], "sandbox_gem")
+            self.assertEqual(gem_data["name"], "Sandbox Gem")
+
+    def test_project_catalog_merges_base_pack_and_sample_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sample_proj = Path(tmp) / "sample_project"
+            (sample_proj / "blocks").mkdir(parents=True)
+            (sample_proj / "project.json").write_text(
+                json.dumps({"name": "sample_project", "extends_base_pack": True}),
+                encoding="utf-8",
+            )
+            (sample_proj / "blocks" / "smelter.json").write_text(
+                json.dumps({"key": "smelter", "name": "Smelter"}),
+                encoding="utf-8",
+            )
+            mcp.configure_project(sample_proj)
+            res = mcp.dispatch_tool("eg_get_catalog", {"kind": "blocks"})
+            self.assertTrue(res["ok"], msg=res)
+            blocks = res["data"]
+            keys = {b.get("key") for b in blocks if isinstance(b, dict)}
+            self.assertIn("smelter", keys)
+            base_blocks = json.loads((REPO_ROOT / "data" / "blocks.json").read_text(encoding="utf-8"))
+            base_keys = {b.get("key") for b in base_blocks if isinstance(b, dict)}
+            self.assertTrue(base_keys.issubset(keys))
 
     def test_path_traversal_and_symlink_rejection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
