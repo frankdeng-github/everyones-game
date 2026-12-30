@@ -21,11 +21,14 @@ class TestEveryonesGameMcp(unittest.TestCase):
         self.assertIsNotNone(resp)
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 40)
+        self.assertEqual(len(tools), 43)
         self.assertIn("entity_get_3d_status", names)
         self.assertIn("entity_generate_3d_voxel", names)
         self.assertIn("entity_inspect_3d_model", names)
         self.assertIn("entity_upsert_blueprint_and_build", names)
+        self.assertIn("entity_list_animations", names)
+        self.assertIn("entity_upsert_animation", names)
+        self.assertIn("entity_delete_animation", names)
         self.assertIn("cc0_search_assets", names)
         self.assertIn("cc0_import_asset", names)
         expected = {
@@ -55,6 +58,9 @@ class TestEveryonesGameMcp(unittest.TestCase):
             "entity_inspect_3d_model",
             "entity_upsert_blueprint_and_build",
             "entity_project_voxel_skin",
+            "entity_list_animations",
+            "entity_upsert_animation",
+            "entity_delete_animation",
             "cc0_search_assets",
             "cc0_import_asset",
             "audio_get_status",

@@ -168,7 +168,9 @@ static func animate_model(
 	hurt_flash: bool,
 	walk_phase: float = NAN,
 	move_weight: float = -1.0,
-	state_override: String = ""
+	state_override: String = "",
+	is_airborne: bool = false,
+	vertical_velocity: float = 0.0
 ) -> void:
 	if root == null:
 		return
@@ -184,6 +186,8 @@ static func animate_model(
 				target_state = "hurt"
 			elif is_attacking:
 				target_state = "attack"
+			elif is_airborne:
+				target_state = "jump"
 			elif is_moving or move_weight > 0.05:
 				target_state = "walk"
 			else:
@@ -192,11 +196,73 @@ static func animate_model(
 			target_state = "walk"
 		elif target_state == "walk" and not clip_map.has("walk") and clip_map.has("run"):
 			target_state = "run"
+		var clip_name := ""
 		if clip_map.has(target_state):
-			var clip_name: String = clip_map[target_state]
+			clip_name = clip_map[target_state]
+		elif not state_override.is_empty() and anim_player.has_animation(state_override):
+			clip_name = state_override
+		elif anim_player.has_animation(target_state):
+			clip_name = target_state
+		if not clip_name.is_empty():
 			if anim_player.current_animation != clip_name or not anim_player.is_playing():
 				anim_player.play(clip_name, 0.15)
 			return
+		# Model has partial baked clips (e.g. only custom jump/emote); stop player before procedural fallback.
+		if anim_player.is_playing():
+			anim_player.stop()
+
+	var torso = parts["torso"]
+	var head = parts["head"]
+	var arm_l = parts["arm_l"]
+	var arm_r = parts["arm_r"]
+	var leg_l = parts["leg_l"]
+	var leg_r = parts["leg_r"]
+
+	if is_airborne or state_override.to_lower() == "jump":
+		var air_blend := clampf(vertical_velocity / 8.5, -1.0, 1.0) if is_airborne else cos(time * 8.2)
+		if air_blend >= 0.0:
+			if torso is Node3D:
+				(torso as Node3D).rotation.x = -0.10 * air_blend
+			if head is Node3D:
+				(head as Node3D).rotation.x = -0.12 * air_blend
+				(head as Node3D).rotation.y = 0.0
+			if arm_l is Node3D:
+				(arm_l as Node3D).rotation.x = -0.35 - 1.15 * air_blend
+				(arm_l as Node3D).rotation.z = 0.25 + 0.15 * (1.0 - air_blend)
+			if arm_r is Node3D:
+				if is_attacking:
+					(arm_r as Node3D).rotation.x = -1.35 + sin(time * 18.0) * 0.45
+					(arm_r as Node3D).rotation.z = 0.0
+				else:
+					(arm_r as Node3D).rotation.x = -0.35 - 1.15 * air_blend
+					(arm_r as Node3D).rotation.z = -(0.25 + 0.15 * (1.0 - air_blend))
+			if leg_l is Node3D:
+				(leg_l as Node3D).rotation.x = -0.15 - 0.58 * air_blend
+			if leg_r is Node3D:
+				(leg_r as Node3D).rotation.x = 0.12 + 0.38 * air_blend
+		else:
+			var fall_t := clampf(-air_blend, 0.0, 1.0)
+			if torso is Node3D:
+				(torso as Node3D).rotation.x = 0.12 * fall_t
+			if head is Node3D:
+				(head as Node3D).rotation.x = 0.08 * fall_t
+				(head as Node3D).rotation.y = 0.0
+			if arm_l is Node3D:
+				(arm_l as Node3D).rotation.x = -0.45 - 0.20 * fall_t
+				(arm_l as Node3D).rotation.z = 0.35 + 0.22 * fall_t
+			if arm_r is Node3D:
+				if is_attacking:
+					(arm_r as Node3D).rotation.x = -1.35 + sin(time * 18.0) * 0.45
+					(arm_r as Node3D).rotation.z = 0.0
+				else:
+					(arm_r as Node3D).rotation.x = -0.45 - 0.20 * fall_t
+					(arm_r as Node3D).rotation.z = -(0.35 + 0.22 * fall_t)
+			if leg_l is Node3D:
+				(leg_l as Node3D).rotation.x = -0.20 + 0.10 * fall_t
+			if leg_r is Node3D:
+				(leg_r as Node3D).rotation.x = 0.24 - 0.08 * fall_t
+		root.position.y = 0.0
+		return
 
 	var weight := clampf(move_weight, 0.0, 1.0) if move_weight >= 0.0 else (1.0 if is_moving else 0.0)
 	var phase := walk_phase if not is_nan(walk_phase) else (time * 8.0)
@@ -205,34 +271,31 @@ static func animate_model(
 	# Hips are lowest when the legs are spread (double support) and highest when
 	# they pass under the body; dropping the root keeps the feet near the ground.
 	var hip_height := 0.0
-	if parts["leg_l"] is Node3D:
-		hip_height = clampf((parts["leg_l"] as Node3D).position.y, 0.0, 2.0)
+	if leg_l is Node3D:
+		hip_height = clampf((leg_l as Node3D).position.y, 0.0, 2.0)
 	var walk_bob := -(1.0 - cos(swing)) * hip_height * 0.55
 
-	var torso = parts["torso"]
 	if torso is Node3D:
 		(torso as Node3D).rotation.x = 0.06 * weight
 
-	var head = parts["head"]
 	if head is Node3D:
+		(head as Node3D).rotation.x = 0.0
 		(head as Node3D).rotation.y = sin(time * 1.4) * 0.08 * (1.0 - weight)
 
-	var arm_l = parts["arm_l"]
 	if arm_l is Node3D:
 		(arm_l as Node3D).rotation.x = -swing * 0.8
+		(arm_l as Node3D).rotation.z = 0.0
 
-	var arm_r = parts["arm_r"]
 	if arm_r is Node3D:
+		(arm_r as Node3D).rotation.z = 0.0
 		if is_attacking:
 			(arm_r as Node3D).rotation.x = -1.35 + sin(time * 18.0) * 0.45
 		else:
 			(arm_r as Node3D).rotation.x = swing * 0.8
 
-	var leg_l = parts["leg_l"]
 	if leg_l is Node3D:
 		(leg_l as Node3D).rotation.x = swing
 
-	var leg_r = parts["leg_r"]
 	if leg_r is Node3D:
 		(leg_r as Node3D).rotation.x = -swing
 

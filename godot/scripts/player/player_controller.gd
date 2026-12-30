@@ -617,7 +617,10 @@ func _physics_process(delta: float) -> void:
 			_attack_anim_timer > 0.0,
 			false,
 			_walk_phase,
-			_move_weight
+			_move_weight,
+			"",
+			not post_grounded,
+			velocity.y
 		)
 	_sync_player_pos_to_sim(false)
 	_update_voxel_cursor()

@@ -893,6 +893,16 @@ def generate_voxel_for_entity(
         extra=manifest_extra or None,
     )
 
+    try:
+        import entity_anim_pipeline
+        baked_anims = entity_anim_pipeline.rebake_entity_animations_if_present(
+            root, slug, model_abs, base_root=base_root
+        )
+        if baked_anims:
+            stats["baked_animations"] = baked_anims.get("baked_clips", [])
+    except Exception:
+        pass
+
     if activate or prompt is not None:
         if activate:
             ent["visual_type"] = "voxel_model"
@@ -986,6 +996,15 @@ def normalize_model_for_entity(
         source=source,
         extra=extra or None,
     )
+    try:
+        import entity_anim_pipeline
+        baked_anims = entity_anim_pipeline.rebake_entity_animations_if_present(
+            root, slug, model_abs, base_root=base_root
+        )
+        if baked_anims:
+            stats["baked_animations"] = baked_anims.get("baked_clips", [])
+    except Exception:
+        pass
     if activate:
         ent["visual_type"] = "model_3d"
         ent["model"] = slug

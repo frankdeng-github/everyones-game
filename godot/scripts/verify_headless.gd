@@ -79,10 +79,25 @@ func _init() -> void:
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
+	var arm_l := hero_3d.find_child("ArmL", true, false) as Node3D
+	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", true, 7.5)
+	if arm_l == null or arm_l.rotation.x >= -0.8 or leg_l.rotation.x >= -0.3:
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model procedural jump pose mismatch arm_l=%f leg_l=%f" % [arm_l.rotation.x if arm_l else 0.0, leg_l.rotation.x])
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", false, 0.0)
+	if absf(arm_l.rotation.z) >= 0.001:
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model grounded reset mismatch arm_l.z=%f" % arm_l.rotation.z)
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
 	hero_3d.queue_free()
 
-	# Dual-mode AnimationPlayer test (synonym resolution, crossfade, hurt_flash, duplicate independence)
-	var sample_clips := PackedStringArray(["Standing", "Sprint", "Sword_Slash", "HitReact"])
+	# Dual-mode AnimationPlayer test (synonym resolution, crossfade, hurt_flash, jump, custom clip, duplicate independence)
+	var sample_clips := PackedStringArray(["Standing", "Sprint", "Jump_Arc", "Sword_Slash", "HitReact", "wave"])
 	if model_loader.resolve_clip_name(sample_clips, "idle") != "Standing" or model_loader.resolve_clip_name(sample_clips, "run") != "Sprint" or model_loader.resolve_clip_name(sample_clips, "attack") != "Sword_Slash" or model_loader.resolve_clip_name(sample_clips, "hurt") != "HitReact":
 		printerr("[HEADLESS_VERIFY] FAIL: resolve_clip_name synonym mismatch")
 		_cleanup_dir(save_dir)
@@ -140,6 +155,22 @@ func _init() -> void:
 	model_loader.animate_model(anim_a, 0.6, false, false, false)
 	if String(anim_player.current_animation) != "Standing" or anim_mesh.material_override != null:
 		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer hurt_flash clear mismatch got=%s" % String(anim_player.current_animation))
+		anim_a.queue_free()
+		anim_b.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(anim_a, 0.7, false, false, false, NAN, -1.0, "", true, 6.0)
+	if String(anim_player.current_animation) != "Jump_Arc":
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer airborne jump mismatch got=%s" % String(anim_player.current_animation))
+		anim_a.queue_free()
+		anim_b.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(anim_a, 0.8, false, false, false, NAN, -1.0, "wave")
+	if String(anim_player.current_animation) != "wave":
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer custom clip override mismatch got=%s" % String(anim_player.current_animation))
 		anim_a.queue_free()
 		anim_b.queue_free()
 		_cleanup_dir(save_dir)
