@@ -32,7 +32,7 @@ jobs:
 
       - name: Ensure Python test dependencies
         run: |
-          python3 -c "import PIL" 2>/dev/null || pip install --no-cache-dir -q pillow
+          python3 -c "import PIL, numpy" 2>/dev/null || pip install --break-system-packages --no-cache-dir -q pillow numpy 2>/dev/null || pip install --no-cache-dir -q pillow numpy
 
       - name: Validate harness contract and script syntax
         run: |

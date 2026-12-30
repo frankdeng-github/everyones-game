@@ -7,10 +7,12 @@ cd "$ROOT_DIR"
 if [[ "${1:-}" == "--full" ]]; then
   python3 scripts/arch_guard.py
 
-  if python3 -m pytest --version >/dev/null 2>&1; then
+  if python3 -c "import pytest, PIL, numpy" >/dev/null 2>&1; then
     python3 -m pytest -q tests/
+  elif uv run --offline --with pytest --with pillow --with numpy python -c "import pytest, PIL, numpy" >/dev/null 2>&1; then
+    uv run --offline --with pytest --with pillow --with numpy python -m pytest -q tests/
   else
-    uv run --with pytest --with pillow pytest -q tests/
+    uv run --with pytest --with pillow --with numpy python -m pytest -q tests/
   fi
 
   cargo fmt --manifest-path rust/Cargo.toml --all -- --check
