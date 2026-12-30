@@ -104,3 +104,11 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 - **Pixel-Textured Voxel Blueprints**: `tools/assets/blender_voxel_builder.py` and pure-Python `entity_3d_pipeline.py` support `textures` maps, per-box/per-face `texture`, `uv` `[u0, v0, u1, v1]`, and `uv_pixels` `[px, py, pw, ph]` with nearest-neighbor (`9728`) glTF samplers.
 - **Zero-GPU 4-View Inspection (`tools/assets/model_inspector.py`)**: Every generated or normalized `.glb` can be audited for structural defects (`floating_part`, `not_grounded`, `bounds_exceeded`, `off_center_xz`, `triangle_budget_exceeded`, `asymmetry_warning`, `missing_texture_file`, `invalid_uv`) and rendered to a 4-view (`FRONT +Z`, `RIGHT +X`, `BACK -Z`, `ISO 45`) `.sheet.png` contact sheet.
 - **CC0 Asset Library (`tools/assets/cc0_asset_library.py`)**: Searches and imports CC0 3D models and textures from Poly Haven, ambientCG, Kenney, and local catalogs, normalizing 3D models into `assets/models/entities/` or `assets/models/props/` and recording attribution in `assets/CC0_ATTRIBUTION.md`.
+
+---
+
+## 8. Phase A Adaptive Media Router, Provenance Ledger & Pixel Refinement
+- **4-Tier Adaptive Media Router (`tools/assets/media_router.py`)**: Selects generation backends across Tier 0 (deterministic procedural / Pillow+NumPy), Tier 1 (local Mirli / Blender / CC0), Tier 2 (external providers), and Tier 3 (fallback), logging provenance to `<project>/.forge/ledger.jsonl`.
+- **Pillow + NumPy Pixel Refinement (`tools/assets/pixel_refine.py`)**: Deterministic palette, alpha, and nearest-neighbor refinement for pixel-art textures and sprites.
+- **Export Exclusion**: `scripts/export_project.py` excludes `.forge/` and dev-only intermediates (`.skin.png`, `.whitebox.png`, `.whitebox_parts.png`, `.painted.png`, `.projection.json`) from exported `game_data/` and `.pck` bundles.
+- **OpenGame GCD (`opengame.io/gcd`) Legal Boundary**: Excluded from this repository, runtime templates, plugins, and engine asset catalogs; usable only externally by creators in independent closed-source games.

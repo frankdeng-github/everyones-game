@@ -58,6 +58,11 @@ def _make_fake_repo(root: Path) -> Path:
     (root / "assets" / "models" / "entities" / "hero.sheet.png").write_bytes(b"SHEET")
     (root / "assets" / "models" / "entities" / "hero.blueprint.json").write_text("{}", encoding="utf-8")
     (root / "assets" / "models" / "entities" / "hero.inspect.json").write_text("{}", encoding="utf-8")
+    (root / "assets" / "models" / "entities" / "hero.skin.png").write_bytes(b"SKIN")
+    (root / "assets" / "models" / "entities" / "hero.whitebox.png").write_bytes(b"WHITEBOX")
+    (root / "assets" / "models" / "entities" / "hero.whitebox_parts.png").write_bytes(b"WHITEBOX_PARTS")
+    (root / "assets" / "models" / "entities" / "hero.painted.png").write_bytes(b"PAINTED")
+    (root / "assets" / "models" / "entities" / "hero.projection.json").write_text("{}", encoding="utf-8")
     (root / "assets" / "audio").mkdir(parents=True)
     (root / "assets" / "audio" / "block_break.ogg").write_bytes(b"OGG")
     return root
@@ -79,6 +84,8 @@ def _make_fake_project(proj_dir: Path, extends_base: bool = True) -> Path:
     (proj_dir / "blocks.json").write_text('{"override": true}\n', encoding="utf-8")
     (proj_dir / ".studio").mkdir()
     (proj_dir / ".studio" / "editor_state.json").write_text("{}", encoding="utf-8")
+    (proj_dir / ".forge").mkdir()
+    (proj_dir / ".forge" / "ledger.jsonl").write_text('{"event":"test"}\n', encoding="utf-8")
     (proj_dir / ".git").mkdir()
     (proj_dir / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
     return proj_dir
@@ -156,8 +163,14 @@ def test_export_project_game_data_mode(tmp_path: Path) -> None:
     assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.sheet.png").exists()
     assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.blueprint.json").exists()
     assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.inspect.json").exists()
+    assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.skin.png").exists()
+    assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.whitebox.png").exists()
+    assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.whitebox_parts.png").exists()
+    assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.painted.png").exists()
+    assert not (export_dir / "game_data" / "assets" / "models" / "entities" / "hero.projection.json").exists()
     assert json.loads((export_dir / "game_data" / "blocks.json").read_text(encoding="utf-8")) == {"override": True}
     assert not (export_dir / "game_data" / ".studio").exists()
+    assert not (export_dir / "game_data" / ".forge").exists()
     assert not (export_dir / "game_data" / ".git").exists()
 
     for legal_name in ("LICENSE", "THIRD_PARTY_NOTICES.txt", "AI_DISCLOSURE.md", "LICENSE-ASSETS.md"):
