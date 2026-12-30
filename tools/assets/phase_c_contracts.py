@@ -9,7 +9,7 @@ PRESERVE_RIG_MODES: tuple[str, ...] = ("auto", "always", "never")
 DEFAULT_PRESERVE_RIG: str = "auto"
 
 # Canonical locomotion/combat states supported by EntityModelLoader
-CANONICAL_ANIM_STATES: tuple[str, ...] = ("idle", "walk", "run", "jump", "attack", "hurt")
+CANONICAL_ANIM_STATES: tuple[str, ...] = ("idle", "walk", "run", "jump", "swim", "tread", "attack", "hurt")
 
 # Substring patterns (case-insensitive) used to map imported GLB AnimationPlayer clips
 # to canonical states in Godot EntityModelLoader.
@@ -18,6 +18,8 @@ ANIM_CLIP_PATTERNS: dict[str, tuple[str, ...]] = {
     "walk": ("walk", "stride", "patrol"),
     "run": ("run", "sprint", "jog", "dash"),
     "jump": ("jump", "leap", "hop", "air", "fall"),
+    "swim": ("swim", "stroke", "paddle", "crawl"),
+    "tread": ("tread", "float", "hover_water"),
     "attack": ("attack", "slash", "swing", "punch", "kick", "strike", "shoot", "cast"),
     "hurt": ("hurt", "hit", "damage", "flinch", "stagger", "death", "die"),
 }

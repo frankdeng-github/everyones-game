@@ -279,6 +279,8 @@ function renderAnimPills() {
         { id: "idle", label: "待机", source: "builtin" },
         { id: "walk", label: "行走", source: "builtin" },
         { id: "jump", label: "跳跃", source: "builtin" },
+        { id: "swim", label: "游泳", source: "builtin" },
+        { id: "tread", label: "漂浮", source: "builtin" },
         { id: "attack", label: "攻击", source: "builtin" },
         { id: "hurt", label: "受击", source: "builtin" },
       ];
@@ -487,7 +489,7 @@ export function initEntity3D() {
     if (!ent) return;
     const slug = getEntitySlug(ent);
     const partsTxt = animState.parts.length ? animState.parts.join(", ") : "Root, Head, Torso, ArmL, ArmR, LegL, LegR";
-    const existingTxt = animState.clips.length ? animState.clips.map((c) => c.id).join(", ") : "idle, walk, jump, attack, hurt";
+    const existingTxt = animState.clips.length ? animState.clips.map((c) => c.id).join(", ") : "idle, walk, jump, swim, tread, attack, hurt";
     injectAIPrompt(
       `请先调用 entity_list_animations(entity_key="${ent.key}") 查看当前部件与动作，再用 entity_upsert_animation 为角色「${ent.name}」(${ent.key}, ${slug}.glb) 新增或调整关键帧动作并自动烘焙进 .glb。当前可用部件：${partsTxt}；已有动作：${existingTxt}。我想要的动作效果：`,
       "entities_3d",

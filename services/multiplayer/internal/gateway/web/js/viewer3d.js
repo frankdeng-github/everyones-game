@@ -620,6 +620,24 @@ export class VoxelViewer3D {
       if (name === "LegR") return mat4RotateX(0.76 * airborne);
       if (name === "Torso") return mat4Mul(mat4RotateZ(0.12 * airborne), mat4Mul(mat4RotateY(0.24 * airborne), mat4RotateX(0.24 * (1 - airborne) - 0.16 * airborne)));
       if (name === "Head") return mat4Mul(mat4RotateY(-0.17 * airborne), mat4RotateX(-0.22 * airborne));
+    } else if (this.animMode === "swim") {
+      const stroke = t * 6.5;
+      const kick = Math.sin(t * 13.0) * 0.44;
+      if (name === "Root") return mat4Mul(mat4Translate(0, 0.72 + Math.sin(stroke) * 0.04, -0.52), mat4Mul(mat4RotateZ(Math.sin(stroke) * 0.07), mat4RotateX(1.30)));
+      if (name === "Head") return mat4RotateX(-0.92);
+      if (name === "ArmL") return mat4Mul(mat4RotateZ(0.55 + Math.cos(stroke) * 0.35), mat4RotateX(-1.45 - Math.sin(stroke) * 1.15));
+      if (name === "ArmR") return mat4Mul(mat4RotateZ(-0.55 + Math.cos(stroke) * 0.35), mat4RotateX(-1.45 + Math.sin(stroke) * 1.15));
+      if (name === "LegL") return mat4RotateX(kick);
+      if (name === "LegR") return mat4RotateX(-kick);
+    } else if (this.animMode === "tread") {
+      const bob = Math.sin(t * 3.9);
+      const kick = Math.sin(t * 7.8) * 0.34;
+      if (name === "Root") return mat4Mul(mat4Translate(0, 0.05 + bob * 0.05, 0), mat4Mul(mat4RotateZ(bob * 0.04), mat4RotateX(-0.08)));
+      if (name === "Head") return mat4RotateX(0.07);
+      if (name === "ArmL") return mat4Mul(mat4RotateZ(0.95 + Math.sin(t * 3.9) * 0.2), mat4RotateX(-0.48 - Math.cos(t * 3.9) * 0.18));
+      if (name === "ArmR") return mat4Mul(mat4RotateZ(-0.95 - Math.cos(t * 3.9) * 0.2), mat4RotateX(-0.48 + Math.sin(t * 3.9) * 0.18));
+      if (name === "LegL") return mat4RotateX(kick);
+      if (name === "LegR") return mat4RotateX(-kick);
     } else if (this.animMode === "attack") {
       if (name === "ArmR") return mat4RotateX(-1.35 + Math.sin(t * 16.0) * 0.45);
       if (name === "Torso") return mat4RotateX(0.12);

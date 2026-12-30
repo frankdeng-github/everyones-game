@@ -2,11 +2,22 @@ extends Node3D
 class_name RuntimePlayerController
 
 signal hotbar_selected(slot_index: int)
+signal underwater_changed(is_underwater: bool)
 
 const MOVE_SPEED: float = 6.5
 # Keep in sync with scripts/player/player_controller.gd.
 const JUMP_VELOCITY: float = 6.9
 const GRAVITY: float = 18.0
+const WADE_SPEED_FACTOR: float = 0.65
+const WADE_HOP_VELOCITY: float = 6.3
+const SWIM_SPEED_FACTOR: float = 0.55
+const SWIM_UP_SPEED: float = 3.6
+const SWIM_DOWN_SPEED: float = 3.4
+const SHORE_MANTLE_VELOCITY: float = 6.8
+const SWIM_HORIZ_ACCEL: float = 16.0
+const SWIM_HORIZ_DRAG: float = 10.0
+const SWIM_FLOAT_DEPTH: float = 1.15
+const SWIM_SURFACE_CAP_DEPTH: float = 0.98
 const JUMP_BUFFER_TIME: float = 0.15
 const COYOTE_TIME: float = 0.1
 const MOUSE_SENSITIVITY: float = 0.0025
@@ -28,6 +39,13 @@ var _audio_manager: Node
 var _footstep_timer: float = 0.0
 var _jump_buffer: float = 0.0
 var _coyote_timer: float = 0.0
+var _idle_time: float = 0.0
+var _water_mode: String = "dry"
+var _camera_underwater: bool = false
+var _swim_stroke_timer: float = 0.0
+var _shore_mantle_timer: float = 0.0
+var _shore_mantle_cooldown: float = 0.0
+var _last_horiz_collided: bool = false
 
 func _ready() -> void:
 	world_bridge = get_node_or_null(world_bridge_path)
@@ -80,7 +98,108 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("interact"):
 		_interact_target()
 
-func _physics_process(delta: float) -> void:
+func _is_water_block_at(wx: int, wy: int, wz: int) -> bool:
+	if world_bridge == null or not world_bridge.has_method("get_block_key_at"):
+		return false
+	var bkey: String = str(world_bridge.get_block_key_at(wx, wy, wz))
+	return bkey == "water" or bkey.ends_with(":water")
+
+func _sample_water_state() -> Dictionary:
+	var fx := int(floor(global_position.x))
+	var fz := int(floor(global_position.z))
+	var feet_y := int(floor(global_position.y + 0.12))
+	var mid_y := int(floor(global_position.y + 0.90))
+	var eyes_y := int(floor(global_position.y + 1.50))
+	var feet_w := _is_water_block_at(fx, feet_y, fz)
+	var mid_w := _is_water_block_at(fx, mid_y, fz)
+	var eyes_w := _is_water_block_at(fx, eyes_y, fz)
+	if not feet_w and not mid_w and not eyes_w:
+		return {"mode": "dry", "depth": 0, "surface_y": global_position.y, "submersion": 0.0}
+	var top_y := eyes_y if eyes_w else (mid_y if mid_w else feet_y)
+	for _i in range(6):
+		if _is_water_block_at(fx, top_y + 1, fz):
+			top_y += 1
+		else:
+			break
+	var bot_y := feet_y if feet_w else (mid_y if mid_w else eyes_y)
+	for _j in range(4):
+		if _is_water_block_at(fx, bot_y - 1, fz):
+			bot_y -= 1
+		else:
+			break
+	var depth := (top_y - bot_y) + 1
+	var surface_y := float(top_y + 1)
+	var submersion := maxf(0.0, surface_y - global_position.y)
+	var mode := "dry"
+	if eyes_w or (depth >= 2 and submersion >= 0.80):
+		mode = "deep"
+	elif feet_w and submersion >= 0.12:
+		mode = "shallow"
+	return {"mode": mode, "depth": depth, "surface_y": surface_y, "submersion": submersion}
+
+func _is_swim_down_pressed() -> bool:
+	if InputMap.has_action("swim_down") and Input.is_action_pressed("swim_down"):
+		return true
+	return Input.is_key_pressed(KEY_SHIFT)
+
+func _step_deep_water_movement(
+	delta: float,
+	move_dir: Vector3,
+	is_moving: bool,
+	wants_jump_held: bool,
+	wants_swim_down: bool,
+	surface_y: float
+) -> void:
+	_coyote_timer = 0.0
+	_jump_buffer = 0.0
+	var swim_speed := MOVE_SPEED * SWIM_SPEED_FACTOR
+	if is_moving:
+		velocity.x = move_toward(velocity.x, move_dir.x * swim_speed, SWIM_HORIZ_ACCEL * delta)
+		velocity.z = move_toward(velocity.z, move_dir.z * swim_speed, SWIM_HORIZ_ACCEL * delta)
+	else:
+		velocity.x = move_toward(velocity.x, 0.0, SWIM_HORIZ_DRAG * delta)
+		velocity.z = move_toward(velocity.z, 0.0, SWIM_HORIZ_DRAG * delta)
+
+	if _shore_mantle_timer > 0.0:
+		velocity.y -= GRAVITY * delta
+	elif wants_jump_held and is_moving and _last_horiz_collided and _shore_mantle_cooldown <= 0.0 and global_position.y + 1.35 >= surface_y:
+		velocity.y = SHORE_MANTLE_VELOCITY
+		_shore_mantle_timer = 0.38
+		_shore_mantle_cooldown = 0.50
+		_on_ground = false
+		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+			_audio_manager.play_sfx("water_splash", -5.0)
+	elif wants_jump_held:
+		var max_surface_y := surface_y - SWIM_SURFACE_CAP_DEPTH
+		if global_position.y < max_surface_y:
+			velocity.y = move_toward(velocity.y, SWIM_UP_SPEED, 16.0 * delta)
+		else:
+			velocity.y = move_toward(velocity.y, (max_surface_y - global_position.y) * 6.0, 18.0 * delta)
+	elif wants_swim_down:
+		velocity.y = move_toward(velocity.y, -SWIM_DOWN_SPEED, 16.0 * delta)
+	else:
+		var target_float_y := surface_y - SWIM_FLOAT_DEPTH
+		if global_position.y >= target_float_y - 0.55:
+			var wave_y := target_float_y + sin(_idle_time * 2.4) * 0.05
+			velocity.y = move_toward(velocity.y, clampf((wave_y - global_position.y) * 5.2, -1.8, 2.6), 10.0 * delta)
+		else:
+			velocity.y = move_toward(velocity.y, 0.0, 9.0 * delta)
+
+	if is_moving or wants_jump_held or wants_swim_down:
+		_swim_stroke_timer -= delta
+		if _swim_stroke_timer <= 0.0:
+			_swim_stroke_timer = 0.55
+			if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+				_audio_manager.play_sfx("water_splash", -11.0)
+	else:
+		_swim_stroke_timer = 0.2
+
+func _step_land_or_shallow_movement(
+	delta: float,
+	move_dir: Vector3,
+	is_moving: bool,
+	wants_jump_held: bool
+) -> void:
 	if _on_ground:
 		_coyote_timer = COYOTE_TIME
 	else:
@@ -91,13 +210,52 @@ func _physics_process(delta: float) -> void:
 	# Always apply gravity: the sweep only reports on_ground when it blocks a downward
 	# move, so skipping it while grounded made on_ground flicker and dropped jumps.
 	velocity.y -= GRAVITY * delta
-	if (_jump_buffer > 0.0 or Input.is_action_pressed("jump")) and _coyote_timer > 0.0:
-		velocity.y = JUMP_VELOCITY
+	if (_jump_buffer > 0.0 or wants_jump_held) and _coyote_timer > 0.0:
+		var is_shallow := _water_mode == "shallow"
+		velocity.y = WADE_HOP_VELOCITY if is_shallow else JUMP_VELOCITY
 		_on_ground = false
 		_jump_buffer = 0.0
 		_coyote_timer = 0.0
 		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
-			_audio_manager.play_sfx("player_jump", -3.0)
+			_audio_manager.play_sfx("water_splash" if is_shallow else "player_jump", -5.0 if is_shallow else -3.0)
+
+	var target_speed := MOVE_SPEED * WADE_SPEED_FACTOR if _water_mode == "shallow" else MOVE_SPEED
+	if is_moving:
+		velocity.x = move_dir.x * target_speed
+		velocity.z = move_dir.z * target_speed
+		if _on_ground:
+			_footstep_timer -= delta
+			if _footstep_timer <= 0.0:
+				_footstep_timer = 0.38
+				var ground_key: String = _get_footstep_block_key()
+				if _audio_manager != null and _audio_manager.has_method("play_block_sfx"):
+					_audio_manager.play_block_sfx(ground_key, "step", -8.0)
+				elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
+					_audio_manager.play_sfx("player_footstep", -8.0)
+	else:
+		velocity.x = move_toward(velocity.x, 0.0, target_speed)
+		velocity.z = move_toward(velocity.z, 0.0, target_speed)
+		_footstep_timer = 0.0
+
+func _physics_process(delta: float) -> void:
+	_idle_time += delta
+	var prev_water_mode := _water_mode
+	var water_info := _sample_water_state()
+	_water_mode = str(water_info.get("mode", "dry"))
+	var surface_y := float(water_info.get("surface_y", global_position.y))
+
+	if prev_water_mode == "dry" and _water_mode != "dry":
+		var entry_speed := absf(velocity.y)
+		var splash_db := clampf(-10.0 + entry_speed * 0.7, -10.0, -2.0)
+		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+			_audio_manager.play_sfx("water_splash", splash_db)
+	if prev_water_mode != "deep" and _water_mode == "deep" and velocity.y < 0.0:
+		velocity.y *= 0.35
+
+	if _shore_mantle_timer > 0.0:
+		_shore_mantle_timer = maxf(0.0, _shore_mantle_timer - delta)
+	if _shore_mantle_cooldown > 0.0:
+		_shore_mantle_cooldown = maxf(0.0, _shore_mantle_cooldown - delta)
 
 	var input_dir := Vector2.ZERO
 	if Input.is_action_pressed("move_forward"):
@@ -110,37 +268,43 @@ func _physics_process(delta: float) -> void:
 		input_dir.x += 1.0
 
 	var move_dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
-	if move_dir.length() > 0.01:
-		velocity.x = move_dir.x * MOVE_SPEED
-		velocity.z = move_dir.z * MOVE_SPEED
-		if _on_ground:
-			_footstep_timer -= delta
-			if _footstep_timer <= 0.0:
-				_footstep_timer = 0.38
-				var ground_key: String = _get_footstep_block_key()
-				if _audio_manager != null and _audio_manager.has_method("play_block_sfx"):
-					_audio_manager.play_block_sfx(ground_key, "step", -8.0)
-				elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
-					_audio_manager.play_sfx("player_footstep", -8.0)
-	else:
-		velocity.x = move_toward(velocity.x, 0.0, MOVE_SPEED)
-		velocity.z = move_toward(velocity.z, 0.0, MOVE_SPEED)
-		_footstep_timer = 0.0
+	var is_moving := move_dir.length() > 0.01
+	var wants_jump_held := Input.is_action_pressed("jump")
+	var wants_swim_down := _is_swim_down_pressed()
 
+	if _water_mode == "deep":
+		_step_deep_water_movement(delta, move_dir, is_moving, wants_jump_held, wants_swim_down, surface_y)
+	else:
+		_step_land_or_shallow_movement(delta, move_dir, is_moving, wants_jump_held)
+
+	var collided_horiz := false
 	if world_bridge != null and world_bridge.has_method("move_player_aabb"):
 		var res: Dictionary = world_bridge.move_player_aabb(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta)
 		global_position = res.get("pos", global_position)
 		_on_ground = bool(res.get("on_ground", false))
 		if bool(res.get("collided_x", false)):
 			velocity.x = 0.0
+			collided_horiz = true
 		if bool(res.get("collided_y", false)):
 			velocity.y = 0.0
 		if bool(res.get("collided_z", false)):
 			velocity.z = 0.0
+			collided_horiz = true
 	else:
 		global_position += velocity * delta
+	_last_horiz_collided = collided_horiz
+	_update_camera_underwater()
 
 	_sync_player_pos(false)
+
+func _update_camera_underwater() -> void:
+	var probe := global_position + Vector3(0.0, 1.5, 0.0)
+	if _camera != null and is_inside_tree():
+		probe = _camera.global_position
+	var sub := _is_water_block_at(int(floor(probe.x)), int(floor(probe.y)), int(floor(probe.z)))
+	if sub != _camera_underwater:
+		_camera_underwater = sub
+		underwater_changed.emit(sub)
 
 func _sync_player_pos(force: bool) -> void:
 	if world_bridge == null or not world_bridge.has_method("send_command_json"):

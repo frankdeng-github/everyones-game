@@ -1545,8 +1545,8 @@ func TestWorkbenchArtAnd3DProjectSandboxIsolation(t *testing.T) {
 	}
 	listAnimRaw, _ := io.ReadAll(listAnimResp.Body)
 	_ = listAnimResp.Body.Close()
-	if listAnimResp.StatusCode != http.StatusOK || !strings.Contains(string(listAnimRaw), `"jump"`) {
-		t.Fatalf("GET entity animations = %d %s, want 200 with jump clip", listAnimResp.StatusCode, string(listAnimRaw))
+	if listAnimResp.StatusCode != http.StatusOK || !strings.Contains(string(listAnimRaw), `"jump"`) || !strings.Contains(string(listAnimRaw), `"swim"`) || !strings.Contains(string(listAnimRaw), `"tread"`) {
+		t.Fatalf("GET entity animations = %d %s, want 200 with jump/swim/tread clips", listAnimResp.StatusCode, string(listAnimRaw))
 	}
 
 	upAnimBody := `{"project_id":"sandbox_proj","clip":{"label":"挥手","category":"emote","duration":0.6,"loop":true,"tracks":{"ArmR":[{"t":0,"rotation_deg":[0,0,0]},{"t":0.3,"rotation_deg":[-140,0,-20]},{"t":0.6,"rotation_deg":[0,0,0]}]}}}`
@@ -1592,12 +1592,15 @@ func TestWorkbenchArtAnd3DProjectSandboxIsolation(t *testing.T) {
 		t.Fatalf("DELETE project entity animation = %d, want 200", delAnimResp.StatusCode)
 	}
 
-	// Verify UI includes jump action pill and AI action authoring trigger
+	// Verify UI includes jump/swim/tread action pills and AI action authoring trigger
 	indexHTML, err := fs.ReadFile(workbenchFS, "web/index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(indexHTML), `data-anim-mode="jump"`) || !strings.Contains(string(indexHTML), `id="btn-ent3d-ai-anim"`) {
-		t.Fatalf("web/index.html must include jump action pill and btn-ent3d-ai-anim button")
+	if !strings.Contains(string(indexHTML), `data-anim-mode="jump"`) ||
+		!strings.Contains(string(indexHTML), `data-anim-mode="swim"`) ||
+		!strings.Contains(string(indexHTML), `data-anim-mode="tread"`) ||
+		!strings.Contains(string(indexHTML), `id="btn-ent3d-ai-anim"`) {
+		t.Fatalf("web/index.html must include jump/swim/tread action pills and btn-ent3d-ai-anim button")
 	}
 }

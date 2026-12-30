@@ -9,6 +9,8 @@ const ANIM_CLIP_PATTERNS := {
 	"walk": ["walk", "stride", "patrol"],
 	"run": ["run", "sprint", "jog", "dash"],
 	"jump": ["jump", "leap", "hop", "air", "fall"],
+	"swim": ["swim", "stroke", "paddle", "crawl"],
+	"tread": ["tread", "float", "hover_water"],
 	"attack": ["attack", "slash", "swing", "punch", "kick", "strike", "shoot", "cast"],
 	"hurt": ["hurt", "hit", "damage", "flinch", "stagger", "death", "die"],
 }
@@ -181,7 +183,16 @@ static func animate_model(
 	if anim_player != null:
 		var clip_map := _get_clip_map(root, anim_player)
 		var target_state := state_override.to_lower() if not state_override.is_empty() else ""
-		if target_state.is_empty():
+		if target_state == "wade":
+			if hurt_flash and clip_map.has("hurt"):
+				target_state = "hurt"
+			elif is_attacking:
+				target_state = "attack"
+			elif is_moving or move_weight > 0.05:
+				target_state = "walk"
+			else:
+				target_state = "idle"
+		elif target_state.is_empty():
 			if hurt_flash and clip_map.has("hurt"):
 				target_state = "hurt"
 			elif is_attacking:
@@ -218,7 +229,57 @@ static func animate_model(
 	var leg_l = parts["leg_l"]
 	var leg_r = parts["leg_r"]
 
-	if is_airborne or state_override.to_lower() == "jump":
+	var override_lower := state_override.to_lower()
+	if override_lower == "swim":
+		var stroke := time * 6.5
+		var kick := sin(time * 13.0) * 0.44
+		root.rotation = Vector3(1.28, 0.0, sin(stroke) * 0.07)
+		root.position = Vector3(0.0, 0.72 + sin(stroke) * 0.04, -0.52)
+		if torso is Node3D:
+			(torso as Node3D).rotation = Vector3(0.0, sin(stroke) * 0.10, 0.0)
+		if head is Node3D:
+			(head as Node3D).rotation = Vector3(-0.92, -sin(stroke) * 0.08, 0.0)
+		if arm_l is Node3D:
+			(arm_l as Node3D).rotation = Vector3(-1.45 - sin(stroke) * 1.15, 0.0, 0.55 + cos(stroke) * 0.35)
+		if arm_r is Node3D:
+			if is_attacking:
+				(arm_r as Node3D).rotation = Vector3(-1.35 + sin(time * 18.0) * 0.45, 0.0, 0.0)
+			else:
+				(arm_r as Node3D).rotation = Vector3(-1.45 + sin(stroke) * 1.15, 0.0, -0.55 + cos(stroke) * 0.35)
+		if leg_l is Node3D:
+			(leg_l as Node3D).rotation = Vector3(kick, 0.0, 0.06)
+		if leg_r is Node3D:
+			(leg_r as Node3D).rotation = Vector3(-kick, 0.0, -0.06)
+		return
+
+	if override_lower == "tread":
+		var bob_t := time * 3.9
+		var bob := sin(bob_t)
+		var kick := sin(time * 7.8) * 0.34
+		root.rotation = Vector3(-0.08, 0.0, bob * 0.04)
+		root.position = Vector3(0.0, 0.05 + bob * 0.05, 0.0)
+		if torso is Node3D:
+			(torso as Node3D).rotation = Vector3(-0.05, 0.0, 0.0)
+		if head is Node3D:
+			(head as Node3D).rotation = Vector3(0.07, sin(time * 1.5) * 0.09, 0.0)
+		if arm_l is Node3D:
+			(arm_l as Node3D).rotation = Vector3(-0.48 - cos(bob_t) * 0.18, 0.0, 0.95 + sin(bob_t) * 0.20)
+		if arm_r is Node3D:
+			if is_attacking:
+				(arm_r as Node3D).rotation = Vector3(-1.35 + sin(time * 18.0) * 0.45, 0.0, 0.0)
+			else:
+				(arm_r as Node3D).rotation = Vector3(-0.48 + sin(bob_t) * 0.18, 0.0, -0.95 - cos(bob_t) * 0.20)
+		if leg_l is Node3D:
+			(leg_l as Node3D).rotation = Vector3(kick, 0.0, 0.08)
+		if leg_r is Node3D:
+			(leg_r as Node3D).rotation = Vector3(-kick, 0.0, -0.08)
+		return
+
+	root.rotation = Vector3.ZERO
+	root.position.x = 0.0
+	root.position.z = 0.0
+
+	if (is_airborne or override_lower == "jump") and override_lower != "wade":
 		# Iconic Mario-style asymmetric fist-pump jump: right fist punches overhead,
 		# left arm sweeps back/out, opposite left leg tucks high forward, right leg trails back.
 		var air_blend := clampf(vertical_velocity / 8.5, -1.0, 1.0) if is_airborne else cos(time * 8.6)
@@ -304,8 +365,10 @@ static func animate_model(
 
 	if leg_l is Node3D:
 		(leg_l as Node3D).rotation.x = swing
+		(leg_l as Node3D).rotation.z = 0.0
 
 	if leg_r is Node3D:
 		(leg_r as Node3D).rotation.x = -swing
+		(leg_r as Node3D).rotation.z = 0.0
 
 	root.position.y = lerpf(idle_bob, walk_bob, weight)

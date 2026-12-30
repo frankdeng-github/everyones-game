@@ -31,7 +31,7 @@ _CLIP_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _NODE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
 VALID_CATEGORIES = ("locomotion", "combat", "emote", "interact", "custom")
 VALID_EASINGS = ("linear", "ease_in", "ease_out", "ease_in_out", "step")
-BUILTIN_CLIP_ORDER = ("idle", "walk", "jump", "attack", "hurt")
+BUILTIN_CLIP_ORDER = ("idle", "walk", "jump", "swim", "tread", "attack", "hurt")
 SAMPLE_FPS = 24.0
 
 COORDINATE_HINTS: dict[str, str] = {
@@ -180,6 +180,10 @@ def get_builtin_clips(parts: list[str] | None = None, height: float = 1.8) -> di
     land_y = round(-0.09 * h_scale, 3)
     idle_bob = round(0.025 * h_scale, 4)
     walk_bob = round(0.04 * h_scale, 4)
+    swim_y = round(0.72 * h_scale, 3)
+    swim_z = round(-0.52 * h_scale, 3)
+    swim_bob = round(0.05 * h_scale, 3)
+    tread_bob = round(0.09 * h_scale, 3)
 
     raw_clips: dict[str, dict[str, Any]] = {
         "idle": {
@@ -332,6 +336,116 @@ def get_builtin_clips(parts: list[str] | None = None, height: float = 1.8) -> di
                     {"t": 0.50, "rotation_deg": [18.0, 0.0, -2.0], "easing": "ease_in"},
                     {"t": 0.60, "rotation_deg": [14.0, 0.0, 0.0], "easing": "ease_out"},
                     {"t": 0.72, "rotation_deg": [0.0, 0.0, 0.0]},
+                ],
+            },
+        },
+        "swim": {
+            "id": "swim",
+            "label": "游泳",
+            "category": "locomotion",
+            "duration": 0.96,
+            "loop": True,
+            "source": "builtin",
+            "tracks": {
+                "Root": [
+                    {"t": 0.0, "position": [0.0, swim_y, swim_z], "rotation_deg": [74.0, 0.0, -4.0], "easing": "ease_in_out"},
+                    {"t": 0.24, "position": [0.0, round(swim_y + swim_bob, 3), swim_z], "rotation_deg": [76.0, 0.0, 4.0], "easing": "ease_in_out"},
+                    {"t": 0.48, "position": [0.0, swim_y, swim_z], "rotation_deg": [74.0, 0.0, -4.0], "easing": "ease_in_out"},
+                    {"t": 0.72, "position": [0.0, round(swim_y + swim_bob, 3), swim_z], "rotation_deg": [76.0, 0.0, 4.0], "easing": "ease_in_out"},
+                    {"t": 0.96, "position": [0.0, swim_y, swim_z], "rotation_deg": [74.0, 0.0, -4.0]},
+                ],
+                "Head": [
+                    {"t": 0.0, "rotation_deg": [-54.0, -6.0, 0.0], "easing": "ease_in_out"},
+                    {"t": 0.48, "rotation_deg": [-50.0, 6.0, 0.0], "easing": "ease_in_out"},
+                    {"t": 0.96, "rotation_deg": [-54.0, -6.0, 0.0]},
+                ],
+                "Torso": [
+                    {"t": 0.0, "rotation_deg": [0.0, -6.0, 0.0], "easing": "ease_in_out"},
+                    {"t": 0.48, "rotation_deg": [0.0, 6.0, 0.0], "easing": "ease_in_out"},
+                    {"t": 0.96, "rotation_deg": [0.0, -6.0, 0.0]},
+                ],
+                "ArmL": [
+                    {"t": 0.0, "rotation_deg": [-156.0, 0.0, 18.0], "easing": "ease_in_out"},
+                    {"t": 0.24, "rotation_deg": [-82.0, 0.0, 52.0], "easing": "ease_in_out"},
+                    {"t": 0.48, "rotation_deg": [-14.0, 0.0, 26.0], "easing": "ease_in_out"},
+                    {"t": 0.72, "rotation_deg": [-92.0, 0.0, 16.0], "easing": "ease_in_out"},
+                    {"t": 0.96, "rotation_deg": [-156.0, 0.0, 18.0]},
+                ],
+                "ArmR": [
+                    {"t": 0.0, "rotation_deg": [-14.0, 0.0, -26.0], "easing": "ease_in_out"},
+                    {"t": 0.24, "rotation_deg": [-92.0, 0.0, -16.0], "easing": "ease_in_out"},
+                    {"t": 0.48, "rotation_deg": [-156.0, 0.0, -18.0], "easing": "ease_in_out"},
+                    {"t": 0.72, "rotation_deg": [-82.0, 0.0, -52.0], "easing": "ease_in_out"},
+                    {"t": 0.96, "rotation_deg": [-14.0, 0.0, -26.0]},
+                ],
+                "LegL": [
+                    {"t": 0.0, "rotation_deg": [26.0, 0.0, 4.0], "easing": "ease_in_out"},
+                    {"t": 0.24, "rotation_deg": [-24.0, 0.0, 4.0], "easing": "ease_in_out"},
+                    {"t": 0.48, "rotation_deg": [26.0, 0.0, 4.0], "easing": "ease_in_out"},
+                    {"t": 0.72, "rotation_deg": [-24.0, 0.0, 4.0], "easing": "ease_in_out"},
+                    {"t": 0.96, "rotation_deg": [26.0, 0.0, 4.0]},
+                ],
+                "LegR": [
+                    {"t": 0.0, "rotation_deg": [-24.0, 0.0, -4.0], "easing": "ease_in_out"},
+                    {"t": 0.24, "rotation_deg": [26.0, 0.0, -4.0], "easing": "ease_in_out"},
+                    {"t": 0.48, "rotation_deg": [-24.0, 0.0, -4.0], "easing": "ease_in_out"},
+                    {"t": 0.72, "rotation_deg": [26.0, 0.0, -4.0], "easing": "ease_in_out"},
+                    {"t": 0.96, "rotation_deg": [-24.0, 0.0, -4.0]},
+                ],
+            },
+        },
+        "tread": {
+            "id": "tread",
+            "label": "漂浮",
+            "category": "locomotion",
+            "duration": 1.6,
+            "loop": True,
+            "source": "builtin",
+            "tracks": {
+                "Root": [
+                    {"t": 0.0, "position": [0.0, 0.0, 0.0], "rotation_deg": [-6.0, 0.0, -2.5], "easing": "ease_in_out"},
+                    {"t": 0.4, "position": [0.0, tread_bob, 0.0], "rotation_deg": [-3.0, 0.0, 2.5], "easing": "ease_in_out"},
+                    {"t": 0.8, "position": [0.0, round(tread_bob * 0.25, 3), 0.0], "rotation_deg": [-6.0, 0.0, -2.5], "easing": "ease_in_out"},
+                    {"t": 1.2, "position": [0.0, round(tread_bob * 0.85, 3), 0.0], "rotation_deg": [-3.0, 0.0, 2.5], "easing": "ease_in_out"},
+                    {"t": 1.6, "position": [0.0, 0.0, 0.0], "rotation_deg": [-6.0, 0.0, -2.5]},
+                ],
+                "Head": [
+                    {"t": 0.0, "rotation_deg": [5.0, -4.0, 0.0], "easing": "ease_in_out"},
+                    {"t": 0.8, "rotation_deg": [3.0, 5.0, 0.0], "easing": "ease_in_out"},
+                    {"t": 1.6, "rotation_deg": [5.0, -4.0, 0.0]},
+                ],
+                "Torso": [
+                    {"t": 0.0, "rotation_deg": [-4.0, 0.0, 0.0], "easing": "ease_in_out"},
+                    {"t": 0.8, "rotation_deg": [-2.0, 0.0, 0.0], "easing": "ease_in_out"},
+                    {"t": 1.6, "rotation_deg": [-4.0, 0.0, 0.0]},
+                ],
+                "ArmL": [
+                    {"t": 0.0, "rotation_deg": [-24.0, 0.0, 50.0], "easing": "ease_in_out"},
+                    {"t": 0.4, "rotation_deg": [-40.0, 0.0, 68.0], "easing": "ease_in_out"},
+                    {"t": 0.8, "rotation_deg": [-18.0, 0.0, 44.0], "easing": "ease_in_out"},
+                    {"t": 1.2, "rotation_deg": [-38.0, 0.0, 64.0], "easing": "ease_in_out"},
+                    {"t": 1.6, "rotation_deg": [-24.0, 0.0, 50.0]},
+                ],
+                "ArmR": [
+                    {"t": 0.0, "rotation_deg": [-18.0, 0.0, -44.0], "easing": "ease_in_out"},
+                    {"t": 0.4, "rotation_deg": [-38.0, 0.0, -64.0], "easing": "ease_in_out"},
+                    {"t": 0.8, "rotation_deg": [-24.0, 0.0, -50.0], "easing": "ease_in_out"},
+                    {"t": 1.2, "rotation_deg": [-40.0, 0.0, -68.0], "easing": "ease_in_out"},
+                    {"t": 1.6, "rotation_deg": [-18.0, 0.0, -44.0]},
+                ],
+                "LegL": [
+                    {"t": 0.0, "rotation_deg": [-22.0, 0.0, 6.0], "easing": "ease_in_out"},
+                    {"t": 0.4, "rotation_deg": [18.0, 0.0, 4.0], "easing": "ease_in_out"},
+                    {"t": 0.8, "rotation_deg": [-22.0, 0.0, 6.0], "easing": "ease_in_out"},
+                    {"t": 1.2, "rotation_deg": [18.0, 0.0, 4.0], "easing": "ease_in_out"},
+                    {"t": 1.6, "rotation_deg": [-22.0, 0.0, 6.0]},
+                ],
+                "LegR": [
+                    {"t": 0.0, "rotation_deg": [18.0, 0.0, -4.0], "easing": "ease_in_out"},
+                    {"t": 0.4, "rotation_deg": [-22.0, 0.0, -6.0], "easing": "ease_in_out"},
+                    {"t": 0.8, "rotation_deg": [18.0, 0.0, -4.0], "easing": "ease_in_out"},
+                    {"t": 1.2, "rotation_deg": [-22.0, 0.0, -6.0], "easing": "ease_in_out"},
+                    {"t": 1.6, "rotation_deg": [18.0, 0.0, -4.0]},
                 ],
             },
         },
