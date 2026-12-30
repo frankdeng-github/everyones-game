@@ -164,7 +164,7 @@ func (svc *Service) handleGetFileDiff(w http.ResponseWriter, r *http.Request, pr
 
 	var beforeBytes, afterBytes []byte
 	if snapDir != "" {
-		beforeBytes, _ = os.ReadFile(filepath.Join(snapDir, filepath.FromSlash(relPath)))
+		beforeBytes, _ = os.ReadFile(filepath.Join(snapDir, "files", filepath.FromSlash(relPath)))
 	}
 	afterBytes, _ = os.ReadFile(absPath)
 
@@ -348,12 +348,13 @@ func resolveSnapshotDir(projectPath, snapshotID string) (string, string, error) 
 }
 
 func collectSnapshotActivity(projectPath, snapDir string, ensureFile func(string) *ProjectFileStatus) {
+	snapFilesDir := filepath.Join(snapDir, "files")
 	snapFiles := map[string]string{}
-	_ = filepath.WalkDir(snapDir, func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(snapFilesDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
-		rel, rerr := filepath.Rel(snapDir, p)
+		rel, rerr := filepath.Rel(snapFilesDir, p)
 		if rerr == nil {
 			snapFiles[filepath.ToSlash(rel)] = p
 		}

@@ -227,3 +227,51 @@ func TestFileActivitySnapshotModeSecurityAndCap(t *testing.T) {
 		t.Fatalf("expected truncated 1 MiB diff, got truncated=%v len=%d", bigDiff.Truncated, len(bigDiff.Diff))
 	}
 }
+
+func TestSnapshotFileActivityAndDiffUsesFilesSubdir(t *testing.T) {
+	projDir := t.TempDir()
+	snapFilesDir := filepath.Join(projDir, ".studio", "snapshots", "snap-1", "files")
+	if err := os.MkdirAll(snapFilesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(snapFilesDir, "hello.txt"), []byte("before\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "hello.txt"), []byte("after\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewService(t.TempDir())
+	mux := http.NewServeMux()
+	svc.RegisterFileActivityRoutes(mux, &mockProjectProvider{
+		projects: map[string]ProjectInfo{"p1": {ID: "p1", Name: "P1", Path: projDir}},
+	})
+
+	areq := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/files/activity?snapshot_id=snap-1", nil)
+	arec := httptest.NewRecorder()
+	mux.ServeHTTP(arec, areq)
+	if arec.Code != http.StatusOK {
+		t.Fatalf("activity status = %d, want 200: %s", arec.Code, arec.Body.String())
+	}
+	var act FileActivityResponse
+	if err := json.Unmarshal(arec.Body.Bytes(), &act); err != nil {
+		t.Fatal(err)
+	}
+	if len(act.Files) != 1 || act.Files[0].Path != "hello.txt" || act.Files[0].GitStatus != "M" {
+		t.Fatalf("expected hello.txt M from snapshot files subdir, got %+v", act.Files)
+	}
+
+	dreq := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/files/diff?path=hello.txt&snapshot_id=snap-1", nil)
+	drec := httptest.NewRecorder()
+	mux.ServeHTTP(drec, dreq)
+	if drec.Code != http.StatusOK {
+		t.Fatalf("diff status = %d, want 200: %s", drec.Code, drec.Body.String())
+	}
+	var diff FileDiffResponse
+	if err := json.Unmarshal(drec.Body.Bytes(), &diff); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diff.Diff, "-before") || !strings.Contains(diff.Diff, "+after") {
+		t.Fatalf("expected diff between before and after, got:\n%s", diff.Diff)
+	}
+}

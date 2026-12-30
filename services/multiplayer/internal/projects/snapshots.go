@@ -257,16 +257,30 @@ func (s *Service) RestoreSnapshot(projectID, snapID string) error {
 		return fmt.Errorf("invalid snapshot meta.json: %w", err)
 	}
 
-	// Validate all snapshot file paths before mutating anything.
+	// Validate and read all snapshot files into memory before mutating anything.
+	type restoredFile struct {
+		rel  string
+		dst  string
+		data []byte
+	}
 	snapSet := make(map[string]bool, len(meta.Files))
+	restored := make([]restoredFile, 0, len(meta.Files))
 	for _, rel := range meta.Files {
 		if isExcludedRel(rel) {
 			return fmt.Errorf("snapshot contains excluded path: %q", rel)
 		}
-		if _, err := validateRelPathInside(projectRoot, filepath.FromSlash(rel)); err != nil {
+		relFromSlash := filepath.FromSlash(rel)
+		dst, err := validateRelPathInside(projectRoot, relFromSlash)
+		if err != nil {
 			return err
 		}
-		snapSet[filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))] = true
+		src := filepath.Join(snapDir, "files", relFromSlash)
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return fmt.Errorf("read snapshot file %q: %w", rel, err)
+		}
+		snapSet[filepath.ToSlash(filepath.Clean(relFromSlash))] = true
+		restored = append(restored, restoredFile{rel: rel, dst: dst, data: data})
 	}
 
 	// Remove files added after the snapshot (outside excluded dirs).
@@ -307,19 +321,9 @@ func (s *Service) RestoreSnapshot(projectID, snapID string) error {
 	}
 
 	// Restore every file from the snapshot atomically.
-	for _, rel := range meta.Files {
-		relFromSlash := filepath.FromSlash(rel)
-		dst, err := validateRelPathInside(projectRoot, relFromSlash)
-		if err != nil {
-			return err
-		}
-		src := filepath.Join(snapDir, "files", relFromSlash)
-		data, err := os.ReadFile(src)
-		if err != nil {
-			return fmt.Errorf("read snapshot file %q: %w", rel, err)
-		}
-		if err := writeFileAtomic(dst, data, 0o644); err != nil {
-			return fmt.Errorf("restore file %q: %w", rel, err)
+	for _, f := range restored {
+		if err := writeFileAtomic(f.dst, f.data, 0o644); err != nil {
+			return fmt.Errorf("restore file %q: %w", f.rel, err)
 		}
 	}
 	return nil

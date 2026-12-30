@@ -217,3 +217,44 @@ func TestProjectAINativeSessionPersistence(t *testing.T) {
 		t.Fatalf("expected NativeSessionID=nat-xyz-123, got %+v", sessions)
 	}
 }
+
+func TestProjectAIConflictAndStderrError(t *testing.T) {
+	projDir := t.TempDir()
+	svc := NewService(t.TempDir())
+	mux := http.NewServeMux()
+	svc.RegisterProjectRoutes(mux, &mockProjectProvider{
+		projects: map[string]ProjectInfo{"p-lock": {ID: "p-lock", Name: "Lock", Path: projDir}},
+	})
+
+	// 1. Simulate active run lock -> 409 Conflict
+	if !tryAcquireProjectRun("p-lock") {
+		t.Fatal("expected initial lock acquire to succeed")
+	}
+	body, _ := json.Marshal(map[string]any{"prompt": "hi"})
+	req := httptest.NewRequest("POST", "/api/v1/projects/p-lock/ai/chat/stream", bytes.NewReader(body))
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	releaseProjectRun("p-lock")
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when project run is active, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// 2. Failing command emits stderr as SSE error event
+	binDir := t.TempDir()
+	fakeClaude := filepath.Join(binDir, "claude")
+	script := "#!/bin/sh\necho 'boom on stderr' >&2\nexit 1\n"
+	if err := os.WriteFile(fakeClaude, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	req2 := httptest.NewRequest("POST", "/api/v1/projects/p-lock/ai/chat/stream", bytes.NewReader(body))
+	rr2 := httptest.NewRecorder()
+	mux.ServeHTTP(rr2, req2)
+	if rr2.Code != http.StatusOK {
+		t.Fatalf("expected 200 SSE stream, got %d", rr2.Code)
+	}
+	if !strings.Contains(rr2.Body.String(), "boom on stderr") {
+		t.Fatalf("expected stderr error in SSE stream, got:\n%s", rr2.Body.String())
+	}
+}

@@ -230,8 +230,20 @@ func TestExportTemplatesAndProjectExportAPI(t *testing.T) {
 		t.Fatalf("expected 400 for relative out_dir, got %d", badRec.Code)
 	}
 
-	// 3. POST /api/v1/projects/{id}/export succeeds with absolute out_dir
-	outDir := filepath.Join(t.TempDir(), "dist")
+	// 2b. POST /api/v1/projects/{id}/export rejects arbitrary absolute out_dir and traversal
+	for _, badOut := range []string{filepath.Join(t.TempDir(), "evil"), filepath.Join(projDir, "..", "escape")} {
+		arbBody := fmt.Sprintf(`{"out_dir":%q}`, badOut)
+		arbReq := httptest.NewRequest(http.MethodPost, "/api/v1/projects/exp_proj/export", strings.NewReader(arbBody))
+		arbReq.RemoteAddr = "127.0.0.1:12345"
+		arbRec := httptest.NewRecorder()
+		mux.ServeHTTP(arbRec, arbReq)
+		if arbRec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for out_dir %q, got %d", badOut, arbRec.Code)
+		}
+	}
+
+	// 3. POST /api/v1/projects/{id}/export succeeds with out_dir inside project root
+	outDir := filepath.Join(projDir, "dist")
 	okBody := fmt.Sprintf(`{"out_dir":%q,"mode":"pck","platform":"linux-x86_64","smoke_test":true}`, outDir)
 	okReq := httptest.NewRequest(http.MethodPost, "/api/v1/projects/exp_proj/export", strings.NewReader(okBody))
 	okReq.RemoteAddr = "127.0.0.1:12345"

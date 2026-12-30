@@ -3,6 +3,7 @@ package workspacecards
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -386,5 +388,34 @@ func TestContextAndLoopbackEnforcement(t *testing.T) {
 	loopResp.Body.Close()
 	if loopResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("denyLocal status = %d, want 403", loopResp.StatusCode)
+	}
+}
+
+func TestWorkspaceCardsConcurrentMutations(t *testing.T) {
+	srv, _ := newTestServer(t, t.TempDir())
+
+	var wg sync.WaitGroup
+	const workers = 6
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			body := fmt.Sprintf(`{"step_path":"2026-12-30_test-step","card_id":"card-%d","template":"gallery","title":"card-%d"}`, idx, idx)
+			resp, err := http.Post(srv.URL+"/api/v1/projects/p1/workspace/cards", "application/json", strings.NewReader(body))
+			if err != nil {
+				errs <- err
+				return
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+				errs <- fmt.Errorf("worker %d status = %d", idx, resp.StatusCode)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
 	}
 }

@@ -69,10 +69,12 @@ func (s *Service) handleExportProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.OutDir = strings.TrimSpace(req.OutDir)
-	if req.OutDir == "" || !filepath.IsAbs(req.OutDir) {
-		writeError(w, http.StatusBadRequest, "bad_request", "out_dir must be a non-empty absolute path")
+	cleanOutDir, err := validateExportOutDir(rec.Path, s.stateDir, req.OutDir)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	req.OutDir = cleanOutDir
 
 	mode := strings.TrimSpace(req.Mode)
 	if mode == "" {
@@ -152,4 +154,32 @@ func (s *Service) runExportScript(ctx context.Context, args ...string) ([]byte, 
 		}
 	}
 	return outBuf.Bytes(), errBuf.Bytes(), exitCode, err
+}
+
+func validateExportOutDir(projectPath, stateDir, rawOutDir string) (string, error) {
+	if rawOutDir == "" || !filepath.IsAbs(rawOutDir) {
+		return "", fmt.Errorf("out_dir must be a non-empty absolute path")
+	}
+	cleanOut := filepath.Clean(rawOutDir)
+	if strings.Contains(filepath.ToSlash(rawOutDir), "/../") || strings.HasSuffix(filepath.ToSlash(rawOutDir), "/..") {
+		return "", fmt.Errorf("out_dir must not contain path traversal")
+	}
+	allowedRoots := []string{projectPath}
+	if stateDir != "" {
+		allowedRoots = append(allowedRoots, filepath.Join(stateDir, "exports"))
+	}
+	for _, root := range allowedRoots {
+		if root == "" {
+			continue
+		}
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(absRoot, cleanOut)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return cleanOut, nil
+		}
+	}
+	return "", fmt.Errorf("out_dir must be inside project root or exports directory")
 }
