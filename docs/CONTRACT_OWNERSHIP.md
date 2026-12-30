@@ -129,3 +129,18 @@
   - `tools/assets/workspace_cards.py`, `tools/assets/delivery_manifest.py`, `tools/mcp/everyones_game_mcp.py`, `sample_project/workspace/**`, `tests/test_workspace_cards_and_delivery.py`, `tests/test_project_mcp_sandbox.py`
 - **`w1-export-guards` (`feat/w1-export-guards`)**:
   - `scripts/export_project.py`, `scripts/verify.py`, `scripts/arch_guard.py`, `tests/test_export_pipeline.py`
+
+## Wave 2 Parallel Ownership (Go Workspace Cards, File Activity/Diff & Fresh-Chat Handoff)
+
+### Frozen Read-Only Contracts (Do NOT edit in Phase 1)
+- `services/multiplayer/internal/workspacecards/contracts.go`
+- `services/multiplayer/internal/workbenchai/wave2_types.go`
+- `services/multiplayer/go.mod`
+
+### Phase 1 Parallel Workers
+- **`w2-cards` (`feat/w2-cards`)**:
+  - `services/multiplayer/internal/workspacecards/{schema.go,delivery.go,service.go,service_test.go}`
+- **`w2-activity` (`feat/w2-activity`)**:
+  - `services/multiplayer/internal/workbenchai/parsers/{parsers.go,parsers_test.go}`, `services/multiplayer/internal/workbenchai/{file_activity.go,file_activity_test.go}`
+- **`w2-handoff` (`feat/w2-handoff`)**:
+  - `services/multiplayer/internal/workbenchai/{handoff.go,handoff_test.go,project_ai.go,project_ai_test.go}`

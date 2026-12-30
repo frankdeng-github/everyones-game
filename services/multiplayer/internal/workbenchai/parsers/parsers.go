@@ -14,12 +14,18 @@ type Usage struct {
 	CostUSD         float64 `json:"cost_usd,omitempty"`
 }
 
+type FileOp struct {
+	Path string `json:"path"`
+	Mode string `json:"mode"`
+}
+
 type ToolRecord struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Summary       string `json:"summary,omitempty"`
-	OutputSummary string `json:"output_summary,omitempty"`
-	Status        string `json:"status"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Summary       string   `json:"summary,omitempty"`
+	OutputSummary string   `json:"output_summary,omitempty"`
+	Status        string   `json:"status"`
+	FileOps       []FileOp `json:"file_ops,omitempty"`
 }
 
 type StreamEvent struct {
