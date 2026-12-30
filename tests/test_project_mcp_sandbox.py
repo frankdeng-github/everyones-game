@@ -173,7 +173,11 @@ class TestProjectMcpSandbox(unittest.TestCase):
     def test_snapshot_and_byte_exact_restore(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "proj"
-            shutil.copytree(REPO_ROOT / "sample_project", proj)
+            shutil.copytree(
+                REPO_ROOT / "sample_project",
+                proj,
+                ignore=shutil.ignore_patterns(".studio", ".forge"),
+            )
             mcp.configure_project(proj)
 
             target_script = proj / "scripts" / "test_snap.rhai"
