@@ -20,3 +20,4 @@
 | `tools-assets` | `tools/`, `assets/`, `data/`, `scripts/` | 素材同步管线、`blocks.json` ↔ `manifest.json` 交叉校验 | 严禁硬编码 `/tmp/`；必须保留 `LICENSE-ASSETS.md` | 2 的幂尺寸校验、JSON 交叉引用完整性 | `python3 scripts/arch_guard.py` | 已验收 |
 
 - **M5 Export & Multiplayer**: `StudioExportDialog` (`godot/studio/export_dialog/export_dialog.gd`), `StudioApiClient.get_export_templates` / `export_project`, `services/multiplayer/` (Go control plane), and `godot/runtime/multiplayer_client.gd`.
+- **Wave 1–3 Skills & Studio AI Bridge**: `.agents/skills/` (production routing, character/audio/UI/VFX/level/visual review, `workspace-authoring`, `feature-handoff`), `<project>/workspace/` cards & delivery manifest, Go `workspacecards` + dual-mode diff + Fresh-Chat Handoff, Web Review Board (`/#cards`), and Godot `AiDockPanel` (`StudioApiClient` route builders, `file_activity` `[R]/[W]` bar, `handoff_recommended` banner, and `OS.shell_open` review board bridge).

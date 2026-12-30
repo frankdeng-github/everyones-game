@@ -96,6 +96,11 @@ func _run_checks() -> void:
 	_assert(api_script != null, "Failed to load studio_api_client.gd")
 	var parsed_sse: Variant = api_script.call("parse_sse_line", "data: {\"type\":\"status\",\"message\":\"ok\"}")
 	_assert(typeof(parsed_sse) == TYPE_DICTIONARY and parsed_sse.get("type", "") == "status", "parse_sse_line failed")
+	_assert(str(api_script.call("build_abort_path", "proj_1")) == "/api/v1/projects/proj_1/ai/chat/abort", "build_abort_path mismatch")
+	_assert(str(api_script.call("build_export_templates_path")) == "/api/v1/projects/export/templates", "build_export_templates_path mismatch")
+	_assert(str(api_script.call("build_workspace_cards_path", "proj_1")) == "/api/v1/projects/proj_1/workspace/cards", "build_workspace_cards_path mismatch")
+	_assert(str(api_script.call("build_file_activity_path", "proj_1", "sess_1")) == "/api/v1/projects/proj_1/ai/sessions/sess_1/activity", "build_file_activity_path mismatch")
+	_assert(str(api_script.call("build_handoff_path", "proj_1", "sess_1")) == "/api/v1/projects/proj_1/ai/sessions/sess_1/handoff", "build_handoff_path mismatch")
 
 	var ai_dock: Variant = main_win.get("ai_dock_panel")
 	_assert(ai_dock != null, "AiDockPanel not docked in main_window")
@@ -103,6 +108,14 @@ func _run_checks() -> void:
 	_assert(not str(ai_dock.call("get_composer_text")).is_empty(), "AiDockPanel composer text should not be empty")
 	ai_dock.call("apply_sse_event", {"type": "snapshot", "snapshot_id": "snap_test_1"})
 	_assert(str(ai_dock.call("get_last_snapshot_id")) == "snap_test_1", "AiDockPanel last_snapshot_id mismatch")
+	ai_dock.call("apply_sse_event", {"type": "text_delta", "text": "hello "})
+	ai_dock.call("apply_sse_event", {"type": "file_activity", "path": "blocks/smelter.json", "op": "write"})
+	var recent_files: Array = ai_dock.call("get_recent_file_activity")
+	_assert(recent_files.size() == 1 and str((recent_files[0] as Dictionary).get("tag", "")) == "[W]", "AiDockPanel file_activity mismatch")
+	_assert(not bool(ai_dock.call("is_handoff_recommended")), "handoff_recommended should default to false")
+	ai_dock.call("apply_sse_event", {"type": "handoff_recommended"})
+	_assert(bool(ai_dock.call("is_handoff_recommended")), "handoff_recommended should be true after event")
+	_assert(str(ai_dock.call("get_web_cards_url")).ends_with("#cards"), "get_web_cards_url should end with #cards")
 
 	# 6. GraphEditorPanel loads smelter_interact.json, adds action_emit_toast, connects, and round-trips
 	var graph_panel: Variant = main_win.get("graph_editor_panel")
