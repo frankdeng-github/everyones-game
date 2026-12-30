@@ -1041,12 +1041,13 @@ def generate_audio_asset(
         else:
             chosen = "hybrid"
 
-    raw_wav: bytes
+    processed_wav: bytes
     source_label: str
     used_model: str | None = None
 
     if chosen == "procedural":
         raw_wav = synthesize_procedural_wav(asset_id, duration_sec=eff_duration, variation=variation)
+        processed_wav = postprocess_wav(raw_wav, eff_duration, loop=eff_loop)
         source_label = "procedural_sfx"
     else:
         try:
@@ -1070,13 +1071,6 @@ def generate_audio_asset(
             raw_wav = synthesize_procedural_wav(asset_id, duration_sec=eff_duration, variation=variation)
             processed_wav = postprocess_wav(raw_wav, eff_duration, loop=eff_loop)
             source_label = "procedural_sfx"
-        else:
-            raw_wav = processed_wav
-
-    if chosen == "procedural":
-        processed_wav = postprocess_wav(raw_wav, eff_duration, loop=eff_loop)
-    else:
-        processed_wav = raw_wav
 
     qa = inspect_wav_bytes(processed_wav)
     final_fmt = out_format.lower()
