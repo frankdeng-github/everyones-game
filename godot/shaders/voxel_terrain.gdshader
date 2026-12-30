@@ -1,5 +1,8 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+// depth_prepass_alpha: writing ALPHA puts the material in Godot's transparent pipeline,
+// where depth_draw_opaque writes no depth and chunks stop occluding each other.
+// The prepass writes depth for opaque pixels; water (alpha < 1) stays translucent.
+render_mode blend_mix, depth_prepass_alpha, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2DArray block_textures : source_color, filter_nearest, repeat_enable;
 
