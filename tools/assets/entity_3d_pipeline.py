@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from providers_3d import ProviderNotConfiguredError, generate_glb_with_provider, get_provider_statuses
 from sync_assets import atomic_write_bytes, load_manifest, save_manifest
 import model_inspector
+from tools.assets.phase_c_contracts import DEFAULT_PRESERVE_RIG, PRESERVE_RIG_MODES
 
 _SLUG_RE = re.compile(r"^[a-z0-9_]+$")
 
@@ -827,11 +828,14 @@ def normalize_model_for_entity(
     target_tris: int = 3000,
     yaw_deg: float = 0.0,
     voxel_size: float = 0.0,
+    preserve_rig: str = DEFAULT_PRESERVE_RIG,
     source: str = "manual_glb",
     activate: bool = False,
     inspect: bool = True,
     manifest_extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if preserve_rig not in PRESERVE_RIG_MODES:
+        raise ValueError(f"Unsupported preserve_rig mode: {preserve_rig!r}; expected one of {PRESERVE_RIG_MODES}")
     entities = _load_entities(root)
     ent = _find_entity(entities, entity_key)
     if ent is None:
@@ -845,6 +849,7 @@ def normalize_model_for_entity(
         stats = _run_blender([
             "normalize", str(input_path), str(model_abs),
             str(h), str(int(target_tris)), str(float(yaw_deg)), str(float(voxel_size)),
+            "--preserve-rig", preserve_rig,
         ])
     else:
         raw = input_path.read_bytes()
@@ -1147,6 +1152,7 @@ def main(argv: list[str] | None = None) -> int:
     p_norm.add_argument("--target-tris", type=int, default=3000)
     p_norm.add_argument("--yaw-deg", type=float, default=0.0)
     p_norm.add_argument("--voxel-size", type=float, default=0.0)
+    p_norm.add_argument("--preserve-rig", choices=PRESERVE_RIG_MODES, default=DEFAULT_PRESERVE_RIG)
     p_norm.add_argument("--activate", action="store_true")
     p_norm.add_argument("--no-inspect", action="store_true")
 
@@ -1221,6 +1227,7 @@ def main(argv: list[str] | None = None) -> int:
                 target_tris=args.target_tris,
                 yaw_deg=args.yaw_deg,
                 voxel_size=args.voxel_size,
+                preserve_rig=args.preserve_rig,
                 activate=args.activate,
                 inspect=not args.no_inspect,
             )

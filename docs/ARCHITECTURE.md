@@ -118,3 +118,9 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 ## 9. Phase B 32 px/m Voxel Skin Projection Pipeline
 - **White-Box & UV Atlas Projection**: `tools/assets/voxel_whitebox_render.py` renders `32 px/m` orthographic reference sheets (`front`, `back`, `left`, `right`, `top`), `tools/assets/voxel_texture_projector.py` back-projects painted sheets into a power-of-two `.skin.png` UV atlas, and `tools/assets/entity_3d_pipeline.py` (`project_voxel_skin_for_entity` / `project-skin` CLI) integrates atlas projection with `.glb` generation, `model_inspector.py` QA, and `assets/manifest.json` metadata (`skin_texels_per_meter`, `skin_route`, `skin_qa_status`).
 - **Project-Sandboxed MCP Tool**: `tools/mcp/everyones_game_mcp.py` exposes `entity_project_voxel_skin` with `_resolve_in_project` path-traversal validation for `painted_sheet_path`.
+
+## Phase C: CC0 Rigged Characters & Godot `AnimationPlayer` Dual-Mode
+
+- **Armature-Safe Normalization**: `tools/assets/entity_3d_pipeline.py` and `tools/assets/cc0_asset_library.py` support `preserve_rig` (`auto` | `always` | `never`, default `auto`) and `CC0_RIGGED_CATALOG`, exposed via MCP `cc0_import_asset`.
+- **Godot `EntityModelLoader` Dual-Mode**: `EntityModelLoader` inspects imported GLBs for an `AnimationPlayer` and maps embedded clips to canonical states (`idle`, `walk`, `run`, `jump`, `attack`, `hurt`), falling back to procedural transform animation when no rigged clips are present.
+- **OpenGame GCD Boundary**: OpenGame GCD (`opengame.io/gcd`) remains **external-doc-only** and is never bundled or ingested into the repository.

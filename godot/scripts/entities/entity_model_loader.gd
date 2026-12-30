@@ -88,6 +88,46 @@ static func advance_walk_phase(walk_phase: float, horiz_dist: float, entity_heig
 	var stride := stride_for_height(entity_height)
 	return wrapf(walk_phase + (horiz_dist / stride) * PI, 0.0, TAU)
 
+static func _find_animation_player(root: Node3D) -> AnimationPlayer:
+	if root.has_meta("_eg_anim_player"):
+		var cached = root.get_meta("_eg_anim_player")
+		if cached is AnimationPlayer:
+			return cached as AnimationPlayer
+		return null
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is AnimationPlayer:
+			root.set_meta("_eg_anim_player", cur)
+			return cur as AnimationPlayer
+		for ch in cur.get_children():
+			stack.append(ch)
+	root.set_meta("_eg_anim_player", null)
+	return null
+
+static func _get_clip_map(root: Node3D, anim_player: AnimationPlayer) -> Dictionary:
+	if root.has_meta("_eg_clip_map"):
+		return root.get_meta("_eg_clip_map")
+	var canonical_states := ["idle", "walk", "run", "jump", "attack", "hurt"]
+	var clip_map: Dictionary = {}
+	var anim_list: PackedStringArray = anim_player.get_animation_list()
+	for state_name in canonical_states:
+		for clip in anim_list:
+			if String(clip).to_lower().contains(state_name):
+				clip_map[state_name] = String(clip)
+				break
+	root.set_meta("_eg_clip_map", clip_map)
+	return clip_map
+
+static func _apply_hurt_flash(root: Node3D, parts: Dictionary, hurt_flash: bool) -> void:
+	var prev_hurt: bool = bool(root.get_meta("_eg_hurt", false))
+	if hurt_flash != prev_hurt:
+		root.set_meta("_eg_hurt", hurt_flash)
+		var mat := _get_hurt_material() if hurt_flash else null
+		for m in parts["meshes"]:
+			if m is MeshInstance3D:
+				(m as MeshInstance3D).material_override = mat
+
 static func animate_model(
 	root: Node3D,
 	time: float,
@@ -95,11 +135,35 @@ static func animate_model(
 	is_attacking: bool,
 	hurt_flash: bool,
 	walk_phase: float = NAN,
-	move_weight: float = -1.0
+	move_weight: float = -1.0,
+	state_override: String = ""
 ) -> void:
 	if root == null:
 		return
 	var parts := _collect_parts(root)
+	_apply_hurt_flash(root, parts, hurt_flash)
+
+	var anim_player := _find_animation_player(root)
+	if anim_player != null:
+		var clip_map := _get_clip_map(root, anim_player)
+		var target_state := state_override.to_lower() if not state_override.is_empty() else ""
+		if target_state.is_empty():
+			if hurt_flash and clip_map.has("hurt"):
+				target_state = "hurt"
+			elif is_attacking:
+				target_state = "attack"
+			elif is_moving or move_weight > 0.05:
+				target_state = "walk"
+			else:
+				target_state = "idle"
+		if target_state == "run" and not clip_map.has("run") and clip_map.has("walk"):
+			target_state = "walk"
+		if clip_map.has(target_state):
+			var clip_name: String = clip_map[target_state]
+			if anim_player.current_animation != clip_name or not anim_player.is_playing():
+				anim_player.play(clip_name)
+			return
+
 	var weight := clampf(move_weight, 0.0, 1.0) if move_weight >= 0.0 else (1.0 if is_moving else 0.0)
 	var phase := walk_phase if not is_nan(walk_phase) else (time * 8.0)
 	var swing := sin(phase) * 0.65 * weight
@@ -134,11 +198,3 @@ static func animate_model(
 		(leg_r as Node3D).rotation.x = -swing
 
 	root.position.y = lerpf(idle_bob, walk_bob, weight)
-
-	var prev_hurt: bool = bool(root.get_meta("_eg_hurt", false))
-	if hurt_flash != prev_hurt:
-		root.set_meta("_eg_hurt", hurt_flash)
-		var mat := _get_hurt_material() if hurt_flash else null
-		for m in parts["meshes"]:
-			if m is MeshInstance3D:
-				(m as MeshInstance3D).material_override = mat

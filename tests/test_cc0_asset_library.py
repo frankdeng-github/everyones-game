@@ -169,3 +169,86 @@ def test_zip_slip_rejected(tmp_path: Path) -> None:
     bad_zip = _make_zip_bytes({"../../evil.txt": b"pwn"})
     with pytest.raises(ValueError, match="Unsafe zip member"):
         cc0_asset_library._safe_extract_zip(bad_zip, tmp_path / "dest")
+
+
+def test_cc0_rigged_catalog_matches_phase_c_contracts() -> None:
+    from tools.assets.phase_c_contracts import CC0_RIGGED_PACK_IDS
+
+    ids = [entry["asset_id"] for entry in cc0_asset_library.CC0_RIGGED_CATALOG]
+    for pack_id in CC0_RIGGED_PACK_IDS:
+        assert pack_id in ids
+    for entry in cc0_asset_library.CC0_RIGGED_CATALOG:
+        assert entry["license"] == "CC0-1.0"
+        assert entry["rigged"] is True
+        assert entry["asset_type"] == "character"
+        assert entry["kind"] == "model"
+
+
+def test_search_cc0_assets_rigged_and_character_filter(tmp_path: Path) -> None:
+    res = cc0_asset_library.search_cc0_assets(
+        "character",
+        kind="model",
+        source="all",
+        asset_type="character",
+        rigged_only=True,
+        local_catalog_dir=tmp_path,
+        polyhaven_base="http://127.0.0.1:1",
+        ambientcg_base="http://127.0.0.1:1",
+    )
+    assert res["ok"] is True
+    assert res["count"] >= 2
+    for item in res["items"]:
+        assert item.get("asset_type") == "character"
+        assert item.get("rigged") is True
+
+
+def test_import_cc0_asset_forwards_preserve_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    loc = tmp_path / "local_cc0"
+    loc.mkdir()
+    glb = loc / "hero.glb"
+    glb.write_bytes(b"glTF-dummy")
+    (loc / "catalog.json").write_text(
+        json.dumps([
+            {
+                "asset_id": "local_hero",
+                "name": "Local Hero",
+                "kind": "model",
+                "file_path": str(glb),
+                "license": "CC0-1.0",
+                "author": "Test",
+            }
+        ]),
+        encoding="utf-8",
+    )
+
+    captured: dict[str, object] = {}
+
+    def fake_normalize(root: Path, **kwargs: object) -> dict[str, object]:
+        captured["kwargs"] = kwargs
+        return {"ok": True, "model_slug": "hero", "asset": str(root / "assets" / "models" / "entities" / "hero.glb"), "inspection": {"passed": True}}
+
+    monkeypatch.setattr(cc0_asset_library.entity_3d_pipeline, "normalize_model_for_entity", fake_normalize)
+
+    out = cc0_asset_library.import_cc0_asset(
+        tmp_path,
+        source="local_catalog",
+        asset_id="local_hero",
+        kind="model",
+        entity_key="hero",
+        preserve_rig="always",
+        inspect=False,
+        local_catalog_dir=loc,
+    )
+    assert out["ok"] is True
+    assert captured["kwargs"]["preserve_rig"] == "always"
+
+    with pytest.raises(ValueError, match="Unsupported preserve_rig"):
+        cc0_asset_library.import_cc0_asset(
+            tmp_path,
+            source="local_catalog",
+            asset_id="local_hero",
+            kind="model",
+            entity_key="hero",
+            preserve_rig="invalid_mode",
+            local_catalog_dir=loc,
+        )

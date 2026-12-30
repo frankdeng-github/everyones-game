@@ -267,6 +267,30 @@ class TestProjectMcpSandbox(unittest.TestCase):
             finally:
                 mcp.PROJECT_ROOT = orig_proj
 
+    def test_cc0_import_asset_forwards_preserve_rig_in_project_sandbox(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            proj.mkdir()
+            orig_proj = mcp.PROJECT_ROOT
+            mcp.configure_project(proj)
+            try:
+                fake_proc = mock.Mock(returncode=0, stdout='{"ok": true}', stderr="")
+                with mock.patch.object(mcp.subprocess, "run", return_value=fake_proc) as run_mock:
+                    res = mcp.dispatch_tool(
+                        "cc0_import_asset",
+                        {"source": "local_catalog", "asset_id": "local_hero", "entity_key": "hero", "preserve_rig": "never"},
+                    )
+                self.assertTrue(res["ok"], msg=res)
+                cmd = run_mock.call_args[0][0]
+                self.assertIn("--project", cmd)
+                self.assertIn(str(proj.resolve()), cmd)
+                self.assertIn("--preserve-rig", cmd)
+                self.assertEqual(cmd[cmd.index("--preserve-rig") + 1], "never")
+            finally:
+                mcp.PROJECT_ROOT = orig_proj
+
 
 if __name__ == "__main__":
     unittest.main()

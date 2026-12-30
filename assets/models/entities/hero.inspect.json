@@ -26,8 +26,8 @@
     "part_count": 6
   },
   "defects": [],
-  "glb_path": "/home/frank/Frank-vault/01-Projects/everyones-game/assets/models/entities/hero.glb",
-  "sheet_path": "/home/frank/Frank-vault/01-Projects/everyones-game/assets/models/entities/hero.sheet.png",
+  "glb_path": "assets/models/entities/hero.glb",
+  "sheet_path": "assets/models/entities/hero.sheet.png",
   "sheet_size": [
     512,
     560

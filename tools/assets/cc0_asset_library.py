@@ -23,6 +23,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import entity_3d_pipeline  # noqa: E402
+from phase_c_contracts import DEFAULT_PRESERVE_RIG, PRESERVE_RIG_MODES  # noqa: E402
 from sync_assets import atomic_write_bytes, is_power_of_two, load_manifest, save_manifest  # noqa: E402
 
 POLYHAVEN_API_BASE = os.environ.get("EG_POLYHAVEN_API_URL", "https://api.polyhaven.com").rstrip("/")
@@ -31,6 +32,61 @@ USER_AGENT = "everyones-game/1.0 (https://github.com/everyones-game)"
 MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 _CACHE_TTL_SEC = 900.0
 _SLUG_RE = re.compile(r"^[a-z0-9_]+$")
+
+CC0_RIGGED_CATALOG: list[dict[str, Any]] = [
+    {
+        "asset_id": "quaternius-universal-character",
+        "name": "Quaternius Universal Animated Character",
+        "kind": "model",
+        "asset_type": "character",
+        "rigged": True,
+        "categories": ["character", "humanoid", "rigged"],
+        "tags": ["character", "humanoid", "rigged", "animated", "quaternius", "biped"],
+        "license": "CC0-1.0",
+        "author": "Quaternius",
+        "source": "quaternius",
+        "source_url": "https://quaternius.com/packs/universalcharacter.html",
+    },
+    {
+        "asset_id": "quaternius-cute-monsters",
+        "name": "Quaternius Cute Monsters (Rigged)",
+        "kind": "model",
+        "asset_type": "character",
+        "rigged": True,
+        "categories": ["character", "monster", "creature", "rigged"],
+        "tags": ["monster", "creature", "enemy", "rigged", "animated", "quaternius"],
+        "license": "CC0-1.0",
+        "author": "Quaternius",
+        "source": "quaternius",
+        "source_url": "https://quaternius.com/packs/cutemonsters.html",
+    },
+    {
+        "asset_id": "quaternius-modular-hero",
+        "name": "Quaternius Modular Hero (Rigged)",
+        "kind": "model",
+        "asset_type": "character",
+        "rigged": True,
+        "categories": ["character", "hero", "rpg", "rigged"],
+        "tags": ["hero", "player", "rpg", "rigged", "animated", "quaternius"],
+        "license": "CC0-1.0",
+        "author": "Quaternius",
+        "source": "quaternius",
+        "source_url": "https://quaternius.com/packs/modularhero.html",
+    },
+    {
+        "asset_id": "kenney-animated-characters",
+        "name": "Kenney Animated Characters (Rigged)",
+        "kind": "model",
+        "asset_type": "character",
+        "rigged": True,
+        "categories": ["character", "humanoid", "rigged"],
+        "tags": ["character", "humanoid", "rigged", "animated", "kenney"],
+        "license": "CC0-1.0",
+        "author": "Kenney",
+        "source": "kenney",
+        "source_url": "https://kenney.nl/assets/animated-characters-1",
+    },
+]
 
 KENNEY_CC0_CATALOG: list[dict[str, Any]] = [
     {
@@ -331,17 +387,45 @@ def _search_local_catalog(query: str, kind: str, limit: int, local_dir: Path | N
     return out
 
 
+def _search_rigged_catalog(query: str, kind: str, limit: int) -> list[dict[str, Any]]:
+    if kind not in {"model", "all"}:
+        return []
+    terms = [t for t in query.lower().split() if t]
+    out: list[dict[str, Any]] = []
+    for item in CC0_RIGGED_CATALOG:
+        if _matches_query(terms, item["asset_id"], item["name"], item["categories"], item["tags"]):
+            out.append({
+                "source": item.get("source", "quaternius"),
+                "asset_id": item["asset_id"],
+                "name": item["name"],
+                "kind": item["kind"],
+                "asset_type": item["asset_type"],
+                "rigged": item["rigged"],
+                "license": item["license"],
+                "author": item["author"],
+                "categories": item["categories"],
+                "tags": item["tags"],
+                "source_url": item["source_url"],
+                "attribution": f"{item['name']} by {item['author']} (CC0-1.0)",
+            })
+            if len(out) >= limit:
+                break
+    return out
+
+
 def search_cc0_assets(
     query: str,
     *,
     kind: str = "model",
     source: str = "all",
     limit: int = 10,
+    asset_type: str | None = None,
+    rigged_only: bool = False,
     local_catalog_dir: Path | None = None,
     polyhaven_base: str | None = None,
     ambientcg_base: str | None = None,
 ) -> dict[str, Any]:
-    """Search CC0 models and textures across Poly Haven, ambientCG, Kenney, and local catalogs."""
+    """Search CC0 models and textures across Poly Haven, ambientCG, Kenney, rigged character packs, and local catalogs."""
     if kind not in {"model", "texture", "all"}:
         raise ValueError(f"Invalid kind: {kind}")
     if source not in {"all", "polyhaven", "ambientcg", "kenney", "local_catalog"}:
@@ -351,7 +435,7 @@ def search_cc0_assets(
     acg_base = (ambientcg_base or AMBIENTCG_API_BASE).rstrip("/")
     loc_dir = local_catalog_dir or (Path(os.environ["EG_CC0_LOCAL_DIR"]) if os.environ.get("EG_CC0_LOCAL_DIR") else None)
 
-    sources = ["local_catalog", "kenney", "polyhaven", "ambientcg"] if source == "all" else [source]
+    sources = ["local_catalog", "rigged_catalog", "kenney", "polyhaven", "ambientcg"] if source == "all" else [source]
     items: list[dict[str, Any]] = []
     warnings: list[str] = []
 
@@ -362,6 +446,8 @@ def search_cc0_assets(
         try:
             if src == "local_catalog":
                 items.extend(_search_local_catalog(query, kind, rem, loc_dir))
+            elif src == "rigged_catalog":
+                items.extend(_search_rigged_catalog(query, kind, rem))
             elif src == "kenney":
                 items.extend(_search_kenney(query, kind, rem))
             elif src == "polyhaven":
@@ -371,7 +457,12 @@ def search_cc0_assets(
         except Exception as exc:
             warnings.append(f"{src}: {exc}")
 
-    return {"ok": True, "query": query, "kind": kind, "source": source, "count": len(items), "items": items[:limit], "warnings": warnings}
+    if asset_type is not None:
+        items = [it for it in items if it.get("asset_type") == asset_type]
+    if rigged_only:
+        items = [it for it in items if bool(it.get("rigged"))]
+
+    return {"ok": True, "query": query, "kind": kind, "source": source, "count": len(items[:limit]), "items": items[:limit], "warnings": warnings}
 
 
 def _pick_polyhaven_file(files_data: dict[str, Any], kind: str) -> tuple[str, dict[str, Any]]:
@@ -533,12 +624,15 @@ def import_cc0_asset(
     texture_size: int = 16,
     activate: bool = False,
     inspect: bool = True,
+    preserve_rig: str = DEFAULT_PRESERVE_RIG,
     subfile: str | None = None,
     local_catalog_dir: Path | None = None,
     polyhaven_base: str | None = None,
     ambientcg_base: str | None = None,
 ) -> dict[str, Any]:
     """Download a CC0 asset, normalize/inspect it, update manifest.json, and record attribution."""
+    if preserve_rig not in PRESERVE_RIG_MODES:
+        raise ValueError(f"Unsupported preserve_rig mode: {preserve_rig!r}; expected one of {PRESERVE_RIG_MODES}")
     ph_base = (polyhaven_base or POLYHAVEN_API_BASE).rstrip("/")
     acg_base = (ambientcg_base or AMBIENTCG_API_BASE).rstrip("/")
     loc_dir = local_catalog_dir or (Path(os.environ["EG_CC0_LOCAL_DIR"]) if os.environ.get("EG_CC0_LOCAL_DIR") else None)
@@ -598,6 +692,7 @@ def import_cc0_asset(
                     target_tris=target_tris,
                     yaw_deg=yaw_deg,
                     voxel_size=voxel_size,
+                    preserve_rig=preserve_rig,
                     source=f"cc0:{source}",
                     activate=activate,
                     inspect=inspect,
@@ -702,6 +797,7 @@ def main(argv: list[str] | None = None) -> int:
     p_imp.add_argument("--texture-size", type=int, default=16)
     p_imp.add_argument("--activate", action="store_true")
     p_imp.add_argument("--no-inspect", action="store_true")
+    p_imp.add_argument("--preserve-rig", default=DEFAULT_PRESERVE_RIG, choices=list(PRESERVE_RIG_MODES))
     p_imp.add_argument("--subfile", default=None)
     p_imp.add_argument("--local-catalog", type=Path, default=None)
 
@@ -736,6 +832,7 @@ def main(argv: list[str] | None = None) -> int:
                 texture_size=args.texture_size,
                 activate=args.activate,
                 inspect=not args.no_inspect,
+                preserve_rig=args.preserve_rig,
                 subfile=args.subfile,
                 local_catalog_dir=args.local_catalog,
             )
