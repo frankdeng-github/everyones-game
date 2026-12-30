@@ -123,9 +123,10 @@ func _setup_world_node() -> void:
 		world_node.connect("project_reloaded", Callable(self, "_on_project_reloaded"))
 
 	var active_preset := _resolve_active_preset()
+	var env_project := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
 	var env_save := OS.get_environment("EVERYONES_GAME_SAVE_DIR").strip_edges()
 	var has_custom_save := not env_save.is_empty() or (not save_dir.is_empty() and save_dir != "user://saves/default")
-	var target_save := env_save if not env_save.is_empty() else (save_dir if has_custom_save else "user://saves/" + active_preset)
+	var target_save := env_save if not env_save.is_empty() else (save_dir if has_custom_save else ("user://saves/project_" + env_project.get_file() + "_" + active_preset if not env_project.is_empty() else "user://saves/" + active_preset))
 	var is_default_headless := DisplayServer.get_name() == "headless" and not has_custom_save
 	var abs_save := ""
 	if use_storage and not target_save.is_empty() and not is_default_headless:
@@ -134,7 +135,11 @@ func _setup_world_node() -> void:
 			_delete_dir_recursive(abs_save)
 		DirAccess.make_dir_recursive_absolute(abs_save)
 
-	if world_node.has_method("init_world_with_preset"):
+	if not env_project.is_empty() and world_node.has_method("init_project_with_preset"):
+		world_node.init_project_with_preset(ProjectSettings.globalize_path(data_dir), env_project, active_preset, abs_save)
+	elif not env_project.is_empty() and world_node.has_method("init_project"):
+		world_node.init_project(ProjectSettings.globalize_path(data_dir), env_project, abs_save)
+	elif world_node.has_method("init_world_with_preset"):
 		world_node.init_world_with_preset(ProjectSettings.globalize_path(data_dir), active_preset, abs_save)
 	elif not abs_save.is_empty() and world_node.has_method("init_world_with_storage"):
 		world_node.init_world_with_storage(ProjectSettings.globalize_path(data_dir), world_seed, abs_save)

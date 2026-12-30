@@ -309,6 +309,7 @@ def _launch_godot(
     reset_save: bool = False,
     scene: str | None = None,
     dev_repo_mode: bool = False,
+    project_dir: str | None = None,
 ) -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     lock_fh = LOCK_FILE.open("w", encoding="utf-8")
@@ -328,6 +329,10 @@ def _launch_godot(
             env["EVERYONES_GAME_MAP_PRESET"] = map_preset
         if reset_save:
             env["EVERYONES_GAME_RESET_SAVE"] = "1"
+        proj_abs: str | None = None
+        if project_dir:
+            proj_abs = str(Path(project_dir).resolve())
+            env["EVERYONES_GAME_PROJECT_DIR"] = proj_abs
         started_backend, _ = ensure_backend(addr, env, rebuild=not no_build)
         ensure_gdext_and_import(env, rebuild=not no_build)
 
@@ -339,10 +344,14 @@ def _launch_godot(
             "flatpak",
             "run",
             f"--filesystem={ROOT}",
+        ]
+        if proj_abs:
+            cmd.append(f"--filesystem={proj_abs}")
+        cmd.extend([
             "org.godotengine.Godot",
             "--path",
             str(ROOT / "godot"),
-        ]
+        ])
         if editor:
             cmd.append("--editor")
         elif scene:
@@ -398,6 +407,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         map_preset=args.map_preset,
         reset_save=args.reset_save,
         **({"dev_repo_mode": True} if getattr(args, "dev_repo_mode", False) else {}),
+        **({"project_dir": args.project_dir} if getattr(args, "project_dir", None) else {}),
     )
 
 
@@ -487,6 +497,7 @@ def cmd_studio(args: argparse.Namespace) -> int:
         reset_save=args.reset_save,
         scene="res://studio/main_window.tscn",
         **({"dev_repo_mode": True} if getattr(args, "dev_repo_mode", False) else {}),
+        **({"project_dir": args.project_dir} if getattr(args, "project_dir", None) else {}),
     )
 
 
@@ -499,6 +510,7 @@ def cmd_editor(args: argparse.Namespace) -> int:
         map_preset=args.map_preset,
         reset_save=args.reset_save,
         **({"dev_repo_mode": True} if getattr(args, "dev_repo_mode", False) else {}),
+        **({"project_dir": args.project_dir} if getattr(args, "project_dir", None) else {}),
     )
 
 
@@ -548,6 +560,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_start.add_argument("--map", dest="map_preset", default=None, help="Map preset key (sets EVERYONES_GAME_MAP_PRESET)")
     p_start.add_argument("--reset-save", action="store_true", help="Reset save on startup (sets EVERYONES_GAME_RESET_SAVE=1)")
     p_start.add_argument("--dev-repo-mode", action="store_true", help="Enable developer repo-mode writes (sets EG_ENABLE_REPO_MODE=1)")
+    p_start.add_argument("--project-dir", default=None, help="Project overlay directory (sets EVERYONES_GAME_PROJECT_DIR)")
 
     p_wb = sub.add_parser("workbench", help="Start backend + open AI Web Workbench in browser")
     p_wb.add_argument("--no-build", action="store_true", help="Skip Go/Rust incremental rebuild checks")
@@ -561,6 +574,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_studio.add_argument("--map", dest="map_preset", default=None, help="Map preset key (sets EVERYONES_GAME_MAP_PRESET)")
     p_studio.add_argument("--reset-save", action="store_true", help="Reset save on startup (sets EVERYONES_GAME_RESET_SAVE=1)")
     p_studio.add_argument("--dev-repo-mode", action="store_true", help="Enable developer repo-mode writes (sets EG_ENABLE_REPO_MODE=1)")
+    p_studio.add_argument("--project-dir", default=None, help="Project overlay directory (sets EVERYONES_GAME_PROJECT_DIR)")
 
     p_editor = sub.add_parser("editor", help="Start backend + Godot Editor")
     p_editor.add_argument("--keep-backend", action="store_true", help="Keep backend running after Godot exits")
@@ -569,6 +583,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_editor.add_argument("--map", dest="map_preset", default=None, help="Map preset key (sets EVERYONES_GAME_MAP_PRESET)")
     p_editor.add_argument("--reset-save", action="store_true", help="Reset save on startup (sets EVERYONES_GAME_RESET_SAVE=1)")
     p_editor.add_argument("--dev-repo-mode", action="store_true", help="Enable developer repo-mode writes (sets EG_ENABLE_REPO_MODE=1)")
+    p_editor.add_argument("--project-dir", default=None, help="Project overlay directory (sets EVERYONES_GAME_PROJECT_DIR)")
 
     p_stop = sub.add_parser("stop", help="Stop running frontend and backend")
     p_stop.add_argument("--quiet", action="store_true", help="Suppress desktop notification")

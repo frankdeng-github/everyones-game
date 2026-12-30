@@ -11,6 +11,9 @@ void vertex() {
 
 void fragment() {
 	vec4 tex = texture(block_textures, vec3(fract(UV), round(v_meta.x)));
+	if (tex.a < 0.05) {
+		discard;
+	}
 	ALBEDO = tex.rgb * COLOR.rgb;
 	ALPHA = tex.a;
 	if (v_meta.y > 0.5) {

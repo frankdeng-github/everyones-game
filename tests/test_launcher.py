@@ -422,3 +422,10 @@ def test_launch_godot_start_editor_studio_no_nameerror_and_env(monkeypatch, tmp_
     rc_studio = launcher.main(["studio", "--no-build"])
     assert rc_studio == 0
     assert "res://studio/main_window.tscn" in spawned[-1][0]
+
+    proj_dir = tmp_path / "my_proj"
+    proj_dir.mkdir()
+    rc_proj = launcher.main(["start", "--no-build", "--project-dir", str(proj_dir)])
+    assert rc_proj == 0
+    assert f"--filesystem={proj_dir.resolve()}" in spawned[-1][0]
+    assert spawned[-1][1].get("EVERYONES_GAME_PROJECT_DIR") == str(proj_dir.resolve())

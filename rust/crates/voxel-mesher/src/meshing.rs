@@ -266,8 +266,12 @@ fn emit_quad(
 
     let wf = w as f32;
     let hf = h as f32;
-    mesh.uvs
-        .extend_from_slice(&[[0.0, 0.0], [wf, 0.0], [wf, hf], [0.0, hf]]);
+    let face_uvs = if face.v == 1 {
+        [[0.0, hf], [wf, hf], [wf, 0.0], [0.0, 0.0]]
+    } else {
+        [[0.0, 0.0], [wf, 0.0], [wf, hf], [0.0, hf]]
+    };
+    mesh.uvs.extend_from_slice(&face_uvs);
 
     let uv2 = [cell.tex_layer as f32, cell.emissive as f32];
     mesh.uv2s.extend_from_slice(&[uv2; 4]);
@@ -308,6 +312,17 @@ fn emit_quad(
                 .push(mesh.positions[v_idx as usize]);
         }
     }
+}
+
+/// Convert right-handed CCW triangle indices to CW front-face winding (e.g. Godot 4 ArrayMesh).
+pub fn to_cw_indices(ccw_indices: &[u32]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(ccw_indices.len());
+    for tri in ccw_indices.chunks_exact(3) {
+        out.push(tri[0]);
+        out.push(tri[2]);
+        out.push(tri[1]);
+    }
+    out
 }
 
 fn greedy_merge_slice(

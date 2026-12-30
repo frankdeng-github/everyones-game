@@ -170,17 +170,27 @@ impl WorldBridgeCore {
         save_dir: Option<PathBuf>,
         preset_key: Option<String>,
     ) -> Result<(), String> {
-        self.renderer.clear();
-        self.edit_history.clear();
-
         let reg = if pack_dirs.is_empty() {
             GameDataRegistry::load_from_dir(Path::new(data_dir))
         } else {
             GameDataRegistry::load_with_packs(Path::new(data_dir), pack_dirs)
         }
         .map_err(|e| e.to_string())?;
+        self.init_with_registry(Arc::new(reg), data_dir, pack_dirs, seed, save_dir, preset_key)
+    }
 
-        let arc_reg = Arc::new(reg);
+    fn init_with_registry(
+        &mut self,
+        arc_reg: Arc<GameDataRegistry>,
+        data_dir: &str,
+        pack_dirs: &[PathBuf],
+        seed: u64,
+        save_dir: Option<PathBuf>,
+        preset_key: Option<String>,
+    ) -> Result<(), String> {
+        self.renderer.clear();
+        self.edit_history.clear();
+
         let (client_tx, server_tx) = LocalTransport::pair();
         let srv = IntegratedServer::new_with_preset(
             seed,
@@ -204,6 +214,7 @@ impl WorldBridgeCore {
         base_pack_dir: &str,
         project_dir: &str,
         save_dir: &str,
+        preset_key: Option<String>,
     ) -> Result<(), String> {
         let base_opt = if base_pack_dir.is_empty() {
             None
@@ -226,7 +237,20 @@ impl WorldBridgeCore {
             .map_err(|e| format!("init_project scripting load failed: {e}"))?;
         self.scripting = runtime;
         self.containers_defs = loaded.containers;
-        self.registry = Some(Arc::new(loaded.registry));
+
+        let effective_preset = preset_key
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                let m = loaded.manifest.active_map.trim();
+                if m.is_empty() {
+                    None
+                } else {
+                    Some(m.to_string())
+                }
+            });
+
+        let arc_reg = Arc::new(loaded.registry);
+        self.registry = Some(Arc::clone(&arc_reg));
 
         let save_opt = if save_dir.is_empty() {
             None
@@ -241,7 +265,7 @@ impl WorldBridgeCore {
 
         self.base_pack_dir = base_opt;
         self.project_dir = Some(proj_path.clone());
-        self.init_internal(&data_dir, &[proj_path], 42, save_opt, None)
+        self.init_with_registry(arc_reg, &data_dir, &[proj_path], 42, save_opt, effective_preset)
     }
 
     pub(crate) fn reload_project_hot(&mut self) -> Result<PackedStringArray, String> {
@@ -905,6 +929,31 @@ macro_rules! define_world_bridge_class {
                     &base_pack_dir.to_string(),
                     &project_dir.to_string(),
                     &save_dir.to_string(),
+                    None,
+                ) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        godot_error!("{e}");
+                        self.base_mut()
+                            .emit_signal("sim_error", &[GString::from(e.as_str()).to_variant()]);
+                        false
+                    }
+                }
+            }
+
+            #[func]
+            pub fn init_project_with_preset(
+                &mut self,
+                base_pack_dir: GString,
+                project_dir: GString,
+                preset_key: GString,
+                save_dir: GString,
+            ) -> bool {
+                match self.core.init_project(
+                    &base_pack_dir.to_string(),
+                    &project_dir.to_string(),
+                    &save_dir.to_string(),
+                    Some(preset_key.to_string()),
                 ) {
                     Ok(()) => true,
                     Err(e) => {

@@ -236,3 +236,59 @@ fn reload_registry_rebuilds_mesh_pool_and_remeshes_cached_chunks() {
         "expected re-mesh after reload_registry"
     );
 }
+
+#[test]
+fn to_cw_indices_flips_all_6_faces_for_godot_front_winding() {
+    let reg = load_registry();
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    chunk.set(8, 8, 8, 1);
+
+    let neighbors = ChunkNeighborhood::new(&chunk);
+    let mesh = build_chunk_mesh(&chunk, &neighbors, &reg);
+    let cw = voxel_mesher::to_cw_indices(&mesh.indices);
+    assert_eq!(cw.len(), 36);
+
+    for &tri in cw.as_chunks::<3>().0 {
+        let p0 = mesh.positions[tri[0] as usize];
+        let p1 = mesh.positions[tri[1] as usize];
+        let p2 = mesh.positions[tri[2] as usize];
+        let n = mesh.normals[tri[0] as usize];
+
+        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+        let cross = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let dot = cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2];
+        assert!(dot < 0.0, "Expected Godot CW winding dot < 0, got {dot}");
+    }
+}
+
+#[test]
+fn vertical_side_face_uvs_place_texture_top_at_higher_y() {
+    let reg = load_registry();
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    chunk.set(8, 8, 8, 1);
+
+    let neighbors = ChunkNeighborhood::new(&chunk);
+    let mesh = build_chunk_mesh(&chunk, &neighbors, &reg);
+
+    let mut checked = 0;
+    for i in 0..mesh.positions.len() {
+        let n = mesh.normals[i];
+        if n[1] == 0.0 {
+            let y = mesh.positions[i][1];
+            let v = mesh.uvs[i][1];
+            if (y - 9.0).abs() < 1e-5 {
+                assert!((v - 0.0).abs() < 1e-5, "top edge of side face must map to v=0.0, got {v}");
+                checked += 1;
+            } else if (y - 8.0).abs() < 1e-5 {
+                assert!((v - 1.0).abs() < 1e-5, "bottom edge of side face must map to v=1.0, got {v}");
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 16);
+}
