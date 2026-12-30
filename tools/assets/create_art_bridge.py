@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections import deque
@@ -28,6 +29,20 @@ DEFAULT_CREATE_ART_URL = (
 DEFAULT_MODEL = "gemini-3.1-flash-image-preview"
 _VERSION_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _ASSET_NAME_RE = re.compile(r"^[a-z0-9_]+$")
+_HTTP_MAX_RETRIES = 3
+_HTTP_BACKOFF_BASE_S = 0.5
+_HTTP_MAX_RETRY_AFTER_S = 10.0
+_TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+_ABORTED_FINISH_REASONS = frozenset({
+    "MAX_TOKENS",
+    "LENGTH",
+    "SAFETY",
+    "RECITATION",
+    "BLOCKLIST",
+    "PROHIBITED_CONTENT",
+    "SPII",
+    "MALFORMED_FUNCTION_CALL",
+})
 
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -78,26 +93,43 @@ def _http_json(url: str, method: str = "GET", payload: dict[str, Any] | None = N
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", errors="replace").strip()
-        detail = raw
-        if raw:
-            try:
-                parsed = json.loads(raw)
-                err_val = parsed.get("error") if isinstance(parsed, dict) else None
-                if isinstance(err_val, dict):
-                    detail = str(err_val.get("message") or raw)
-                elif isinstance(err_val, str) and err_val.strip():
-                    detail = err_val.strip()
-            except json.JSONDecodeError:
-                pass
-        detail = _summarize_gateway_error(detail)
-        msg = f"HTTP {exc.code} {exc.reason}: {detail}" if detail else f"HTTP {exc.code} {exc.reason}"
-        raise RuntimeError(msg) from exc
+
+    for attempt in range(_HTTP_MAX_RETRIES):
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace").strip()
+            detail = raw
+            if raw:
+                try:
+                    parsed = json.loads(raw)
+                    err_val = parsed.get("error") if isinstance(parsed, dict) else None
+                    if isinstance(err_val, dict):
+                        detail = str(err_val.get("message") or raw)
+                    elif isinstance(err_val, str) and err_val.strip():
+                        detail = err_val.strip()
+                except json.JSONDecodeError:
+                    pass
+            detail = _summarize_gateway_error(detail)
+            msg = f"HTTP {exc.code} {exc.reason}: {detail}" if detail else f"HTTP {exc.code} {exc.reason}"
+            if exc.code in _TRANSIENT_HTTP_STATUSES and attempt + 1 < _HTTP_MAX_RETRIES:
+                retry_after_hdr = exc.headers.get("Retry-After") if exc.headers else None
+                delay = _HTTP_BACKOFF_BASE_S * (2 ** attempt)
+                if retry_after_hdr:
+                    try:
+                        delay = min(float(retry_after_hdr), _HTTP_MAX_RETRY_AFTER_S)
+                    except ValueError:
+                        pass
+                time.sleep(delay)
+                continue
+            raise RuntimeError(msg) from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if attempt + 1 < _HTTP_MAX_RETRIES:
+                time.sleep(_HTTP_BACKOFF_BASE_S * (2 ** attempt))
+                continue
+            raise RuntimeError(f"HTTP request failed: {exc}") from exc
 
 
 def _http_bytes(url: str, timeout: float = 30.0) -> bytes:
@@ -695,10 +727,33 @@ def generate_single(
 
     url = f"{create_art_url.rstrip('/')}/v1beta/models/{model}:generateContent"
     payload = {"contents": [{"parts": [{"text": used_prompt}]}]}
-    resp = _http_json(url, method="POST", payload=payload, timeout=150.0)
+    resp: dict[str, Any] = {}
+    for attempt in range(_HTTP_MAX_RETRIES):
+        try:
+            resp = _http_json(url, method="POST", payload=payload, timeout=150.0)
+            break
+        except RuntimeError as exc:
+            err_str = str(exc)
+            is_transient = any(f"HTTP {code} " in err_str for code in _TRANSIENT_HTTP_STATUSES) or "timed out" in err_str.lower()
+            if is_transient and attempt + 1 < _HTTP_MAX_RETRIES:
+                time.sleep(_HTTP_BACKOFF_BASE_S * (2 ** attempt))
+                continue
+            raise
 
+    prompt_feedback = resp.get("promptFeedback") or resp.get("prompt_feedback") or {}
+    if isinstance(prompt_feedback, dict) and prompt_feedback.get("blockReason"):
+        raise RuntimeError(f"generateContent blocked: blockReason={prompt_feedback['blockReason']}")
+
+    finish_reason: str | None = None
     b64_data = None
     for cand in resp.get("candidates", []):
+        if not isinstance(cand, dict):
+            continue
+        raw_reason = cand.get("finishReason") or cand.get("finish_reason") or cand.get("stop_reason")
+        if raw_reason:
+            finish_reason = str(raw_reason).strip().upper()
+            if finish_reason in _ABORTED_FINISH_REASONS:
+                raise RuntimeError(f"generateContent aborted: finish_reason={finish_reason}")
         parts = (cand.get("content") or {}).get("parts", [])
         for part in parts:
             inline = part.get("inlineData") or part.get("inline_data")
@@ -709,7 +764,18 @@ def generate_single(
             break
 
     if not b64_data:
-        raise ValueError("No inline image data returned from generateContent")
+        raise RuntimeError("No inline image data returned from generateContent")
+
+    usage_raw = resp.get("usageMetadata") or resp.get("usage") or {}
+    if not isinstance(usage_raw, dict):
+        usage_raw = {}
+    token_usage = {
+        "prompt_tokens": int(usage_raw.get("promptTokenCount") or usage_raw.get("prompt_tokens") or usage_raw.get("input_tokens") or 0),
+        "completion_tokens": int(usage_raw.get("candidatesTokenCount") or usage_raw.get("completion_tokens") or usage_raw.get("output_tokens") or 0),
+        "total_tokens": int(usage_raw.get("totalTokenCount") or usage_raw.get("total_tokens") or 0),
+    }
+    if token_usage["total_tokens"] == 0 and (token_usage["prompt_tokens"] or token_usage["completion_tokens"]):
+        token_usage["total_tokens"] = token_usage["prompt_tokens"] + token_usage["completion_tokens"]
 
     raw_bytes = base64.b64decode(b64_data)
     raw_out = root / "outputs" / "art-raw" / f"{asset_id}_gen.png"
@@ -721,11 +787,14 @@ def generate_single(
         {
             "asset_id": asset_id,
             "route": "create_art",
+            "model": model,
             "dry_run": False,
             "status": "ok",
             "exit_code": EXIT_OK,
             "output_path": meta["target_path"],
             "qa_status": "pass",
+            "finish_reason": finish_reason,
+            "usage": token_usage,
         },
     )
 
@@ -736,6 +805,8 @@ def generate_single(
         "size": meta["target_size"],
         "route": "create_art",
         "qa": {"qa_status": "pass", "target_size": meta["target_size"]},
+        "finish_reason": finish_reason,
+        "usage": token_usage,
         "exit_code": EXIT_OK,
     }
 

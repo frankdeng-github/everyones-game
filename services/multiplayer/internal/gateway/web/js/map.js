@@ -137,8 +137,8 @@ export async function refreshMapPreview() {
     if (!res.ok) return;
     state.mapView.preview = await res.json();
     drawMapPreview();
-  } catch {
-    // ignore if preview endpoint not yet wired
+  } catch (err) {
+    console.debug("refreshMapPreview failed", err);
   }
 }
 

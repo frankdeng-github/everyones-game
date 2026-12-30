@@ -554,3 +554,113 @@ def test_generate_single_routed_procedural_and_dry_run(tmp_path: Path, monkeypat
     manifest = json.loads((repo / "assets" / "manifest.json").read_text(encoding="utf-8"))
     stone_entry = next(item for item in manifest["textures"] if item["name"] == "stone")
     assert stone_entry["source"] == "procedural"
+
+
+def test_http_json_retries_transient_429_and_503_but_fails_fast_on_400(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(create_art_bridge.time, "sleep", lambda _s: None)
+    calls = {"n": 0}
+    state = _MockCreateArtState()
+
+    class FlakyHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def do_POST(self) -> None:  # noqa: N802
+            calls["n"] += 1
+            if calls["n"] == 1:
+                self.send_response(429)
+                self.send_header("Retry-After", "0")
+                self.end_headers()
+                self.wfile.write(b'{"error":"rate_limited"}')
+                return
+            if calls["n"] == 2:
+                self.send_response(503)
+                self.end_headers()
+                self.wfile.write(b'{"error":"unavailable"}')
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"ok":true}')
+
+        def do_GET(self) -> None:  # noqa: N802
+            calls["n"] += 1
+            self.send_response(400)
+            self.end_headers()
+            self.wfile.write(b'{"error":"bad_request"}')
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FlakyHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    url = f"http://{host}:{port}"
+    try:
+        res = create_art_bridge._http_json(f"{url}/v1beta/models/test:generateContent", method="POST", payload={})
+        assert res == {"ok": True}
+        assert calls["n"] == 3
+
+        calls["n"] = 0
+        with pytest.raises(RuntimeError, match="HTTP 400"):
+            create_art_bridge._http_json(f"{url}/bad", method="GET")
+        assert calls["n"] == 1
+    finally:
+        server.shutdown()
+        _ = state
+
+
+def test_generate_single_rejects_truncated_or_safety_finish_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    monkeypatch.setattr(create_art_bridge.time, "sleep", lambda _s: None)
+
+    for reason in ("MAX_TOKENS", "SAFETY"):
+        def fake_http_json(_url: str, method: str = "GET", payload: dict[str, Any] | None = None, timeout: float = 30.0) -> Any:
+            return {
+                "candidates": [
+                    {
+                        "finishReason": reason,
+                        "content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": ""}}]},
+                    }
+                ]
+            }
+
+        monkeypatch.setattr(create_art_bridge, "_http_json", fake_http_json)
+        with pytest.raises(RuntimeError, match=f"finish_reason={reason}"):
+            create_art_bridge.generate_single(repo, "http://127.0.0.1:43215", asset_id="coal", route="create_art")
+
+
+def test_generate_single_records_token_usage_in_return_and_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+    b64 = base64.b64encode(_make_png_bytes((32, 32))).decode("ascii")
+
+    def fake_http_json(_url: str, method: str = "GET", payload: dict[str, Any] | None = None, timeout: float = 30.0) -> Any:
+        return {
+            "candidates": [
+                {
+                    "finishReason": "STOP",
+                    "content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": b64}}]},
+                }
+            ],
+            "usageMetadata": {
+                "promptTokenCount": 120,
+                "candidatesTokenCount": 45,
+                "totalTokenCount": 165,
+            },
+        }
+
+    monkeypatch.setattr(create_art_bridge, "_http_json", fake_http_json)
+    res = create_art_bridge.generate_single(repo, "http://127.0.0.1:43215", asset_id="coal", route="create_art")
+    assert res["ok"] is True
+    assert res["finish_reason"] == "STOP"
+    assert res["usage"] == {"prompt_tokens": 120, "completion_tokens": 45, "total_tokens": 165}
+
+    ledger_lines = (repo / ".forge" / "ledger.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    last_entry = json.loads(ledger_lines[-1])
+    assert last_entry["usage"] == {"prompt_tokens": 120, "completion_tokens": 45, "total_tokens": 165}
+    assert last_entry["finish_reason"] == "STOP"

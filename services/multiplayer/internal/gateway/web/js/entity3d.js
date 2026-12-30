@@ -66,7 +66,9 @@ export async function refresh3DStatus() {
       updateProviderUI();
       renderSelectedEntity3D();
     }
-  } catch { /* ignore */ }
+  } catch (err) {
+    console.debug("refresh3DStatus failed", err);
+  }
 }
 
 export async function renderSelectedEntity3D() {
