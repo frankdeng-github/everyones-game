@@ -129,7 +129,9 @@ export async function loadRuntimes(forceRefresh = false) {
     syncRuntimeControls();
     renderEngineCards();
     renderRuntimeModalCards();
-  } catch { /* ignore */ }
+  } catch (err) {
+    console.debug("loadRuntimes failed", err);
+  }
 }
 
 function renderRuntimeModalCards() {
@@ -289,8 +291,8 @@ function appendInlineFormatted(parent, text, depth = 0) {
         let displayPath = rawUrl.replace(/^file:\/\//i, "");
         try {
           displayPath = decodeURIComponent(displayPath);
-        } catch {
-          // keep raw stripped path
+        } catch (err) {
+          console.debug("decodeURIComponent failed for file link", err);
         }
         const ref = document.createElement("code");
         ref.className = "msg-file-ref";
@@ -680,7 +682,9 @@ export async function loadSessions(restoreLatest = false) {
     if (restoreLatest && !state.sessionId && state.sessions.length > 0) {
       renderActiveSession(state.sessions[0]);
     }
-  } catch { /* ignore */ }
+  } catch (err) {
+    console.debug("loadSessions failed", err);
+  }
 }
 
 async function handleSSEEvent(ev, aiCard, ctx) {

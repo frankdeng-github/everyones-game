@@ -1,0 +1,21 @@
+# Verified false positives in unreachable pre-amend jj commits:
+# 1) tests/test_media_router.py:82,97,170 originally used a synthetic test dummy (already replaced with "sk-" + "0" * 16 in main)
+4195cb9eb96bfb21145ee22b92659f29fa6713e9:tests/test_media_router.py:generic-api-key:82
+4195cb9eb96bfb21145ee22b92659f29fa6713e9:tests/test_media_router.py:generic-api-key:97
+4195cb9eb96bfb21145ee22b92659f29fa6713e9:tests/test_media_router.py:generic-api-key:170
+7c844b86dadbb0d612c707b3dfd7d4ba4eabfec4:tests/test_media_router.py:generic-api-key:82
+7c844b86dadbb0d612c707b3dfd7d4ba4eabfec4:tests/test_media_router.py:generic-api-key:97
+7c844b86dadbb0d612c707b3dfd7d4ba4eabfec4:tests/test_media_router.py:generic-api-key:170
+b725a1b5a012324a8823714c35bfe39e66cd4365:tests/test_media_router.py:generic-api-key:82
+b725a1b5a012324a8823714c35bfe39e66cd4365:tests/test_media_router.py:generic-api-key:97
+b725a1b5a012324a8823714c35bfe39e66cd4365:tests/test_media_router.py:generic-api-key:170
+941d51dbf059d99ad50273ddc4ba349c001bd4fd:tests/test_media_router.py:generic-api-key:82
+941d51dbf059d99ad50273ddc4ba349c001bd4fd:tests/test_media_router.py:generic-api-key:97
+941d51dbf059d99ad50273ddc4ba349c001bd4fd:tests/test_media_router.py:generic-api-key:170
+5390de5bdb1c0c56f75581faf97267b828946f8a:tests/test_media_router.py:generic-api-key:82
+5390de5bdb1c0c56f75581faf97267b828946f8a:tests/test_media_router.py:generic-api-key:97
+5390de5bdb1c0c56f75581faf97267b828946f8a:tests/test_media_router.py:generic-api-key:170
+
+# 2) graphify-out/cache/stat-index.json:1 SHA-256 content hashes for token.go / host_api.rs
+3aafeaba025e3407a364ba6fbb8a2bc3db1e2b3d:graphify-out/cache/stat-index.json:generic-api-key:1
+1e0b2ea0c77750af7467767cb8e51ec73948d2f2:graphify-out/cache/stat-index.json:generic-api-key:1

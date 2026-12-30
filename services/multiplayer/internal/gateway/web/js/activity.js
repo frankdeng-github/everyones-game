@@ -230,7 +230,9 @@ export async function loadFileActivity(projectId, sessionId = "") {
     state.fileActivity.snapshotId = data.snapshot_id || state.lastSnapshotId || "";
     state.fileActivity.files = Array.isArray(data.files) ? data.files : [];
     renderActivityDrawer();
-  } catch { /* ignore */ }
+  } catch (err) {
+    console.debug("loadFileActivity failed", err);
+  }
 }
 
 export function recordLiveFileOps(ops) {

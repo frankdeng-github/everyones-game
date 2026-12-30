@@ -1,0 +1,10 @@
+title = "everyones-game gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Ignore local Graphify cache SHA-256 file hashes (false-positive generic-api-key on filenames like token.go)"
+paths = [
+  '''^graphify-out/''',
+]
