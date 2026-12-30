@@ -206,18 +206,24 @@ def _scene_mesh_stats() -> tuple[int, int, list[float], list[str]]:
     return tris, verts, dims, sorted(part_names)
 
 
-def _export_glb(output_path: Path) -> None:
+def _export_glb(output_path: Path, preserve_rig: bool = False) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    bpy.ops.export_scene.gltf(
-        filepath=str(output_path),
-        export_format="GLB",
-        export_texcoords=True,
-        export_normals=True,
-        export_draco_mesh_compression_enable=False,
-        export_materials="EXPORT",
-        export_yup=True,
-        export_apply=True,
-    )
+    export_kwargs: dict[str, Any] = {
+        "filepath": str(output_path),
+        "export_format": "GLB",
+        "export_texcoords": True,
+        "export_normals": True,
+        "export_draco_mesh_compression_enable": False,
+        "export_materials": "EXPORT",
+        "export_yup": True,
+    }
+    if preserve_rig:
+        export_kwargs["export_animations"] = True
+        export_kwargs["export_skins"] = True
+        export_kwargs["export_apply"] = False
+    else:
+        export_kwargs["export_apply"] = True
+    bpy.ops.export_scene.gltf(**export_kwargs)
 
 
 def _add_box_to_mesh(
@@ -331,7 +337,11 @@ def cmd_normalize(
     target_tris: int,
     yaw_deg: float,
     voxel_size: float = 0.0,
+    preserve_rig: str = "auto",
 ) -> None:
+    if preserve_rig not in {"auto", "always", "never"}:
+        raise ValueError(f"Unsupported preserve_rig mode: {preserve_rig}")
+
     _clear_scene()
     ext = input_path.suffix.lower()
     if ext in {".glb", ".gltf"}:
@@ -346,6 +356,14 @@ def cmd_normalize(
     mesh_objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     if not mesh_objs:
         raise RuntimeError("Imported 3D file contains no mesh objects")
+
+    armature_objs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
+    has_armature = len(armature_objs) > 0
+    bone_count = sum(len(a.data.bones) for a in armature_objs)
+    animation_count = len(bpy.data.actions)
+    rig_preserved = (preserve_rig == "always") or (
+        preserve_rig == "auto" and (has_armature or animation_count > 0)
+    )
 
     root_objs = [o for o in bpy.context.scene.objects if o.parent is None]
     if abs(yaw_deg) > 1e-4:
@@ -386,35 +404,43 @@ def cmd_normalize(
     norm_root.location = (-cx * scale, -cy * scale, -cz * scale)
     bpy.context.view_layer.update()
 
-    if voxel_size > 0.0:
-        depth = max(3, min(7, int(round(math.log2(max(1.0, target_height / voxel_size))))))
-        for o in mesh_objs:
-            rem = o.modifiers.new(name="VoxelBlocks", type="REMESH")
-            rem.mode = "BLOCKS"
-            rem.octree_depth = depth
-            rem.use_remove_disconnected = False
-
-    if target_tris > 0:
-        cur_tris, _, _, _ = _scene_mesh_stats()
-        if cur_tris > target_tris:
-            ratio = max(0.05, float(target_tris) / float(cur_tris))
+    if not rig_preserved:
+        if voxel_size > 0.0:
+            depth = max(3, min(7, int(round(math.log2(max(1.0, target_height / voxel_size))))))
             for o in mesh_objs:
-                mod = o.modifiers.new(name="Decimate", type="DECIMATE")
-                mod.ratio = ratio
+                rem = o.modifiers.new(name="VoxelBlocks", type="REMESH")
+                rem.mode = "BLOCKS"
+                rem.octree_depth = depth
+                rem.use_remove_disconnected = False
 
-    _export_glb(output_path)
+        if target_tris > 0:
+            cur_tris, _, _, _ = _scene_mesh_stats()
+            if cur_tris > target_tris:
+                ratio = max(0.05, float(target_tris) / float(cur_tris))
+                for o in mesh_objs:
+                    mod = o.modifiers.new(name="Decimate", type="DECIMATE")
+                    mod.ratio = ratio
+
+    _export_glb(output_path, preserve_rig=rig_preserved)
     tris, verts, dims, part_names = _scene_mesh_stats()
     size_bytes = output_path.stat().st_size if output_path.is_file() else 0
+    height_m = round(float(dims[2]), 4) if len(dims) >= 3 else 0.0
     print(
         "EG3D_JSON:"
         + json.dumps(
             {
                 "ok": True,
                 "triangles": tris,
+                "triangle_count": tris,
                 "vertices": verts,
                 "dimensions": dims,
+                "height_m": height_m,
                 "parts": part_names,
                 "file_size_bytes": size_bytes,
+                "has_armature": has_armature,
+                "bone_count": bone_count,
+                "animation_count": animation_count,
+                "rig_preserved": rig_preserved,
             }
         )
     )
@@ -435,14 +461,27 @@ def main() -> int:
         tex_root = Path(argv[3]) if len(argv) > 3 and argv[3] else None
         cmd_build(Path(argv[1]), Path(argv[2]), texture_root=tex_root)
     elif mode == "normalize":
-        vox_sz = float(argv[6]) if len(argv) > 6 and argv[6] else 0.0
+        preserve_rig = "auto"
+        pos_args: list[str] = []
+        i = 1
+        while i < len(argv):
+            if argv[i] == "--preserve-rig" and i + 1 < len(argv):
+                preserve_rig = argv[i + 1]
+                i += 2
+            else:
+                pos_args.append(argv[i])
+                i += 1
+        vox_sz = float(pos_args[5]) if len(pos_args) > 5 and pos_args[5] else 0.0
+        if len(pos_args) > 6 and pos_args[6]:
+            preserve_rig = pos_args[6]
         cmd_normalize(
-            Path(argv[1]),
-            Path(argv[2]),
-            target_height=float(argv[3]),
-            target_tris=int(argv[4]),
-            yaw_deg=float(argv[5]),
+            Path(pos_args[0]),
+            Path(pos_args[1]),
+            target_height=float(pos_args[2]),
+            target_tris=int(pos_args[3]),
+            yaw_deg=float(pos_args[4]),
             voxel_size=vox_sz,
+            preserve_rig=preserve_rig,
         )
     else:
         raise SystemExit(f"Unknown mode: {mode}")

@@ -425,3 +425,111 @@ def test_project_voxel_skin_end_to_end(tmp_path: Path) -> None:
             blueprint_path=Path(res_bl["blueprint_path"]),
         )
         assert insp_bl["passed"] is True, insp_bl
+
+
+def test_normalize_preserve_rig_forwarding_and_stats(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.assets.phase_c_contracts import RiggedNormalizeStats
+
+    repo = _copy_repo_skeleton(tmp_path)
+    src_glb = tmp_path / "rigged_char.glb"
+    bp = entity_3d_pipeline.build_voxel_blueprint("player", "player", 1.8)
+    entity_3d_pipeline.build_glb_pure_python(bp, src_glb)
+
+    captured_calls: list[list[str]] = []
+
+    def fake_run_blender(args: list[str]) -> dict[str, object]:
+        captured_calls.append(list(args))
+        out_path = Path(args[2])
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(src_glb.read_bytes())
+        mode = args[args.index("--preserve-rig") + 1]
+        rig_preserved = mode in ("auto", "always")
+        return {
+            "ok": True,
+            "triangles": 120,
+            "triangle_count": 120,
+            "vertices": 80,
+            "dimensions": [0.6, 0.4, 1.8],
+            "height_m": 1.8,
+            "parts": ["Body"],
+            "file_size_bytes": out_path.stat().st_size,
+            "has_armature": True,
+            "bone_count": 22,
+            "animation_count": 3,
+            "rig_preserved": rig_preserved,
+        }
+
+    monkeypatch.setattr(entity_3d_pipeline.shutil, "which", lambda cmd: "/usr/bin/blender" if cmd == "blender" else None)
+    monkeypatch.setattr(entity_3d_pipeline, "_run_blender", fake_run_blender)
+
+    for mode, expected_preserved in (("auto", True), ("always", True), ("never", False)):
+        res = entity_3d_pipeline.normalize_model_for_entity(
+            repo,
+            "player",
+            src_glb,
+            preserve_rig=mode,
+            inspect=False,
+        )
+        assert res["ok"] is True
+        assert captured_calls[-1][0] == "normalize"
+        assert "--preserve-rig" in captured_calls[-1]
+        assert captured_calls[-1][captured_calls[-1].index("--preserve-rig") + 1] == mode
+        bl = res
+        stats = RiggedNormalizeStats(
+            has_armature=bool(bl["has_armature"]),
+            bone_count=int(bl["bone_count"]),
+            animation_count=int(bl["animation_count"]),
+            rig_preserved=bool(bl["rig_preserved"]),
+            triangle_count=int(bl["triangle_count"]),
+            height_m=float(bl["height_m"]),
+        )
+        assert stats.has_armature is True
+        assert stats.bone_count == 22
+        assert stats.animation_count == 3
+        assert stats.rig_preserved is expected_preserved
+        assert stats.triangle_count == 120
+        assert stats.height_m == 1.8
+
+    with pytest.raises(ValueError, match="Unsupported preserve_rig mode"):
+        entity_3d_pipeline.normalize_model_for_entity(
+            repo,
+            "player",
+            src_glb,
+            preserve_rig="invalid",
+            inspect=False,
+        )
+
+
+def test_normalize_cli_preserve_rig_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    src_glb = tmp_path / "cli_char.glb"
+    bp = entity_3d_pipeline.build_voxel_blueprint("player", "player", 1.8)
+    entity_3d_pipeline.build_glb_pure_python(bp, src_glb)
+
+    seen_modes: list[str] = []
+
+    def fake_normalize(
+        root: Path,
+        entity_key: str,
+        input_path: Path,
+        **kwargs: object,
+    ) -> dict[str, object]:
+        seen_modes.append(str(kwargs["preserve_rig"]))
+        return {"ok": True, "entity_key": entity_key}
+
+    monkeypatch.setattr(entity_3d_pipeline, "normalize_model_for_entity", fake_normalize)
+
+    rc = entity_3d_pipeline.main([
+        "normalize",
+        "--root",
+        str(repo),
+        "--entity-key",
+        "player",
+        "--input",
+        str(src_glb),
+        "--preserve-rig",
+        "never",
+        "--no-inspect",
+    ])
+    assert rc == 0
+    assert seen_modes == ["never"]
