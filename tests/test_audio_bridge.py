@@ -82,6 +82,19 @@ def test_procedural_variation_regenerates_audibly_new_take(tmp_path: Path) -> No
         assert res["qa"]["silent"] is False
         assert res["qa"]["clipping"] is False
 
+    # Fallback from hybrid/auto to procedural must preserve -1.5 dB peak normalization
+    fb_res = audio_bridge.generate_audio_asset(
+        repo,
+        "player_jump",
+        mirli_url="http://127.0.0.1:1",
+        provider="auto",
+        fallback_procedural=True,
+        out_format="wav",
+        variation=303,
+    )
+    assert fb_res["source"] == "procedural_sfx"
+    assert abs(fb_res["qa"]["peak_db"] - (-1.5)) < 0.25
+
 
 def test_generate_mirli_and_hybrid_via_mock_http_server(tmp_path: Path) -> None:
     raw_wav = audio_bridge.synthesize_procedural_wav("block_break", duration_sec=0.45)

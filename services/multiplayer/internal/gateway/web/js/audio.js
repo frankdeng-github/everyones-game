@@ -167,9 +167,14 @@ function renderAudioCues() {
     if (item.source === "procedural_sfx" || !item.exists) {
       const hint = document.createElement("p");
       hint.className = "audio-procedural-hint muted";
-      hint.textContent = mirliOnline
-        ? "当前文件来自程序化合成。Mirli AI 已在线：把「方式」选为「AI + 程序化」或「纯 Mirli AI」即可按提示词生成。"
-        : "Mirli AI 未连接，将使用程序化合成：它不读取提示词，每次「重新生成」会随机出一个新的音高 / 明暗 / 衰减变体。";
+      if (mirliOnline) {
+        hint.textContent =
+          item.layer === "transient"
+            ? "当前文件来自程序化合成。Mirli AI 已在线：将「方式」选为「AI + 程序化混合」或「纯 Mirli AI」即可按提示词生成。"
+            : "当前文件来自程序化合成。Mirli AI 已在线：直接点击「重新生成」即可按下方提示词用 AI 重新生成。";
+      } else {
+        hint.textContent = "Mirli AI 未连接，将使用程序化合成：它不读取提示词，每次「重新生成」会随机出一个新的音高 / 明暗 / 衰减变体。";
+      }
       card.appendChild(hint);
     }
 
@@ -178,7 +183,7 @@ function renderAudioCues() {
       playerRow.className = "audio-player-row";
       const audioEl = document.createElement("audio");
       audioEl.controls = true;
-      audioEl.preload = "none";
+      audioEl.preload = "metadata";
       audioEl.src = item.audio_url;
       audioEl.className = "audio-inline-player";
       playerRow.appendChild(audioEl);
@@ -568,8 +573,9 @@ async function generateSingleCue({ asset_id, title, category, loop, duration, pr
     }
     const srcLabel = SOURCE_LABELS[data.source] || data.source || "已完成";
     const variantNote = data.source === "procedural_sfx" && variation > 0 ? `，新变体 #${String(variation).slice(-4)}` : "";
-    showToast(`已生成音效 ${asset_id}（${srcLabel}${variantNote}），点击播放即可试听`);
+    showToast(`已生成音效 ${asset_id}（${srcLabel}${variantNote}），正在自动试听`);
     await loadAudioCatalog();
+    await playAudioCuePreview(asset_id);
   } catch (err) {
     showToast(`生成请求异常：${err.message}`);
   } finally {
