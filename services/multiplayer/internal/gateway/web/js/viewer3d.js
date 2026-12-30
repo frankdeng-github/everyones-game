@@ -606,15 +606,20 @@ export class VoxelViewer3D {
       if (name === "LegR") return mat4RotateX(-sw);
       if (name === "Root") return mat4Translate(0, Math.abs(Math.sin(t * 8.0)) * 0.04, 0);
     } else if (this.animMode === "jump") {
-      const cycle = (t % 0.76) / 0.76;
-      const arc = cycle < 0.15 ? -0.07 * Math.sin((cycle / 0.15) * Math.PI) : (cycle < 0.74 ? Math.sin(((cycle - 0.15) / 0.59) * Math.PI) * 0.45 : -0.05 * Math.sin(((cycle - 0.74) / 0.26) * Math.PI));
-      const airborne = cycle >= 0.15 && cycle < 0.74 ? Math.sin(((cycle - 0.15) / 0.59) * Math.PI) : 0;
+      const cycle = (t % 0.72) / 0.72;
+      const inAir = cycle >= 0.12 && cycle < 0.76;
+      const airPhase = inAir ? (cycle - 0.12) / 0.64 : 0;
+      const arc = cycle < 0.12
+        ? -0.10 * Math.sin((cycle / 0.12) * Math.PI)
+        : (inAir ? Math.sin(airPhase * Math.PI) * 0.58 : -0.09 * Math.sin(((cycle - 0.76) / 0.24) * Math.PI));
+      const airborne = inAir ? Math.sin(airPhase * Math.PI) : 0;
       if (name === "Root") return mat4Translate(0, arc, 0);
-      if (name === "ArmL") return mat4Mul(mat4RotateZ(0.35 * airborne), mat4RotateX(-1.45 * airborne + 0.35 * (1 - airborne)));
-      if (name === "ArmR") return mat4Mul(mat4RotateZ(-0.35 * airborne), mat4RotateX(-1.45 * airborne + 0.35 * (1 - airborne)));
-      if (name === "LegL") return mat4RotateX(-0.68 * airborne);
-      if (name === "LegR") return mat4RotateX(0.45 * airborne);
-      if (name === "Torso") return mat4RotateX(0.18 * (1 - airborne) - 0.08 * airborne);
+      if (name === "ArmR") return mat4Mul(mat4RotateZ(-0.28 * airborne), mat4RotateX(-2.82 * airborne + 0.55 * (1 - airborne)));
+      if (name === "ArmL") return mat4Mul(mat4RotateZ(0.64 * airborne), mat4RotateX(0.76 * airborne - 0.35 * (1 - airborne)));
+      if (name === "LegL") return mat4RotateX(-1.18 * airborne);
+      if (name === "LegR") return mat4RotateX(0.76 * airborne);
+      if (name === "Torso") return mat4Mul(mat4RotateZ(0.12 * airborne), mat4Mul(mat4RotateY(0.24 * airborne), mat4RotateX(0.24 * (1 - airborne) - 0.16 * airborne)));
+      if (name === "Head") return mat4Mul(mat4RotateY(-0.17 * airborne), mat4RotateX(-0.22 * airborne));
     } else if (this.animMode === "attack") {
       if (name === "ArmR") return mat4RotateX(-1.35 + Math.sin(t * 16.0) * 0.45);
       if (name === "Torso") return mat4RotateX(0.12);

@@ -80,16 +80,23 @@ func _init() -> void:
 		quit(1)
 		return
 	var arm_l := hero_3d.find_child("ArmL", true, false) as Node3D
+	var arm_r := hero_3d.find_child("ArmR", true, false) as Node3D
+	var torso_n := hero_3d.find_child("Torso", true, false) as Node3D
 	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", true, 7.5)
-	if arm_l == null or arm_l.rotation.x >= -0.8 or leg_l.rotation.x >= -0.3:
-		printerr("[HEADLESS_VERIFY] FAIL: animate_model procedural jump pose mismatch arm_l=%f leg_l=%f" % [arm_l.rotation.x if arm_l else 0.0, leg_l.rotation.x])
+	if arm_r == null or arm_l == null or arm_r.rotation.x >= -2.0 or arm_l.rotation.x <= 0.3 or leg_l.rotation.x >= -0.7 or leg_r.rotation.x <= 0.4:
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model Mario jump pose mismatch arm_r=%f arm_l=%f leg_l=%f leg_r=%f" % [
+			arm_r.rotation.x if arm_r else 0.0,
+			arm_l.rotation.x if arm_l else 0.0,
+			leg_l.rotation.x,
+			leg_r.rotation.x,
+		])
 		hero_3d.queue_free()
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
 	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", false, 0.0)
-	if absf(arm_l.rotation.z) >= 0.001:
-		printerr("[HEADLESS_VERIFY] FAIL: animate_model grounded reset mismatch arm_l.z=%f" % arm_l.rotation.z)
+	if absf(arm_l.rotation.z) >= 0.001 or absf(arm_r.rotation.z) >= 0.001 or (torso_n != null and (absf(torso_n.rotation.y) >= 0.001 or absf(torso_n.rotation.z) >= 0.001)):
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model grounded reset mismatch arm_l.z=%f arm_r.z=%f" % [arm_l.rotation.z, arm_r.rotation.z])
 		hero_3d.queue_free()
 		_cleanup_dir(save_dir)
 		quit(1)

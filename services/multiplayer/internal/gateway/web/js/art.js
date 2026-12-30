@@ -111,13 +111,20 @@ export async function loadArtGaps() {
     renderArtGaps();
     renderArtStatusBadges();
     const pid = state.activeProjectId || state.projects?.[0]?.id || "";
+    const styleLabels = {
+      "sunlit-cedar-voxel": "暖阳雪松体素",
+      "crisp-minecraft-voxel": "经典像素方块（MC风）",
+      "cozy-storybook-lowpoly": "温馨绘本低模",
+      "dark-dungeon-voxel": "暗黑地牢体素",
+    };
     if (pid) {
       fetch(`/api/v1/workbench/art/prompt/specs?project_id=${encodeURIComponent(pid)}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((info) => {
           const badge = el("art-style-summary");
-          if (badge && info?.style_bible?.chipset_id) {
-            badge.textContent = `风格圣经: ${info.style_bible.chipset_id}`;
+          const cid = info?.style_bible?.chipset_id;
+          if (badge && cid) {
+            badge.textContent = `风格圣经: ${styleLabels[cid] || cid}`;
           }
         })
         .catch(() => {});

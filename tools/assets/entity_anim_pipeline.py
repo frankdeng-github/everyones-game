@@ -173,9 +173,11 @@ def _resolve_glb_path(root: Path, slug: str, base_root: Path | None = None) -> t
 def get_builtin_clips(parts: list[str] | None = None, height: float = 1.8) -> dict[str, dict[str, Any]]:
     """Return expressive built-in keyframe clips filtered to the model's existing node names."""
     h_scale = max(0.5, min(2.2, float(height or 1.8) / 1.8))
-    jump_h = round(0.46 * h_scale, 3)
-    crouch_y = round(-0.07 * h_scale, 3)
-    land_y = round(-0.06 * h_scale, 3)
+    jump_launch_y = round(0.34 * h_scale, 3)
+    jump_h = round(0.58 * h_scale, 3)
+    jump_fall_y = round(0.04 * h_scale, 3)
+    crouch_y = round(-0.10 * h_scale, 3)
+    land_y = round(-0.09 * h_scale, 3)
     idle_bob = round(0.025 * h_scale, 4)
     walk_bob = round(0.04 * h_scale, 4)
 
@@ -264,64 +266,72 @@ def get_builtin_clips(parts: list[str] | None = None, height: float = 1.8) -> di
             "id": "jump",
             "label": "跳跃",
             "category": "locomotion",
-            "duration": 0.76,
+            "duration": 0.72,
             "loop": True,
             "source": "builtin",
             "tracks": {
                 "Root": [
                     {"t": 0.0, "position": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0], "easing": "ease_out"},
-                    {"t": 0.11, "position": [0.0, crouch_y, 0.0], "scale": [1.08, 0.9, 1.08], "easing": "ease_out"},
-                    {"t": 0.34, "position": [0.0, jump_h, 0.0], "scale": [0.94, 1.07, 0.94], "easing": "ease_in_out"},
-                    {"t": 0.56, "position": [0.0, 0.0, 0.0], "scale": [0.98, 1.02, 0.98], "easing": "ease_out"},
-                    {"t": 0.64, "position": [0.0, land_y, 0.0], "scale": [1.07, 0.91, 1.07], "easing": "ease_out"},
-                    {"t": 0.76, "position": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+                    {"t": 0.08, "position": [0.0, crouch_y, 0.0], "scale": [1.12, 0.86, 1.12], "easing": "ease_out"},
+                    {"t": 0.17, "position": [0.0, jump_launch_y, 0.0], "scale": [0.91, 1.11, 0.91], "easing": "ease_out"},
+                    {"t": 0.33, "position": [0.0, jump_h, 0.0], "scale": [0.97, 1.04, 0.97], "easing": "ease_in_out"},
+                    {"t": 0.54, "position": [0.0, jump_fall_y, 0.0], "scale": [0.96, 1.04, 0.96], "easing": "ease_in"},
+                    {"t": 0.60, "position": [0.0, land_y, 0.0], "scale": [1.13, 0.86, 1.13], "easing": "ease_out"},
+                    {"t": 0.72, "position": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
                 ],
                 "Torso": [
                     {"t": 0.0, "rotation_deg": [0.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.11, "rotation_deg": [14.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.34, "rotation_deg": [-6.0, 0.0, 0.0], "easing": "ease_in_out"},
-                    {"t": 0.56, "rotation_deg": [8.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.64, "rotation_deg": [12.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.76, "rotation_deg": [0.0, 0.0, 0.0]},
+                    {"t": 0.08, "rotation_deg": [18.0, -10.0, 0.0], "easing": "ease_out"},
+                    {"t": 0.17, "rotation_deg": [-10.0, 14.0, 7.0], "easing": "ease_out"},
+                    {"t": 0.33, "rotation_deg": [-9.0, 13.0, 6.0], "easing": "ease_in_out"},
+                    {"t": 0.50, "rotation_deg": [8.0, 4.0, 2.0], "easing": "ease_in"},
+                    {"t": 0.60, "rotation_deg": [16.0, 0.0, 0.0], "easing": "ease_out"},
+                    {"t": 0.72, "rotation_deg": [0.0, 0.0, 0.0]},
                 ],
                 "Head": [
                     {"t": 0.0, "rotation_deg": [0.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.11, "rotation_deg": [8.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.34, "rotation_deg": [-8.0, 0.0, 0.0], "easing": "ease_in_out"},
-                    {"t": 0.64, "rotation_deg": [6.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.76, "rotation_deg": [0.0, 0.0, 0.0]},
-                ],
-                "ArmL": [
-                    {"t": 0.0, "rotation_deg": [0.0, 0.0, 2.0], "easing": "ease_out"},
-                    {"t": 0.11, "rotation_deg": [32.0, 0.0, 8.0], "easing": "ease_out"},
-                    {"t": 0.34, "rotation_deg": [-95.0, 0.0, 22.0], "easing": "ease_in_out"},
-                    {"t": 0.54, "rotation_deg": [-42.0, 0.0, 34.0], "easing": "ease_out"},
-                    {"t": 0.64, "rotation_deg": [18.0, 0.0, 10.0], "easing": "ease_out"},
-                    {"t": 0.76, "rotation_deg": [0.0, 0.0, 2.0]},
+                    {"t": 0.08, "rotation_deg": [-6.0, 8.0, 0.0], "easing": "ease_out"},
+                    {"t": 0.17, "rotation_deg": [-14.0, -10.0, -4.0], "easing": "ease_out"},
+                    {"t": 0.33, "rotation_deg": [-12.0, -10.0, -4.0], "easing": "ease_in_out"},
+                    {"t": 0.50, "rotation_deg": [8.0, -2.0, 0.0], "easing": "ease_in"},
+                    {"t": 0.60, "rotation_deg": [6.0, 0.0, 0.0], "easing": "ease_out"},
+                    {"t": 0.72, "rotation_deg": [0.0, 0.0, 0.0]},
                 ],
                 "ArmR": [
                     {"t": 0.0, "rotation_deg": [0.0, 0.0, -2.0], "easing": "ease_out"},
-                    {"t": 0.11, "rotation_deg": [32.0, 0.0, -8.0], "easing": "ease_out"},
-                    {"t": 0.34, "rotation_deg": [-95.0, 0.0, -22.0], "easing": "ease_in_out"},
-                    {"t": 0.54, "rotation_deg": [-42.0, 0.0, -34.0], "easing": "ease_out"},
-                    {"t": 0.64, "rotation_deg": [18.0, 0.0, -10.0], "easing": "ease_out"},
-                    {"t": 0.76, "rotation_deg": [0.0, 0.0, -2.0]},
+                    {"t": 0.08, "rotation_deg": [42.0, 0.0, -8.0], "easing": "ease_out"},
+                    {"t": 0.17, "rotation_deg": [-164.0, 8.0, -14.0], "easing": "ease_out"},
+                    {"t": 0.33, "rotation_deg": [-160.0, 8.0, -16.0], "easing": "ease_in_out"},
+                    {"t": 0.50, "rotation_deg": [-68.0, 0.0, -34.0], "easing": "ease_in"},
+                    {"t": 0.60, "rotation_deg": [28.0, 0.0, -14.0], "easing": "ease_out"},
+                    {"t": 0.72, "rotation_deg": [0.0, 0.0, -2.0]},
+                ],
+                "ArmL": [
+                    {"t": 0.0, "rotation_deg": [0.0, 0.0, 2.0], "easing": "ease_out"},
+                    {"t": 0.08, "rotation_deg": [-30.0, 0.0, 10.0], "easing": "ease_out"},
+                    {"t": 0.17, "rotation_deg": [46.0, 0.0, 36.0], "easing": "ease_out"},
+                    {"t": 0.33, "rotation_deg": [42.0, 0.0, 38.0], "easing": "ease_in_out"},
+                    {"t": 0.50, "rotation_deg": [-26.0, 0.0, 44.0], "easing": "ease_in"},
+                    {"t": 0.60, "rotation_deg": [22.0, 0.0, 16.0], "easing": "ease_out"},
+                    {"t": 0.72, "rotation_deg": [0.0, 0.0, 2.0]},
                 ],
                 "LegL": [
                     {"t": 0.0, "rotation_deg": [0.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.11, "rotation_deg": [-18.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.34, "rotation_deg": [-42.0, 0.0, 0.0], "easing": "ease_in_out"},
-                    {"t": 0.56, "rotation_deg": [-14.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.64, "rotation_deg": [-12.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.76, "rotation_deg": [0.0, 0.0, 0.0]},
+                    {"t": 0.08, "rotation_deg": [-22.0, 0.0, 0.0], "easing": "ease_out"},
+                    {"t": 0.17, "rotation_deg": [-68.0, 0.0, 4.0], "easing": "ease_out"},
+                    {"t": 0.33, "rotation_deg": [-64.0, 0.0, 4.0], "easing": "ease_in_out"},
+                    {"t": 0.50, "rotation_deg": [-22.0, 0.0, 2.0], "easing": "ease_in"},
+                    {"t": 0.60, "rotation_deg": [-16.0, 0.0, 0.0], "easing": "ease_out"},
+                    {"t": 0.72, "rotation_deg": [0.0, 0.0, 0.0]},
                 ],
                 "LegR": [
                     {"t": 0.0, "rotation_deg": [0.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.11, "rotation_deg": [14.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.34, "rotation_deg": [28.0, 0.0, 0.0], "easing": "ease_in_out"},
-                    {"t": 0.56, "rotation_deg": [12.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.64, "rotation_deg": [10.0, 0.0, 0.0], "easing": "ease_out"},
-                    {"t": 0.76, "rotation_deg": [0.0, 0.0, 0.0]},
+                    {"t": 0.08, "rotation_deg": [20.0, 0.0, 0.0], "easing": "ease_out"},
+                    {"t": 0.17, "rotation_deg": [44.0, 0.0, -4.0], "easing": "ease_out"},
+                    {"t": 0.33, "rotation_deg": [40.0, 0.0, -4.0], "easing": "ease_in_out"},
+                    {"t": 0.50, "rotation_deg": [18.0, 0.0, -2.0], "easing": "ease_in"},
+                    {"t": 0.60, "rotation_deg": [14.0, 0.0, 0.0], "easing": "ease_out"},
+                    {"t": 0.72, "rotation_deg": [0.0, 0.0, 0.0]},
                 ],
             },
         },

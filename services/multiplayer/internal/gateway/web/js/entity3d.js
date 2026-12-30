@@ -11,6 +11,18 @@ let animState = {
   speedIdx: 0,
   paused: false,
 };
+const STYLE_CHIPSET_LABELS = {
+  "sunlit-cedar-voxel": "暖阳雪松体素",
+  "crisp-minecraft-voxel": "经典像素方块（MC风）",
+  "cozy-storybook-lowpoly": "温馨绘本低模",
+  "dark-dungeon-voxel": "暗黑地牢体素",
+};
+
+function getStyleChipsetLabel(chipsetId) {
+  const cid = String(chipsetId || "sunlit-cedar-voxel");
+  return STYLE_CHIPSET_LABELS[cid] || cid;
+}
+
 let promptState = {
   viewMode: "single_3d",
   manualOverride: false,
@@ -58,7 +70,7 @@ function updateViewModeUI(warnings = []) {
   if (badge) {
     badge.textContent = promptState.manualOverride
       ? "已手动微调"
-      : `自动编译 · ${promptState.chipsetId || "sunlit-cedar-voxel"}`;
+      : `自动编译 · ${getStyleChipsetLabel(promptState.chipsetId)}`;
     badge.classList.toggle("manual", promptState.manualOverride);
   }
   if (resetBtn) {
@@ -103,9 +115,11 @@ async function loadStyleChipsets() {
     const prev = sel.value;
     sel.textContent = "";
     data.chipsets.forEach((c) => {
+      if (c.id && c.title) STYLE_CHIPSET_LABELS[c.id] = c.title;
       const opt = document.createElement("option");
       opt.value = c.id;
-      opt.textContent = c.title || c.id;
+      opt.textContent = c.title || getStyleChipsetLabel(c.id);
+      if (c.summary) opt.title = c.summary;
       sel.appendChild(opt);
     });
     if (prev && Array.from(sel.options).some((o) => o.value === prev)) {
@@ -537,7 +551,7 @@ export function initEntity3D() {
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       promptState.chipsetId = chipset_id;
-      showToast(`已套用风格圣经：${chipset_id}`);
+      showToast(`已套用风格圣经：${getStyleChipsetLabel(chipset_id)}`);
       await compilePromptPreview();
     } else {
       showToast(`套用风格失败：${data.error?.message || data.error || res.status}`);
