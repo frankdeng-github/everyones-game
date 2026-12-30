@@ -70,3 +70,11 @@
   - `export-docs` (`feat/phase-a-export-docs`): `scripts/export_project.py`, `tests/test_export_pipeline.py`, `docs/ART_SPEC.md`, `docs/ARCHITECTURE.md`, `assets/LICENSE-ASSETS.md`, `AI_DISCLOSURE.md`
 - **Wave 2 (Branched from Merged Wave 1)**:
   - `bridge-mcp` (`feat/phase-a-bridge-mcp`): `tools/assets/create_art_bridge.py`, `tests/test_create_art_bridge.py`, `tools/mcp/everyones_game_mcp.py`, `tests/test_mcp_server.py`, `tests/test_project_mcp_sandbox.py`
+
+## Phase B Parallel Ownership (3D Voxel White-Box Orthographic Skin Projection)
+- **Frozen Phase 0 Contracts (Read-Only in Phase B)**: `tools/assets/phase_b_contracts.py`, `tools/assets/phase_a_contracts.py`, `tools/assets/pixel_refine.py`, `tools/assets/media_router.py`, `tools/assets/blender_voxel_builder.py`, `tools/assets/model_inspector.py`.
+- **Wave 1**:
+  - `whitebox-renderer` (`feat/phase-b-whitebox-renderer`): `tools/assets/voxel_whitebox_render.py`, `tests/test_voxel_whitebox_render.py`
+  - `atlas-projector` (`feat/phase-b-atlas-projector`): `tools/assets/voxel_texture_projector.py`, `tests/test_voxel_texture_projector.py`
+- **Wave 2 (Branched from Merged Wave 1)**:
+  - `pipeline-mcp-b` (`feat/phase-b-pipeline-mcp`): `tools/assets/entity_3d_pipeline.py`, `tests/test_entity_3d_pipeline.py`, `tools/mcp/everyones_game_mcp.py`, `tests/test_mcp_server.py`, `tests/test_project_mcp_sandbox.py`, `docs/ART_SPEC.md`, `docs/ARCHITECTURE.md`
