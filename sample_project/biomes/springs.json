@@ -1,0 +1,13 @@
+{
+  "base_height": 10,
+  "deep_block": "stone",
+  "height_amplitude": 3,
+  "key": "springs",
+  "map_color": "#4A8FA5",
+  "name": "Sunlit Springs",
+  "structure_chance": 0,
+  "subsurface_block": "dirt",
+  "surface_block": "sand",
+  "tree_density": 0,
+  "weight": 1
+}

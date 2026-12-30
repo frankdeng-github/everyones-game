@@ -1,0 +1,13 @@
+{
+  "base_height": 21,
+  "deep_block": "stone",
+  "height_amplitude": 5,
+  "key": "forest",
+  "map_color": "#466E3E",
+  "name": "Forest",
+  "structure_chance": 0.025,
+  "subsurface_block": "dirt",
+  "surface_block": "grass",
+  "tree_density": 1.45,
+  "weight": 2.2
+}

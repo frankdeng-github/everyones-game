@@ -1,0 +1,13 @@
+{
+  "base_height": 14,
+  "deep_block": "stone",
+  "height_amplitude": 2,
+  "key": "shore",
+  "map_color": "#DEC88E",
+  "name": "Shore",
+  "structure_chance": 0.01,
+  "subsurface_block": "sand",
+  "surface_block": "sand",
+  "tree_density": 0.08,
+  "weight": 1.1
+}
