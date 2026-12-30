@@ -43,8 +43,54 @@ function mat4RotateY(rad) {
   return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]);
 }
 
+function mat4RotateZ(rad) {
+  const c = Math.cos(rad), s = Math.sin(rad);
+  return new Float32Array([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+}
+
 function mat4Translate(x, y, z) {
   return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
+}
+
+function mat4Scale(sx, sy, sz) {
+  return new Float32Array([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1]);
+}
+
+function applyAnimEasing(u, easing) {
+  const x = Math.max(0, Math.min(1, u));
+  if (easing === "step") return x < 1 ? 0 : 1;
+  if (easing === "ease_in") return x * x;
+  if (easing === "ease_out") return 1 - (1 - x) * (1 - x);
+  if (easing === "ease_in_out") return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+  return x;
+}
+
+function evalVec3Channel(kfs, field, fallback, t) {
+  const pts = [];
+  for (const k of kfs) {
+    if (k && Array.isArray(k[field]) && k[field].length === 3) {
+      pts.push({ t: Number(k.t) || 0, v: k[field], easing: k.easing || "linear" });
+    }
+  }
+  if (!pts.length) return fallback;
+  if (pts.length === 1 || t <= pts[0].t) return pts[0].v;
+  const last = pts[pts.length - 1];
+  if (t >= last.t) return last.v;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    if (t >= a.t && t <= b.t) {
+      const span = b.t - a.t;
+      if (span <= 1e-8) return b.v;
+      const u = applyAnimEasing((t - a.t) / span, a.easing);
+      return [
+        a.v[0] + (b.v[0] - a.v[0]) * u,
+        a.v[1] + (b.v[1] - a.v[1]) * u,
+        a.v[2] + (b.v[2] - a.v[2]) * u,
+      ];
+    }
+  }
+  return last.v;
 }
 
 function mat4Perspective(fovy, aspect, near, far) {
@@ -225,6 +271,11 @@ export class VoxelViewer3D {
     this.inViewport = true;
     this.rafId = 0;
     this.animMode = "idle";
+    this.clipsById = new Map();
+    this.animTime = 0;
+    this.lastFrameMs = 0;
+    this.playbackSpeed = 1.0;
+    this.paused = false;
     this.wireframe = false;
     this.showCollision = true;
     this.collisionSize = { width: 0.6, height: 1.8 };
@@ -386,7 +437,27 @@ export class VoxelViewer3D {
     }
   }
 
-  setAnimation(mode) { this.animMode = mode || "idle"; }
+  setAnimation(mode) {
+    this.animMode = mode || "idle";
+    this.animTime = 0;
+    this.lastFrameMs = performance.now();
+  }
+  setClips(clips) {
+    this.clipsById.clear();
+    if (Array.isArray(clips)) {
+      for (const c of clips) {
+        if (c && c.id) this.clipsById.set(String(c.id), c);
+      }
+    }
+  }
+  setPlaybackSpeed(speed) {
+    const s = Number(speed);
+    this.playbackSpeed = Number.isFinite(s) && s > 0 ? s : 1.0;
+  }
+  setPaused(on) {
+    this.paused = !!on;
+    this.lastFrameMs = performance.now();
+  }
   setWireframe(on) { this.wireframe = !!on; }
   setShowCollision(on) { this.showCollision = !!on; }
 
@@ -506,6 +577,27 @@ export class VoxelViewer3D {
   }
 
   _nodeAnimTransform(name, t) {
+    const clip = this.clipsById.get(this.animMode);
+    if (clip && clip.tracks) {
+      const kfs = clip.tracks[name];
+      if (!Array.isArray(kfs) || kfs.length === 0) return null;
+      const dur = Math.max(0.08, Number(clip.duration) || 1.0);
+      const localT = clip.loop === false ? Math.min(t, dur) : (t % dur);
+      const pos = evalVec3Channel(kfs, "position", null, localT);
+      const rotDeg = evalVec3Channel(kfs, "rotation_deg", null, localT);
+      const scl = evalVec3Channel(kfs, "scale", null, localT);
+      let m = mat4Identity();
+      if (pos) m = mat4Mul(m, mat4Translate(pos[0], pos[1], pos[2]));
+      if (rotDeg) {
+        const d2r = Math.PI / 180;
+        if (rotDeg[2]) m = mat4Mul(m, mat4RotateZ(rotDeg[2] * d2r));
+        if (rotDeg[1]) m = mat4Mul(m, mat4RotateY(rotDeg[1] * d2r));
+        if (rotDeg[0]) m = mat4Mul(m, mat4RotateX(rotDeg[0] * d2r));
+      }
+      if (scl) m = mat4Mul(m, mat4Scale(scl[0], scl[1], scl[2]));
+      return m;
+    }
+
     if (this.animMode === "walk") {
       const sw = Math.sin(t * 8.0) * 0.65;
       if (name === "ArmL") return mat4RotateX(-sw);
@@ -513,9 +605,23 @@ export class VoxelViewer3D {
       if (name === "LegL") return mat4RotateX(sw);
       if (name === "LegR") return mat4RotateX(-sw);
       if (name === "Root") return mat4Translate(0, Math.abs(Math.sin(t * 8.0)) * 0.04, 0);
+    } else if (this.animMode === "jump") {
+      const cycle = (t % 0.76) / 0.76;
+      const arc = cycle < 0.15 ? -0.07 * Math.sin((cycle / 0.15) * Math.PI) : (cycle < 0.74 ? Math.sin(((cycle - 0.15) / 0.59) * Math.PI) * 0.45 : -0.05 * Math.sin(((cycle - 0.74) / 0.26) * Math.PI));
+      const airborne = cycle >= 0.15 && cycle < 0.74 ? Math.sin(((cycle - 0.15) / 0.59) * Math.PI) : 0;
+      if (name === "Root") return mat4Translate(0, arc, 0);
+      if (name === "ArmL") return mat4Mul(mat4RotateZ(0.35 * airborne), mat4RotateX(-1.45 * airborne + 0.35 * (1 - airborne)));
+      if (name === "ArmR") return mat4Mul(mat4RotateZ(-0.35 * airborne), mat4RotateX(-1.45 * airborne + 0.35 * (1 - airborne)));
+      if (name === "LegL") return mat4RotateX(-0.68 * airborne);
+      if (name === "LegR") return mat4RotateX(0.45 * airborne);
+      if (name === "Torso") return mat4RotateX(0.18 * (1 - airborne) - 0.08 * airborne);
     } else if (this.animMode === "attack") {
       if (name === "ArmR") return mat4RotateX(-1.35 + Math.sin(t * 16.0) * 0.45);
       if (name === "Torso") return mat4RotateX(0.12);
+    } else if (this.animMode === "hurt") {
+      const recoil = Math.sin(Math.min(1, (t % 0.42) / 0.2) * Math.PI);
+      if (name === "Torso") return mat4RotateX(-0.28 * recoil);
+      if (name === "Head") return mat4RotateX(-0.2 * recoil);
     } else {
       if (name === "Root") return mat4Translate(0, Math.sin(t * 2.5) * 0.025, 0);
       if (name === "Head") return mat4RotateY(Math.sin(t * 1.4) * 0.08);
@@ -562,8 +668,16 @@ export class VoxelViewer3D {
 
     // 3. Model nodes
     if (!this.modelData) return;
-    const t = (performance.now() - this.startTime) / 1000.0;
-    const hurt = this.animMode === "hurt" ? 1.0 : 0.0;
+    const nowMs = performance.now();
+    if (!this.lastFrameMs) this.lastFrameMs = nowMs;
+    const dt = Math.min(0.1, Math.max(0, (nowMs - this.lastFrameMs) / 1000.0));
+    this.lastFrameMs = nowMs;
+    if (!this.paused) {
+      this.animTime += dt * this.playbackSpeed;
+    }
+    const t = this.animTime;
+    const activeClip = this.clipsById.get(this.animMode);
+    const hurt = (activeClip?.fx?.hurt_flash || this.animMode === "hurt") ? 1.0 : 0.0;
 
     gl.useProgram(this.meshProg);
     gl.uniformMatrix4fv(gl.getUniformLocation(this.meshProg, "uProj"), false, proj);

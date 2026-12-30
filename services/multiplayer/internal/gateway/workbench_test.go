@@ -1486,8 +1486,11 @@ func TestWorkbenchArtAnd3DProjectSandboxIsolation(t *testing.T) {
 	}
 
 	// 4. Model upload & visual mode activation in Project Mode writes only project overlay
-	fakeGLB := append([]byte("glTF"), make([]byte, 24)...)
-	modReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/workbench/entities/player/model/upload?project_id=sandbox_proj", bytes.NewReader(fakeGLB))
+	realHeroGLB, err := os.ReadFile(filepath.Join(repoRoot, "assets", "models", "entities", "hero.glb"))
+	if err != nil {
+		t.Fatalf("read repo hero.glb: %v", err)
+	}
+	modReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/workbench/entities/player/model/upload?project_id=sandbox_proj", bytes.NewReader(realHeroGLB))
 	modReq.Header.Set("Content-Type", "model/gltf-binary")
 	modReq.Header.Set("Origin", ts.URL)
 	modResp, err := http.DefaultClient.Do(modReq)
@@ -1533,5 +1536,68 @@ func TestWorkbenchArtAnd3DProjectSandboxIsolation(t *testing.T) {
 	_ = reimpResp.Body.Close()
 	if reimpResp.StatusCode != http.StatusOK {
 		t.Fatalf("Project godot reimport = %d, want 200", reimpResp.StatusCode)
+	}
+
+	// 6. Entity animations list/upsert/delete work in Project Sandbox Mode and stay blocked for __repo__
+	listAnimResp, err := http.Get(ts.URL + "/api/v1/workbench/entities/player/animations?project_id=sandbox_proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listAnimRaw, _ := io.ReadAll(listAnimResp.Body)
+	_ = listAnimResp.Body.Close()
+	if listAnimResp.StatusCode != http.StatusOK || !strings.Contains(string(listAnimRaw), `"jump"`) {
+		t.Fatalf("GET entity animations = %d %s, want 200 with jump clip", listAnimResp.StatusCode, string(listAnimRaw))
+	}
+
+	upAnimBody := `{"project_id":"sandbox_proj","clip":{"label":"挥手","category":"emote","duration":0.6,"loop":true,"tracks":{"ArmR":[{"t":0,"rotation_deg":[0,0,0]},{"t":0.3,"rotation_deg":[-140,0,-20]},{"t":0.6,"rotation_deg":[0,0,0]}]}}}`
+	upAnimReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/workbench/entities/player/animations/wave", strings.NewReader(upAnimBody))
+	upAnimReq.Header.Set("Content-Type", "application/json")
+	upAnimReq.Header.Set("Origin", ts.URL)
+	upAnimResp, err := http.DefaultClient.Do(upAnimReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upAnimRaw, _ := io.ReadAll(upAnimResp.Body)
+	_ = upAnimResp.Body.Close()
+	if upAnimResp.StatusCode != http.StatusOK || !strings.Contains(string(upAnimRaw), `"wave"`) {
+		t.Fatalf("PUT project entity animation = %d %s, want 200", upAnimResp.StatusCode, string(upAnimRaw))
+	}
+	if _, err := os.Stat(filepath.Join(projDir, "assets", "models", "entities", "hero.animations.json")); err != nil {
+		t.Fatalf("expected project hero.animations.json: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmpRepo, "assets", "models", "entities", "hero.animations.json")); !os.IsNotExist(err) {
+		t.Fatalf("repo hero.animations.json must not be created in project mode")
+	}
+
+	blockedAnimReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/workbench/entities/player/animations/wave", strings.NewReader(`{"clip":{"duration":0.5,"tracks":{"Root":[{"t":0,"position":[0,0,0]}]}}}`))
+	blockedAnimReq.Header.Set("Content-Type", "application/json")
+	blockedAnimReq.Header.Set("Origin", ts.URL)
+	blockedAnimResp, err := http.DefaultClient.Do(blockedAnimReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = blockedAnimResp.Body.Close()
+	if blockedAnimResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("PUT entity animation without project_id = %d, want 403", blockedAnimResp.StatusCode)
+	}
+
+	delAnimReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/v1/workbench/entities/player/animations/wave?project_id=sandbox_proj", nil)
+	delAnimReq.Header.Set("Origin", ts.URL)
+	delAnimResp, err := http.DefaultClient.Do(delAnimReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = delAnimResp.Body.Close()
+	if delAnimResp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE project entity animation = %d, want 200", delAnimResp.StatusCode)
+	}
+
+	// Verify UI includes jump action pill and AI action authoring trigger
+	indexHTML, err := fs.ReadFile(workbenchFS, "web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(indexHTML), `data-anim-mode="jump"`) || !strings.Contains(string(indexHTML), `id="btn-ent3d-ai-anim"`) {
+		t.Fatalf("web/index.html must include jump action pill and btn-ent3d-ai-anim button")
 	}
 }

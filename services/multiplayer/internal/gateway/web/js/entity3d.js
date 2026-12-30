@@ -3,6 +3,14 @@ import { VoxelViewer3D } from "./viewer3d.js";
 
 let viewer = null;
 let status3d = { blender_available: false, providers: [], entities: {} };
+const ANIM_SPEEDS = [1.0, 0.5, 1.5];
+let animState = {
+  clips: [],
+  activeId: "idle",
+  parts: [],
+  speedIdx: 0,
+  paused: false,
+};
 let promptState = {
   viewMode: "single_3d",
   manualOverride: false,
@@ -248,6 +256,95 @@ export async function refresh3DStatus() {
   }
 }
 
+function renderAnimPills() {
+  const bar = el("ent3d-anim-pills");
+  if (!bar) return;
+  const clips = animState.clips.length
+    ? animState.clips
+    : [
+        { id: "idle", label: "待机", source: "builtin" },
+        { id: "walk", label: "行走", source: "builtin" },
+        { id: "jump", label: "跳跃", source: "builtin" },
+        { id: "attack", label: "攻击", source: "builtin" },
+        { id: "hurt", label: "受击", source: "builtin" },
+      ];
+  if (!clips.some((c) => c.id === animState.activeId)) {
+    animState.activeId = clips[0]?.id || "idle";
+  }
+  bar.textContent = "";
+  clips.forEach((clip) => {
+    const isCustom = clip.source === "project" || clip.source === "custom";
+    const wrap = document.createElement("span");
+    wrap.className = `anim-pill-wrap${isCustom ? " is-custom" : ""}`;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `pill${clip.id === animState.activeId ? " active" : ""}${isCustom ? " anim-pill-custom" : ""}`;
+    btn.setAttribute("data-anim-mode", clip.id);
+    btn.textContent = clip.label || clip.id;
+    btn.title = isCustom
+      ? `${clip.id} (${clip.duration || "?"}s · 自定义动作)`
+      : `${clip.id} (${clip.duration || "?"}s)`;
+    btn.addEventListener("click", () => {
+      animState.activeId = clip.id;
+      bar.querySelectorAll("[data-anim-mode]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-anim-mode") === clip.id);
+      });
+      viewer?.setAnimation(clip.id);
+    });
+    wrap.appendChild(btn);
+
+    if (isCustom) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "anim-pill-del";
+      del.textContent = "×";
+      del.title = clip.overrides_builtin ? `恢复内置「${clip.label || clip.id}」动作` : `删除自定义动作「${clip.label || clip.id}」`;
+      del.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const ent = getSelectedEntity();
+        if (!ent) return;
+        const res = await fetch(
+          withProjectQuery(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/animations/${encodeURIComponent(clip.id)}`),
+          {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ project_id: currentProjectId() }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          showToast(clip.overrides_builtin ? `已恢复默认动作：${clip.label || clip.id}` : `已删除动作：${clip.label || clip.id}`);
+          await loadEntityAnimations(ent);
+          await renderSelectedEntity3D();
+        } else {
+          showToast(`删除动作失败：${formatApiError(data, res.status)}`);
+        }
+      });
+      wrap.appendChild(del);
+    }
+
+    bar.appendChild(wrap);
+  });
+}
+
+async function loadEntityAnimations(ent) {
+  if (!ent) return;
+  try {
+    const res = await fetch(withProjectQuery(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/animations`));
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.ok || !Array.isArray(data.clips)) return;
+    animState.clips = data.clips;
+    animState.parts = Array.isArray(data.parts) ? data.parts : [];
+    viewer?.setClips(data.clips);
+    renderAnimPills();
+    viewer?.setAnimation(animState.activeId);
+  } catch (err) {
+    console.debug("loadEntityAnimations failed", err);
+  }
+}
+
 export async function renderSelectedEntity3D() {
   const ent = getSelectedEntity();
   if (!ent) return;
@@ -262,6 +359,7 @@ export async function renderSelectedEntity3D() {
       `Single isolated full-body 3D game character '${ent.name}' (${ent.key}), centered, front 3/4 view, neutral A-pose, clean solid light-grey background.`;
   }
   loadEntityPromptSpec(ent);
+  loadEntityAnimations(ent);
 
   const normH = el("ent3d-norm-height");
   if (normH) normH.value = String(ent.height ?? 1.6);
@@ -358,11 +456,29 @@ export function initEntity3D() {
   document.querySelectorAll("[data-cam-preset]").forEach((btn) => {
     btn.addEventListener("click", () => viewer?.setCameraPreset(btn.getAttribute("data-cam-preset")));
   });
-  document.querySelectorAll("[data-anim-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("[data-anim-mode]").forEach((b) => b.classList.toggle("active", b === btn));
-      viewer?.setAnimation(btn.getAttribute("data-anim-mode"));
-    });
+  renderAnimPills();
+  el("btn-ent3d-anim-play")?.addEventListener("click", (e) => {
+    animState.paused = !animState.paused;
+    viewer?.setPaused(animState.paused);
+    e.currentTarget.textContent = animState.paused ? "播放" : "暂停";
+  });
+  el("btn-ent3d-anim-speed")?.addEventListener("click", (e) => {
+    animState.speedIdx = (animState.speedIdx + 1) % ANIM_SPEEDS.length;
+    const spd = ANIM_SPEEDS[animState.speedIdx];
+    viewer?.setPlaybackSpeed(spd);
+    e.currentTarget.textContent = `${spd}×`;
+  });
+  el("btn-ent3d-ai-anim")?.addEventListener("click", () => {
+    const ent = getSelectedEntity();
+    if (!ent) return;
+    const slug = getEntitySlug(ent);
+    const partsTxt = animState.parts.length ? animState.parts.join(", ") : "Root, Head, Torso, ArmL, ArmR, LegL, LegR";
+    const existingTxt = animState.clips.length ? animState.clips.map((c) => c.id).join(", ") : "idle, walk, jump, attack, hurt";
+    injectAIPrompt(
+      `请先调用 entity_list_animations(entity_key="${ent.key}") 查看当前部件与动作，再用 entity_upsert_animation 为角色「${ent.name}」(${ent.key}, ${slug}.glb) 新增或调整关键帧动作并自动烘焙进 .glb。当前可用部件：${partsTxt}；已有动作：${existingTxt}。我想要的动作效果：`,
+      "entities_3d",
+      ent.key
+    );
   });
   el("btn-ent3d-wireframe")?.addEventListener("click", (e) => {
     const on = !e.currentTarget.classList.contains("active");

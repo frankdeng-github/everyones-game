@@ -22,3 +22,8 @@ Produce voxel characters and articulated entities aligned with `DESIGN.md` (`Sun
    - Register entity metadata with `eg_upsert_entity`.
    - Run `eg_run_verify` (**Engine Dev Mode only**; in **Project Mode**, use `project_validate`) and `godot_get_runtime_errors` to confirm zero runtime warnings.
    - Finalize delivery with `workspace_verify_delivery` before marking `accepted`.
+5. **Custom Animations & Action Pipeline**:
+   - Inspect available model parts and existing clips first with `entity_list_animations(entity_key)`.
+   - Author or override keyframe clips (`jump`, `wave`, `mine`, `sit`, `celebrate`, `dash`, etc.) via `entity_upsert_animation(entity_key, clip_id, clip)` — this validates safe ranges, writes `assets/models/entities/<slug>.animations.json` (project overlay in Project Mode), and bakes standard glTF 2.0 `animations` directly into `<slug>.glb` for both Web 3D preview and Godot `AnimationPlayer`.
+   - Coordinate conventions (`+Y` up, `+Z` front, `+X` character-left): `rotation_deg: [rx, ry, rz]` in XYZ order. On hanging limbs (`ArmL`, `ArmR`, `LegL`, `LegR`), negative `rx` swings forward/up (`-90` = forward, `-150` = overhead) and positive `rx` swings backward; `ArmL` positive `rz` and `ArmR` negative `rz` flare arms outward. On `Root`, `position: [dx, dy, dz]` shifts the whole character (`dy > 0` lifts off ground) and `scale: [sx, sy, sz]` adds squash/stretch.
+   - Remove custom clips or revert overrides with `entity_delete_animation(entity_key, clip_id)`.

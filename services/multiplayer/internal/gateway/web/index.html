@@ -252,11 +252,19 @@
               </div>
             </div>
             <div class="viewport-3d-foot">
-              <div class="btn-group">
-                <button type="button" class="pill active" data-anim-mode="idle">待机</button>
-                <button type="button" class="pill" data-anim-mode="walk">行走</button>
-                <button type="button" class="pill" data-anim-mode="attack">攻击</button>
-                <button type="button" class="pill" data-anim-mode="hurt">受击</button>
+              <div class="anim-controls-row">
+                <div class="btn-group anim-pill-bar" id="ent3d-anim-pills">
+                  <button type="button" class="pill active" data-anim-mode="idle">待机</button>
+                  <button type="button" class="pill" data-anim-mode="walk">行走</button>
+                  <button type="button" class="pill" data-anim-mode="jump">跳跃</button>
+                  <button type="button" class="pill" data-anim-mode="attack">攻击</button>
+                  <button type="button" class="pill" data-anim-mode="hurt">受击</button>
+                </div>
+                <div class="btn-group anim-utility-group">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-ent3d-anim-play" title="暂停/继续动画预览">暂停</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-ent3d-anim-speed" title="切换预览倍速">1×</button>
+                  <button type="button" class="btn btn-amber btn-sm" id="btn-ent3d-ai-anim">+ AI 加动作</button>
+                </div>
               </div>
               <span class="muted" id="ent3d-viewport-stats">点击上方角色行加载 3D 模型</span>
             </div>

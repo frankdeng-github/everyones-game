@@ -646,6 +646,154 @@ func (s *Service) upsertManifestSectionEntry(section, name string, entry map[str
 	return s.upsertManifestSectionEntryAt(s.root, section, name, entry)
 }
 
+func (s *Service) runEntityAnimPipeline(w http.ResponseWriter, r *http.Request, timeout time.Duration, args ...string) {
+	scriptPath := filepath.Join(s.root, "tools", "assets", "entity_anim_pipeline.py")
+	if info, err := os.Stat(scriptPath); err != nil || info.IsDir() {
+		writeError(w, http.StatusServiceUnavailable, "anim_pipeline_unavailable", "tools/assets/entity_anim_pipeline.py not found")
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 5*time.Second))
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+
+	cmdArgs := append([]string{scriptPath}, args...)
+	cmd := exec.CommandContext(ctx, "python3", cmdArgs...)
+	cmd.Dir = s.root
+	out, err := cmd.CombinedOutput()
+	var parsed map[string]any
+	if json.Unmarshal(out, &parsed) == nil {
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, parsed)
+			return
+		}
+		writeJSON(w, http.StatusOK, parsed)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "entity_anim_pipeline_failed", strings.TrimSpace(string(out)))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": strings.TrimSpace(string(out))})
+}
+
+func (s *Service) handleEntityAnimationsList(w http.ResponseWriter, r *http.Request) {
+	targetRoot, isRepo, ok := s.resolveRequestTargetRoot(w, r, "", false)
+	if !ok {
+		return
+	}
+	key := strings.TrimSpace(r.PathValue("key"))
+	if !validSlugRe.MatchString(shortResourceKey(key)) {
+		writeError(w, http.StatusBadRequest, "invalid_entity_key", "entity key must match ^[a-z0-9_]+$")
+		return
+	}
+	args := []string{"list", "--root", s.root}
+	if !isRepo {
+		args = append(args, "--project", targetRoot)
+	}
+	args = append(args, "--entity-key", key)
+	s.runEntityAnimPipeline(w, r, 15*time.Second, args...)
+}
+
+func (s *Service) handleEntityAnimationUpsert(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := strings.TrimSpace(r.PathValue("key"))
+	clipID := strings.TrimSpace(r.PathValue("clip_id"))
+	if !validSlugRe.MatchString(shortResourceKey(key)) {
+		writeError(w, http.StatusBadRequest, "invalid_entity_key", "entity key must match ^[a-z0-9_]+$")
+		return
+	}
+	if !validSlugRe.MatchString(clipID) {
+		writeError(w, http.StatusBadRequest, "invalid_clip_id", "clip_id must match ^[a-z0-9_]+$")
+		return
+	}
+	var req struct {
+		ProjectID string         `json:"project_id"`
+		Clip      map[string]any `json:"clip"`
+		NoBake    bool           `json:"no_bake"`
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	targetRoot, isRepo, ok := s.resolveRequestTargetRoot(w, r, req.ProjectID, true)
+	if !ok {
+		return
+	}
+	clipObj := req.Clip
+	if clipObj == nil {
+		var flat map[string]any
+		if json.Unmarshal(body, &flat) == nil {
+			delete(flat, "project_id")
+			delete(flat, "no_bake")
+			clipObj = flat
+		}
+	}
+	if len(clipObj) == 0 {
+		writeError(w, http.StatusBadRequest, "missing_clip", "clip object is required")
+		return
+	}
+	rawClip, err := json.Marshal(clipObj)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_clip", err.Error())
+		return
+	}
+	args := []string{"upsert", "--root", s.root}
+	if !isRepo {
+		args = append(args, "--project", targetRoot)
+	}
+	args = append(args, "--entity-key", key, "--clip-id", clipID, "--clip-json", string(rawClip))
+	if req.NoBake {
+		args = append(args, "--no-bake")
+	}
+	s.runEntityAnimPipeline(w, r, 30*time.Second, args...)
+}
+
+func (s *Service) handleEntityAnimationDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	key := strings.TrimSpace(r.PathValue("key"))
+	clipID := strings.TrimSpace(r.PathValue("clip_id"))
+	if !validSlugRe.MatchString(shortResourceKey(key)) {
+		writeError(w, http.StatusBadRequest, "invalid_entity_key", "entity key must match ^[a-z0-9_]+$")
+		return
+	}
+	if !validSlugRe.MatchString(clipID) {
+		writeError(w, http.StatusBadRequest, "invalid_clip_id", "clip_id must match ^[a-z0-9_]+$")
+		return
+	}
+	var req struct {
+		ProjectID string `json:"project_id"`
+		NoBake    bool   `json:"no_bake"`
+	}
+	if r.Body != nil {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 16*1024))
+		if len(bytes.TrimSpace(body)) > 0 {
+			_ = json.Unmarshal(body, &req)
+		}
+	}
+	targetRoot, isRepo, ok := s.resolveRequestTargetRoot(w, r, req.ProjectID, true)
+	if !ok {
+		return
+	}
+	args := []string{"delete", "--root", s.root}
+	if !isRepo {
+		args = append(args, "--project", targetRoot)
+	}
+	args = append(args, "--entity-key", key, "--clip-id", clipID)
+	if req.NoBake {
+		args = append(args, "--no-bake")
+	}
+	s.runEntityAnimPipeline(w, r, 30*time.Second, args...)
+}
+
 func (s *Service) upsertManifestSectionEntryAt(targetRoot, section, name string, entry map[string]any) error {
 	manifestPath := filepath.Join(targetRoot, "assets", "manifest.json")
 	manifest := map[string]any{

@@ -724,6 +724,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "entity_inspect_3d_model", "description": "Run deterministic structural defect audit and 4-view orthographic contact-sheet render on a 3D .glb model.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "glb_path": {"type": "string"}, "blueprint_path": {"type": "string"}, "max_tris": {"type": "integer", "default": 3000}, "no_symmetry": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": True}}}},
     {"name": "entity_upsert_blueprint_and_build", "description": "Atomically write an entity voxel blueprint JSON (supporting pixel textures & UVs), build .glb, and return defect audit + 4-view contact sheet.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "blueprint": {"type": "object"}, "style": {"type": "string"}, "activate": {"type": "boolean", "default": True}, "use_blender": {"type": "boolean", "default": True}, "max_tris": {"type": "integer", "default": 3000}, "include_image": {"type": "boolean", "default": True}}, "required": ["entity_key", "blueprint"]}},
     {"name": "entity_project_voxel_skin", "description": "Project a 32 px/m orthographic painted skin sheet onto a voxel entity's UV atlas and build its .glb.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "texels_per_meter": {"type": "integer", "default": 32}, "route": {"type": "string", "default": "auto"}, "painted_sheet_path": {"type": "string"}, "prompt": {"type": "string"}, "style_brief": {"type": "string"}, "execute": {"type": "boolean", "default": False}, "activate": {"type": "boolean", "default": False}, "use_blender": {"type": "boolean", "default": True}, "include_image": {"type": "boolean", "default": True}}, "required": ["entity_key"]}},
+    {"name": "entity_list_animations", "description": "List built-in and custom keyframe animation clips, available 3D model parts, and coordinate conventions for an entity.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}}, "required": ["entity_key"]}},
+    {"name": "entity_upsert_animation", "description": "Validate and save a declarative keyframe animation clip (e.g. jump, wave, mine, sit, attack) into assets/models/entities/<slug>.animations.json and bake it into <slug>.glb for Web 3D preview and Godot AnimationPlayer. Coordinates: +Y up, +Z front, +X character-left; rotation_deg [rx,ry,rz] (negative rx swings hanging limbs forward/up; ArmL +rz / ArmR -rz flares outward).", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "clip_id": {"type": "string", "description": "Lowercase snake_case clip id, e.g. jump, wave, mine, sit, celebrate"}, "clip": {"type": "object", "description": "Clip object: {label, category (locomotion|combat|emote|interact|custom), duration (0.08..12), loop (bool), tracks: {PartName: [{t, position?, rotation_deg?, scale?, easing?}]}}"}, "bake": {"type": "boolean", "default": True}}, "required": ["entity_key", "clip_id", "clip"]}},
+    {"name": "entity_delete_animation", "description": "Delete a custom animation clip from assets/models/entities/<slug>.animations.json (or revert a builtin override) and re-bake <slug>.glb.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "clip_id": {"type": "string"}}, "required": ["entity_key", "clip_id"]}},
     {"name": "cc0_search_assets", "description": "Search CC0 3D models and textures across Poly Haven, ambientCG, Kenney, rigged_catalog, and local CC0 catalogs.", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "kind": {"type": "string", "enum": ["model", "texture", "all"], "default": "model"}, "source": {"type": "string", "enum": ["all", "polyhaven", "ambientcg", "kenney", "rigged_catalog", "local_catalog"], "default": "all"}, "asset_type": {"type": "string"}, "rigged_only": {"type": "boolean", "default": False}, "limit": {"type": "integer", "default": 10}}, "required": ["query"]}},
     {"name": "cc0_import_asset", "description": "Download a CC0 asset, normalize & inspect it (3D) or resize to power-of-two (texture), update manifest.json, and record CC0 attribution.", "inputSchema": {"type": "object", "properties": {"source": {"type": "string", "enum": ["polyhaven", "ambientcg", "kenney", "rigged_catalog", "quaternius", "local_catalog"]}, "asset_id": {"type": "string"}, "kind": {"type": "string", "enum": ["model", "texture"], "default": "model"}, "entity_key": {"type": "string"}, "prop_slug": {"type": "string"}, "texture_slug": {"type": "string"}, "target_height": {"type": "number", "default": 1.6}, "target_tris": {"type": "integer", "default": 2000}, "yaw_deg": {"type": "number", "default": 0.0}, "voxel_size": {"type": "number", "default": 0.0}, "preserve_rig": {"type": "string", "enum": ["auto", "always", "never"], "default": "auto"}, "texture_size": {"type": "integer", "default": 16}, "activate": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": True}}, "required": ["source", "asset_id"]}},
     {"name": "audio_get_status", "description": "Get local Mirli (Soundbox) + Stable Audio 3.0 audio pipeline status.", "inputSchema": {"type": "object", "properties": {}}},
@@ -954,6 +957,59 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if args.get("include_image", True) and res.get("sheet_path"):
             res["_mcp_image_path"] = res["sheet_path"]
         return res
+    if name == "entity_list_animations":
+        cmd = [
+            sys.executable,
+            str(REPO_ROOT / "tools" / "assets" / "entity_anim_pipeline.py"),
+            "list",
+            "--root",
+            str(REPO_ROOT),
+            "--entity-key",
+            str(args["entity_key"]),
+        ]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
+        return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+    if name == "entity_upsert_animation":
+        clip_obj = args.get("clip")
+        if not isinstance(clip_obj, dict):
+            return {"ok": False, "error": "clip must be a JSON object"}
+        cmd = [
+            sys.executable,
+            str(REPO_ROOT / "tools" / "assets" / "entity_anim_pipeline.py"),
+            "upsert",
+            "--root",
+            str(REPO_ROOT),
+            "--entity-key",
+            str(args["entity_key"]),
+            "--clip-id",
+            str(args["clip_id"]),
+            "--clip-json",
+            json.dumps(clip_obj, ensure_ascii=False),
+        ]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        if not args.get("bake", True):
+            cmd.append("--no-bake")
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
+        return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+    if name == "entity_delete_animation":
+        cmd = [
+            sys.executable,
+            str(REPO_ROOT / "tools" / "assets" / "entity_anim_pipeline.py"),
+            "delete",
+            "--root",
+            str(REPO_ROOT),
+            "--entity-key",
+            str(args["entity_key"]),
+            "--clip-id",
+            str(args["clip_id"]),
+        ]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
+        return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
     if name == "cc0_search_assets":
         cmd = [
             sys.executable, str(REPO_ROOT / "tools" / "assets" / "cc0_asset_library.py"),
