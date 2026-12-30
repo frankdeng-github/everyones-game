@@ -18,6 +18,8 @@ from typing import Any
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from providers_3d import ProviderNotConfiguredError, generate_glb_with_provider, get_provider_statuses
 from sync_assets import atomic_write_bytes, load_manifest, save_manifest
@@ -1051,6 +1053,59 @@ def generate_starter_models(root: Path, activate: bool = False, use_blender: boo
     return {"ok": True, "count": len(results), "models": results}
 
 
+def project_voxel_skin_for_entity(
+    root: Path,
+    entity_key: str,
+    *,
+    model_slug: str | None = None,
+    texels_per_meter: int = 32,
+    route: str = "auto",
+    painted_sheet: Path | None = None,
+    prompt: str | None = None,
+    style_brief: str | None = None,
+    execute: bool = False,
+    activate: bool = False,
+    use_blender: bool = True,
+    inspect: bool = True,
+    max_tris: int = 3000,
+    max_colors: int = 32,
+    include_top: bool = True,
+    create_art_url: str | None = None,
+) -> dict[str, Any]:
+    from tools.assets import voxel_texture_projector
+
+    res = voxel_texture_projector.project_voxel_skin(
+        root,
+        entity_key,
+        model_slug=model_slug,
+        texels_per_meter=texels_per_meter,
+        route=route,
+        painted_sheet=painted_sheet,
+        prompt=prompt,
+        style_brief=style_brief,
+        execute=execute,
+        activate=activate,
+        use_blender=use_blender,
+        inspect=inspect,
+        max_tris=max_tris,
+        max_colors=max_colors,
+        include_top=include_top,
+        create_art_url=create_art_url,
+    )
+    if not res.get("dry_run"):
+        slug = str(res.get("model_slug") or "")
+        if slug:
+            manifest = load_manifest(root)
+            for item in manifest.get("models", []):
+                if item.get("name") == slug:
+                    item["skin_texels_per_meter"] = int(res.get("texels_per_meter", texels_per_meter))
+                    item["skin_route"] = str(res.get("route", route))
+                    item["skin_qa_status"] = str((res.get("projection") or {}).get("qa_status", "unknown"))
+                    break
+            save_manifest(root, manifest)
+    return res
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="3D Voxel Character Pipeline for Everyone's Game.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1110,6 +1165,24 @@ def main(argv: list[str] | None = None) -> int:
     p_starters.add_argument("--activate", action="store_true")
     p_starters.add_argument("--no-blender", action="store_true")
 
+    p_skin = sub.add_parser("project-skin")
+    p_skin.add_argument("--root", type=Path, default=ROOT)
+    p_skin.add_argument("--project", type=Path, default=None)
+    p_skin.add_argument("--entity-key", required=True)
+    p_skin.add_argument("--model-slug", default=None)
+    p_skin.add_argument("--texels-per-meter", type=int, default=32)
+    p_skin.add_argument("--route", default="auto")
+    p_skin.add_argument("--painted-sheet", type=Path, default=None)
+    p_skin.add_argument("--prompt", default=None)
+    p_skin.add_argument("--style-brief", default=None)
+    p_skin.add_argument("--execute", action="store_true")
+    p_skin.add_argument("--dry-run", action="store_true")
+    p_skin.add_argument("--activate", action="store_true")
+    p_skin.add_argument("--no-blender", action="store_true")
+    p_skin.add_argument("--no-inspect", action="store_true")
+    p_skin.add_argument("--max-tris", type=int, default=3000)
+    p_skin.add_argument("--max-colors", type=int, default=32)
+
     args = parser.parse_args(argv)
     target_root = args.project.resolve() if args.project is not None else args.root
     try:
@@ -1160,6 +1233,23 @@ def main(argv: list[str] | None = None) -> int:
                 max_tris=args.max_tris,
                 require_symmetry=not args.no_symmetry,
             )
+        elif args.command == "project-skin":
+            out = project_voxel_skin_for_entity(
+                target_root,
+                entity_key=args.entity_key,
+                model_slug=args.model_slug,
+                texels_per_meter=args.texels_per_meter,
+                route=args.route,
+                painted_sheet=args.painted_sheet,
+                prompt=args.prompt,
+                style_brief=args.style_brief,
+                execute=bool(args.execute and not args.dry_run),
+                activate=args.activate,
+                use_blender=not args.no_blender,
+                inspect=not args.no_inspect,
+                max_tris=args.max_tris,
+                max_colors=args.max_colors,
+            )
         else:
             out = generate_starter_models(target_root, activate=args.activate, use_blender=not args.no_blender)
     except ProviderNotConfiguredError as exc:
@@ -1170,7 +1260,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(json.dumps(out, indent=2, ensure_ascii=False))
-    return 0
+    if "exit_code" in out:
+        return int(out["exit_code"])
+    return 0 if out.get("ok", True) else 1
 
 
 if __name__ == "__main__":

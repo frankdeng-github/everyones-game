@@ -21,7 +21,7 @@ class TestEveryonesGameMcp(unittest.TestCase):
         self.assertIsNotNone(resp)
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 33)
+        self.assertEqual(len(tools), 34)
         self.assertIn("entity_get_3d_status", names)
         self.assertIn("entity_generate_3d_voxel", names)
         self.assertIn("entity_inspect_3d_model", names)
@@ -48,6 +48,7 @@ class TestEveryonesGameMcp(unittest.TestCase):
             "entity_generate_3d_voxel",
             "entity_inspect_3d_model",
             "entity_upsert_blueprint_and_build",
+            "entity_project_voxel_skin",
             "cc0_search_assets",
             "cc0_import_asset",
             "audio_get_status",
@@ -266,3 +267,11 @@ def test_art_media_doctor_and_routed_dry_run(tmp_path: Path, monkeypatch: pytest
     )
     assert dry["returncode"] == 2
     assert dry["result"]["dry_run"] is True
+
+
+def test_entity_project_voxel_skin_schema() -> None:
+    specs = {spec["name"]: spec for spec in mcp.TOOL_SPECS}
+    assert "entity_project_voxel_skin" in specs
+    props = specs["entity_project_voxel_skin"]["inputSchema"]["properties"]
+    for key in ("entity_key", "texels_per_meter", "route", "painted_sheet_path", "execute", "activate", "use_blender", "include_image"):
+        assert key in props

@@ -636,6 +636,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "entity_generate_3d_voxel", "description": "Generate a voxel/low-poly .glb 3D model for an entity via entity_3d_pipeline.py.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "style": {"type": "string"}, "prompt": {"type": "string"}, "blueprint_path": {"type": "string"}, "activate": {"type": "boolean", "default": True}, "no_inspect": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": False}}, "required": ["entity_key"]}},
     {"name": "entity_inspect_3d_model", "description": "Run deterministic structural defect audit and 4-view orthographic contact-sheet render on a 3D .glb model.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "glb_path": {"type": "string"}, "blueprint_path": {"type": "string"}, "max_tris": {"type": "integer", "default": 3000}, "no_symmetry": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": True}}}},
     {"name": "entity_upsert_blueprint_and_build", "description": "Atomically write an entity voxel blueprint JSON (supporting pixel textures & UVs), build .glb, and return defect audit + 4-view contact sheet.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "blueprint": {"type": "object"}, "style": {"type": "string"}, "activate": {"type": "boolean", "default": True}, "use_blender": {"type": "boolean", "default": True}, "max_tris": {"type": "integer", "default": 3000}, "include_image": {"type": "boolean", "default": True}}, "required": ["entity_key", "blueprint"]}},
+    {"name": "entity_project_voxel_skin", "description": "Project a 32 px/m orthographic painted skin sheet onto a voxel entity's UV atlas and build its .glb.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "texels_per_meter": {"type": "integer", "default": 32}, "route": {"type": "string", "default": "auto"}, "painted_sheet_path": {"type": "string"}, "prompt": {"type": "string"}, "style_brief": {"type": "string"}, "execute": {"type": "boolean", "default": False}, "activate": {"type": "boolean", "default": False}, "use_blender": {"type": "boolean", "default": True}, "include_image": {"type": "boolean", "default": True}}, "required": ["entity_key"]}},
     {"name": "cc0_search_assets", "description": "Search CC0 3D models and textures across Poly Haven, ambientCG, Kenney, and local CC0 catalogs.", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "kind": {"type": "string", "enum": ["model", "texture", "all"], "default": "model"}, "source": {"type": "string", "enum": ["all", "polyhaven", "ambientcg", "kenney", "local_catalog"], "default": "all"}, "limit": {"type": "integer", "default": 10}}, "required": ["query"]}},
     {"name": "cc0_import_asset", "description": "Download a CC0 asset, normalize & inspect it (3D) or resize to power-of-two (texture), update manifest.json, and record CC0 attribution.", "inputSchema": {"type": "object", "properties": {"source": {"type": "string", "enum": ["polyhaven", "ambientcg", "kenney", "local_catalog"]}, "asset_id": {"type": "string"}, "kind": {"type": "string", "enum": ["model", "texture"], "default": "model"}, "entity_key": {"type": "string"}, "prop_slug": {"type": "string"}, "texture_slug": {"type": "string"}, "target_height": {"type": "number", "default": 1.6}, "target_tris": {"type": "integer", "default": 2000}, "yaw_deg": {"type": "number", "default": 0.0}, "voxel_size": {"type": "number", "default": 0.0}, "texture_size": {"type": "integer", "default": 16}, "activate": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": True}}, "required": ["source", "asset_id"]}},
     {"name": "audio_get_status", "description": "Get local Mirli (Soundbox) + Stable Audio 3.0 audio pipeline status.", "inputSchema": {"type": "object", "properties": {}}},
@@ -767,6 +768,45 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         res = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
         if args.get("include_image") and res.get("sheet_path"):
             res["_mcp_image_path"] = res["sheet_path"]
+        return res
+    if name == "entity_project_voxel_skin":
+        active_root = _active_data_dir()
+        cmd = [
+            sys.executable,
+            str(REPO_ROOT / "tools" / "assets" / "entity_3d_pipeline.py"),
+            "project-skin",
+            "--root",
+            str(REPO_ROOT),
+            "--entity-key",
+            str(args["entity_key"]),
+            "--texels-per-meter",
+            str(int(args.get("texels_per_meter", 32))),
+            "--route",
+            str(args.get("route", "auto")),
+        ]
+        if PROJECT_ROOT is not None:
+            cmd.extend(["--project", str(PROJECT_ROOT)])
+        if args.get("painted_sheet_path"):
+            painted_resolved = _resolve_in_project(active_root, str(args["painted_sheet_path"]))
+            cmd.extend(["--painted-sheet", str(painted_resolved)])
+        if args.get("prompt"):
+            cmd.extend(["--prompt", str(args["prompt"])])
+        if args.get("style_brief"):
+            cmd.extend(["--style-brief", str(args["style_brief"])])
+        if args.get("execute", False):
+            cmd.append("--execute")
+        else:
+            cmd.append("--dry-run")
+        if args.get("activate", False):
+            cmd.append("--activate")
+        if not args.get("use_blender", True):
+            cmd.append("--no-blender")
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=120)
+        res = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+        if args.get("include_image", True):
+            img_path = res.get("sheet_path") or res.get("whitebox_path")
+            if img_path:
+                res["_mcp_image_path"] = img_path
         return res
     if name == "entity_inspect_3d_model":
         active_root = _active_data_dir()
