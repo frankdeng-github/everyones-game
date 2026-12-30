@@ -109,6 +109,14 @@ static func build_workspace_cards_path(id: String) -> String:
 	return "/api/v1/projects/" + id.uri_encode() + "/workspace/cards"
 
 
+static func build_workspace_gaps_path(id: String) -> String:
+	return "/api/v1/projects/" + id.uri_encode() + "/workspace/gaps"
+
+
+func get_workspace_gaps(id: String, cb: Callable) -> void:
+	_request_json(HTTPClient.METHOD_GET, build_workspace_gaps_path(id), null, cb)
+
+
 static func build_file_activity_path(id: String, session_id: String) -> String:
 	var path := "/api/v1/projects/" + id.uri_encode() + "/files/activity"
 	if not session_id.is_empty():

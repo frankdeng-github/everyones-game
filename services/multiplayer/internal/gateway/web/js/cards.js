@@ -1,9 +1,26 @@
 import { state, hooks, el, showToast, injectAIPrompt } from "./state.js";
 import { renderSafeMarkdown } from "./ai.js";
 
-const TEMPLATES = ["gallery", "research", "comparison", "audio"];
+const TEMPLATES = ["gallery", "research", "comparison", "audio", "checklist"];
 const STATUSES = ["candidate", "review", "accepted", "rejected", "integrated"];
-const CONTEXT_FILES = ["goals.md", "style.md", "preferences.md"];
+const CONTEXT_FILES = ["brief.md", "goals.md", "style.md", "preferences.md"];
+const VERDICTS = ["pass", "missing", "broken", "not_assessed"];
+const BRIEF_STARTER_TEMPLATE = `# 游戏 Brief
+
+## 核心玩法 (Core Loop)
+- 玩家目标：
+- 核心操作：
+
+## 保留 (Keep)
+- 
+
+## 避免 (Avoid)
+- 
+
+## 切片特性 (F1..Fn)
+- F1: 
+- F2: 
+`;
 
 let initialized = false;
 let dragSourceIndex = -1;
@@ -82,6 +99,20 @@ function ensureDialog(id, className) {
   return dlg;
 }
 
+async function loadWorkspaceGaps(pid) {
+  const ws = cardsState();
+  if (!pid || pid === "__repo__") {
+    ws.gaps = null;
+    return;
+  }
+  try {
+    const res = await apiFetchJson(`/api/v1/projects/${encodeURIComponent(pid)}/workspace/gaps`);
+    ws.gaps = res.ok ? res.data : null;
+  } catch {
+    ws.gaps = null;
+  }
+}
+
 export async function loadWorkspaceCards(projectId = activeProjectId()) {
   const ws = cardsState();
   const pid = projectId || activeProjectId();
@@ -95,10 +126,14 @@ export async function loadWorkspaceCards(projectId = activeProjectId()) {
     ws.draftDoc = null;
     ws.editMode = false;
     ws.deliveryResult = null;
+    ws.gaps = null;
     renderCardsBoard();
     return;
   }
-  const res = await apiFetchJson(`/api/v1/projects/${encodeURIComponent(pid)}/workspace/cards`);
+  const [res] = await Promise.all([
+    apiFetchJson(`/api/v1/projects/${encodeURIComponent(pid)}/workspace/cards`),
+    loadWorkspaceGaps(pid),
+  ]);
   if (!res.ok) {
     showToast((res.data && (res.data.error || res.data.message)) || `加载评审卡失败 (${res.status})`);
     renderCardsBoard();
@@ -437,6 +472,20 @@ async function openContextDialog() {
   editor.rows = 14;
   let activeFile = CONTEXT_FILES[0];
 
+  const insertBriefBtn = makeBtn("插入 Brief 模板", "btn-secondary card-brief-template-btn", () => {
+    editor.value = BRIEF_STARTER_TEMPLATE;
+    updateBriefBtn();
+    editor.focus();
+  });
+  insertBriefBtn.style.display = "none";
+
+  const updateBriefBtn = () => {
+    const show = activeFile === "brief.md" && editor.value.trim() === "";
+    insertBriefBtn.style.display = show ? "inline-flex" : "none";
+  };
+
+  editor.addEventListener("input", updateBriefBtn);
+
   const loadCtxFile = async (name) => {
     activeFile = name;
     Array.from(tabs.children).forEach((btn) => {
@@ -449,6 +498,7 @@ async function openContextDialog() {
     } else {
       editor.value = "";
     }
+    updateBriefBtn();
   };
 
   CONTEXT_FILES.forEach((name) => {
@@ -458,6 +508,7 @@ async function openContextDialog() {
 
   dlg.appendChild(tabs);
   const body = makeEl("div", "card-modal-body");
+  body.appendChild(insertBriefBtn);
   body.appendChild(editor);
   dlg.appendChild(body);
 
@@ -744,16 +795,82 @@ function renderItemCard(item, index, doc, viewMode) {
       ws.draftDoc.items[index].notes = notesArea.value;
     });
     card.appendChild(notesArea);
-  } else {
-    const mdText = item.notes || item.summary || "";
-    if (mdText) {
-      const mdBox = makeEl("div", "cards-item-md");
-      renderSafeMarkdown(mdBox, mdText);
-      card.appendChild(mdBox);
+  const mdText = item.notes || item.summary || "";
+  if (ws.editMode) {
+    // notesArea already handled above
+  } else if (mdText) {
+    const mdBox = makeEl("div", "cards-item-md");
+    renderSafeMarkdown(mdBox, mdText);
+    card.appendChild(mdBox);
+  }
+
+  if (viewMode === "checklist") {
+    const clBox = makeEl("div", "checklist-item-fields");
+    const curVerdict = VERDICTS.includes(item.verdict) ? item.verdict : "not_assessed";
+
+    if (ws.editMode) {
+      const briefRow = makeEl("div", "checklist-edit-row");
+      briefRow.appendChild(makeEl("label", "checklist-field-label", "Brief 条目 ID"));
+      const briefInp = makeEl("input", "card-input checklist-brief-input");
+      briefInp.placeholder = "例如 F1";
+      briefInp.value = item.brief_item_id || "";
+      briefInp.addEventListener("input", () => {
+        ws.draftDoc.items[index].brief_item_id = briefInp.value;
+      });
+      briefRow.appendChild(briefInp);
+      clBox.appendChild(briefRow);
+    } else if (item.brief_item_id) {
+      clBox.appendChild(makeEl("span", "checklist-brief-badge", `Brief: ${item.brief_item_id}`));
     }
+
+    const verdictRow = makeEl("div", "checklist-verdict-row");
+    VERDICTS.forEach((v) => {
+      const pill = makeBtn(v, `checklist-verdict-pill verdict-${v}${curVerdict === v ? " active" : ""}`, async () => {
+        if (ws.editMode) {
+          ws.draftDoc.items[index].verdict = v;
+          renderCardsBoard();
+        } else {
+          const nextDoc = cloneDoc(ws.activeDoc);
+          if (nextDoc && Array.isArray(nextDoc.items) && nextDoc.items[index]) {
+            nextDoc.items[index].verdict = v;
+            await saveCardDoc(nextDoc, false);
+          }
+        }
+      });
+      verdictRow.appendChild(pill);
+    });
+    clBox.appendChild(verdictRow);
+
+    if (ws.editMode) {
+      const evInp = makeEl("textarea", "card-textarea checklist-evidence-input");
+      evInp.rows = 2;
+      evInp.placeholder = "验证证据 / 观察记录 (evidence)";
+      evInp.value = item.evidence || "";
+      evInp.addEventListener("input", () => {
+        ws.draftDoc.items[index].evidence = evInp.value;
+      });
+      clBox.appendChild(evInp);
+    } else if (item.evidence) {
+      const evBox = makeEl("div", "checklist-evidence-box");
+      evBox.appendChild(makeEl("span", "checklist-field-label", "证据: "));
+      evBox.appendChild(makeEl("span", "checklist-evidence-text", item.evidence));
+      clBox.appendChild(evBox);
+    }
+
+    card.appendChild(clBox);
   }
 
   const footer = makeEl("div", "cards-item-footer");
+  if (viewMode === "checklist" && (item.verdict === "missing" || item.verdict === "broken")) {
+    footer.appendChild(
+      makeBtn("修复未通过项", "btn-secondary", () => {
+        const briefRef = item.brief_item_id ? `（Brief: ${item.brief_item_id}）` : "";
+        const evRef = item.evidence ? `\n当前证据: ${item.evidence}` : "";
+        const prompt = `请修复清单评审卡 ${stepPath}/${ws.activeCardId} 中未通过项「${item.title || item.id || index + 1}」${briefRef}，当前判定为 ${item.verdict}。${evRef}`;
+        injectAIPrompt(prompt);
+      })
+    );
+  }
   footer.appendChild(
     makeBtn("按定稿交给 AI 实装", "btn-primary", () => {
       const prompt = `请根据工作区评审卡 ${stepPath}/${ws.activeCardId} 中条目「${item.title || item.id || index + 1}」（状态: ${curStatus}）的定稿方案，将其安全实装到对应游戏资产或代码中。`;
@@ -765,10 +882,107 @@ function renderItemCard(item, index, doc, viewMode) {
   return card;
 }
 
+function renderGapsBanner(root) {
+  const ws = cardsState();
+  const gapsData = ws.gaps;
+  if (!gapsData) return;
+
+  const banner = makeEl("div", "cards-gaps-banner");
+  const info = makeEl("div", "cards-gaps-info");
+
+  const stage = gapsData.stage || gapsData.project_stage || "unknown";
+  info.appendChild(makeEl("span", "cards-gaps-stage-badge", `阶段: ${stage}`));
+
+  const gapList = Array.isArray(gapsData.gaps) ? gapsData.gaps : [];
+  const summaryText = gapsData.summary || `发现 ${gapList.length} 个缺口`;
+  info.appendChild(makeEl("span", "cards-gaps-summary", summaryText));
+
+  const nextSteps = Array.isArray(gapsData.next_steps) ? gapsData.next_steps : [];
+  const topStep = nextSteps[0] || gapList[0] || null;
+  if (topStep) {
+    const stepText = topStep.title || topStep.description || topStep.message || "";
+    if (stepText) {
+      info.appendChild(makeEl("span", "cards-gaps-next", `下一步: ${stepText}`));
+    }
+  }
+  banner.appendChild(info);
+
+  if (topStep) {
+    const prompt =
+      topStep.suggested_prompt ||
+      topStep.prompt ||
+      `请执行项目下一阶段建议：${topStep.title || topStep.description || "推进当前缺口"}`;
+    banner.appendChild(
+      makeBtn("交给 AI 执行下一步", "btn-primary cards-gaps-action-btn", () => {
+        injectAIPrompt(prompt);
+      })
+    );
+  }
+
+  root.appendChild(banner);
+}
+
+function renderChecklistControls(main, doc) {
+  const ws = cardsState();
+  const items = Array.isArray(doc.items) ? doc.items : [];
+
+  const playtestBanner = makeEl(
+    "div",
+    `checklist-playtest-banner${doc.human_playtested ? " is-playtested" : " is-untested"}`
+  );
+  playtestBanner.appendChild(
+    makeEl(
+      "span",
+      "checklist-playtest-text",
+      doc.human_playtested
+        ? "已标记为真人试玩"
+        : "未经过真人试玩（AI 自检不能替代玩家手感）"
+    )
+  );
+  playtestBanner.appendChild(
+    makeBtn(
+      doc.human_playtested ? "取消真人试玩标记" : "标记为已真人试玩",
+      "btn-secondary checklist-playtest-btn",
+      async () => {
+        const target = ws.editMode ? ws.draftDoc : cloneDoc(ws.activeDoc);
+        if (!target) return;
+        target.human_playtested = !Boolean(doc.human_playtested);
+        if (ws.editMode) {
+          renderCardsBoard();
+        } else {
+          await saveCardDoc(target, false);
+        }
+      }
+    )
+  );
+  main.appendChild(playtestBanner);
+
+  const counts = { all: items.length, pass: 0, missing: 0, broken: 0, not_assessed: 0 };
+  items.forEach((it) => {
+    const v = VERDICTS.includes(it.verdict) ? it.verdict : "not_assessed";
+    counts[v] += 1;
+  });
+
+  const filterBar = makeEl("div", "checklist-filter-bar");
+  const curFilter = ws.checklistFilter || "all";
+  ["all", ...VERDICTS].forEach((f) => {
+    const label = f === "all" ? `全部 (${counts.all})` : `${f} (${counts[f]})`;
+    filterBar.appendChild(
+      makeBtn(label, `card-pill checklist-filter-pill${curFilter === f ? " active" : ""}`, () => {
+        ws.checklistFilter = f;
+        renderCardsBoard();
+      })
+    );
+  });
+  main.appendChild(filterBar);
+}
+
 export function renderCardsBoard() {
   const root = el("panel-cards");
   if (!root) return;
   clearEl(root);
+
+  renderGapsBanner(root);
 
   const layout = makeEl("div", "cards-layout");
   renderSidebar(layout);
@@ -864,12 +1078,25 @@ export function renderCardsBoard() {
 
   renderDeliveryPanel(main);
 
+  if (viewMode === "checklist") {
+    renderChecklistControls(main, doc);
+  }
+
   const grid = makeEl("div", `cards-grid view-${viewMode}`);
   const items = Array.isArray(doc.items) ? doc.items : [];
-  if (items.length === 0) {
-    grid.appendChild(makeEl("div", "cards-empty-note", "当前评审卡暂无条目"));
+  const activeFilter = viewMode === "checklist" ? ws.checklistFilter || "all" : "all";
+  const visibleEntries = items
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => {
+      if (activeFilter === "all") return true;
+      const v = VERDICTS.includes(item.verdict) ? item.verdict : "not_assessed";
+      return v === activeFilter;
+    });
+
+  if (visibleEntries.length === 0) {
+    grid.appendChild(makeEl("div", "cards-empty-note", "当前评审卡暂无匹配条目"));
   } else {
-    items.forEach((item, idx) => {
+    visibleEntries.forEach(({ item, idx }) => {
       grid.appendChild(renderItemCard(item, idx, doc, viewMode));
     });
   }

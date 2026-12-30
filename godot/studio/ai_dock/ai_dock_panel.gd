@@ -13,6 +13,8 @@ var _abort_btn: Button = null
 var _transcript: RichTextLabel = null
 var _status_label: Label = null
 var _card_count_label: Label = null
+var _gap_count_label: Label = null
+var _next_step_btn: Button = null
 var _open_board_btn: Button = null
 var _handoff_btn: Button = null
 var _activity_label: Label = null
@@ -26,6 +28,8 @@ var _last_snapshot_id: String = ""
 var _recent_file_activity: Array = []
 var _handoff_recommended: bool = false
 var _card_count: int = -1
+var _gap_count: int = -1
+var _top_suggested_prompt: String = ""
 var _active_sector: String = ""
 var _active_target_id: String = ""
 
@@ -49,6 +53,15 @@ func _build_ui() -> void:
 	_card_count_label = Label.new()
 	_card_count_label.text = "评审卡: --"
 	header_row.add_child(_card_count_label)
+
+	_gap_count_label = Label.new()
+	_gap_count_label.text = "缺口: --"
+	header_row.add_child(_gap_count_label)
+
+	_next_step_btn = Button.new()
+	_next_step_btn.text = "下一步"
+	_next_step_btn.pressed.connect(_on_next_step_pressed)
+	header_row.add_child(_next_step_btn)
 
 	_open_board_btn = Button.new()
 	_open_board_btn.text = "打开评审板"
@@ -126,6 +139,7 @@ func setup(ctx: StudioContextScript, api: StudioApiClientScript) -> void:
 		if not _api.sse_finished.is_connected(_on_sse_finished):
 			_api.sse_finished.connect(_on_sse_finished)
 	refresh_card_count()
+	refresh_workspace_gaps()
 
 
 func ask_ai_for_sector(sector: String, target_id: String, context_summary: String) -> void:
@@ -190,6 +204,48 @@ func refresh_card_count() -> void:
 	)
 
 
+func get_gap_count() -> int:
+	return _gap_count
+
+
+func get_top_suggested_prompt() -> String:
+	return _top_suggested_prompt
+
+
+func apply_workspace_gaps(data: Variant) -> void:
+	if not (data is Dictionary):
+		return
+	var dict := data as Dictionary
+	var gaps_arr: Array = dict.get("gaps", []) if dict.get("gaps", []) is Array else []
+	_gap_count = gaps_arr.size()
+	if _gap_count_label != null:
+		_gap_count_label.text = "缺口: %d" % _gap_count
+	_top_suggested_prompt = ""
+	var next_steps: Array = dict.get("next_steps", []) if dict.get("next_steps", []) is Array else []
+	if next_steps.size() > 0 and next_steps[0] is Dictionary:
+		_top_suggested_prompt = str((next_steps[0] as Dictionary).get("suggested_prompt", (next_steps[0] as Dictionary).get("prompt", "")))
+	elif gaps_arr.size() > 0 and gaps_arr[0] is Dictionary:
+		_top_suggested_prompt = str((gaps_arr[0] as Dictionary).get("suggested_prompt", (gaps_arr[0] as Dictionary).get("prompt", "")))
+
+
+func refresh_workspace_gaps() -> void:
+	if _api == null or _ctx == null or _ctx.active_project_id.is_empty():
+		return
+	_api.get_workspace_gaps(_ctx.active_project_id, func(ok: bool, _status: int, data: Variant) -> void:
+		if not ok:
+			return
+		apply_workspace_gaps(data)
+	)
+
+
+func _on_next_step_pressed() -> void:
+	if not _top_suggested_prompt.is_empty() and _composer != null:
+		_composer.text = _top_suggested_prompt
+		_set_status("已填入下一步建议")
+	else:
+		_on_open_board_pressed()
+
+
 func apply_sse_event(ev: Dictionary) -> void:
 	var kind := str(ev.get("type", ev.get("event", "")))
 	match kind:
@@ -221,6 +277,7 @@ func apply_sse_event(ev: Dictionary) -> void:
 		"done":
 			_set_status("Done")
 			refresh_card_count()
+	refresh_workspace_gaps()
 			if _ctx != null:
 				_ctx.notify_project_mutated("ai_turn_done")
 
