@@ -121,13 +121,20 @@ def check_repo(root: Path) -> list[str]:
                     if not rel or not (root / rel).is_file():
                         errors.append(f"assets/manifest.json {section} entry '{entry.get('name')}' missing file '{rel}'")
 
-    # 6. sample_project/project.json valid JSON if present
+    # 6. sample_project/project.json and sample_project/workspace/workspace.json valid JSON if present
     sample_proj = root / "sample_project" / "project.json"
     if sample_proj.is_file():
         try:
             json.loads(sample_proj.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             errors.append(f"sample_project/project.json invalid JSON: {exc}")
+
+    sample_ws = root / "sample_project" / "workspace" / "workspace.json"
+    if sample_ws.is_file():
+        try:
+            json.loads(sample_ws.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"sample_project/workspace/workspace.json invalid JSON: {exc}")
 
     # 7. No hardcoded /tmp/ in tools/, scripts/, tests/
     for folder in ("tools", "scripts", "tests"):
@@ -138,6 +145,18 @@ def check_repo(root: Path) -> list[str]:
             if not f.is_file() or f.suffix not in {".py", ".sh"}:
                 continue
             if f.name == "arch_guard.py":
+                continue
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            if HARDCODED_TMP_RE.search(text):
+                errors.append(f"{f.relative_to(root)} contains hardcoded '/tmp/'")
+
+    # 8. No hardcoded /tmp/ in .agents/skills/ or .claude/skills/ if present
+    for skills_rel in (".agents/skills", ".claude/skills"):
+        skills_dir = root / skills_rel
+        if not skills_dir.exists():
+            continue
+        for f in skills_dir.rglob("*"):
+            if not f.is_file():
                 continue
             text = f.read_text(encoding="utf-8", errors="ignore")
             if HARDCODED_TMP_RE.search(text):

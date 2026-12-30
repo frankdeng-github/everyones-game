@@ -112,7 +112,10 @@ AUDIO_TOOLING_NOTICE = """- Mirli (`mirli-ai/soundbox`): MIT License (https://gi
 - `audiocpp-stable-audio-3-sfx` model weights: Stability AI Community License
   (Free commercial use under US $1,000,000 annual gross revenue; Stability AI
   Enterprise License required at or above US $1,000,000/year.)
-  See AI_DISCLOSURE.md for the list of 6 pre-generated audio files."""
+  See AI_DISCLOSURE.md for the list of 6 pre-generated audio files.
+- `witnesstodark/mr-mak-workspace`: MIT License (https://github.com/witnesstodark/mr-mak-workspace)
+  — Methodology inspiration for file-backed workspace cards, ETag optimistic locking,
+  and candidate/accepted/rejected creative production separation."""
 
 STANDARD_LICENSE_TEXTS = """================================================================================
 SECTION 6: STANDARD LICENSE TEXTS & CANONICAL REFERENCES

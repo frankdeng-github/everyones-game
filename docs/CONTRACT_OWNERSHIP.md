@@ -115,3 +115,17 @@
 - `tools/assets/blender_voxel_builder.py` & `tests/test_entity_3d_pipeline.py`: exclude `glTF_not_exported` helper meshes, enforce `export_animations=False, export_skins=False` when `--preserve-rig never`, and add real Blender rigged `.glb` E2E test.
 - `godot/scripts/entities/entity_model_loader.gd` & `godot/scripts/verify_headless.gd`: add `ANIM_CLIP_PATTERNS` synonym resolution (`resolve_clip_name`), `load_model_from_path`, 0.15s crossfade, bidirectional `walk`/`run` fallback, and duplicate-instance headless verification.
 - `tools/assets/cc0_asset_library.py`, `tools/mcp/everyones_game_mcp.py`, `tests/test_cc0_asset_library.py`, `tests/test_mcp_server.py`: align `rigged_catalog` search/import, `local_catalog` rigged metadata, and MCP `cc0_search_assets` filters.
+
+## Wave 1 Parallel Ownership (Skills, Workspace Cards, Delivery Manifest & Export Guards)
+
+### Frozen Read-Only Contracts (Do NOT edit in Phase 1)
+- `tools/assets/wave1_workspace_contracts.py`
+- `.gitignore`
+
+### Phase 1 Parallel Workers
+- **`w1-skills-docs` (`feat/w1-skills-docs`)**:
+  - `.agents/skills/**`, `.claude/skills/**`, `scripts/sync_skills.py`, `docs/processes/*`, `memory/MEMORY.md`, `scripts/generate_third_party_notices.py`, `THIRD_PARTY_NOTICES.txt`, `tests/test_skills_sync.py`
+- **`w1-cards-delivery` (`feat/w1-cards-delivery`)**:
+  - `tools/assets/workspace_cards.py`, `tools/assets/delivery_manifest.py`, `tools/mcp/everyones_game_mcp.py`, `sample_project/workspace/**`, `tests/test_workspace_cards_and_delivery.py`, `tests/test_project_mcp_sandbox.py`
+- **`w1-export-guards` (`feat/w1-export-guards`)**:
+  - `scripts/export_project.py`, `scripts/verify.py`, `scripts/arch_guard.py`, `tests/test_export_pipeline.py`

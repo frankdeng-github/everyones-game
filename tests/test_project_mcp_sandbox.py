@@ -37,6 +37,10 @@ class TestProjectMcpSandbox(unittest.TestCase):
             self.assertIn("project_get_manifest", names)
             self.assertIn("project_validate", names)
             self.assertIn("godot_reload_project", names)
+            self.assertIn("workspace_list_cards", names)
+            self.assertIn("workspace_get_card", names)
+            self.assertIn("workspace_upsert_card", names)
+            self.assertIn("workspace_verify_delivery", names)
             self.assertGreater(len(names), 31)
 
             res = mcp.dispatch_tool("eg_upsert_item", {"key": "sandbox_gem", "name": "Sandbox Gem"})

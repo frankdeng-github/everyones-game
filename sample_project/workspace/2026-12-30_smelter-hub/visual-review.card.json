@@ -1,0 +1,18 @@
+{
+  "format": "eg-card",
+  "version": 1,
+  "template": "comparison",
+  "title": "Smelter Hub Visual Review",
+  "summary": "Visual review checklist for smelter hub block and UI.",
+  "sample": true,
+  "step_id": "2026-12-30_smelter-hub",
+  "items": [
+    {
+      "id": "smelter_silhouette",
+      "title": "Silhouette & Emissive Glow",
+      "body": "Verify front furnace grate contrast and warm emissive core.",
+      "status": "review",
+      "review_note": "Awaiting final in-engine screenshot comparison."
+    }
+  ]
+}

@@ -88,6 +88,13 @@ def _make_fake_project(proj_dir: Path, extends_base: bool = True) -> Path:
     (proj_dir / ".forge" / "ledger.jsonl").write_text('{"event":"test"}\n', encoding="utf-8")
     (proj_dir / ".git").mkdir()
     (proj_dir / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (proj_dir / "workspace").mkdir()
+    (proj_dir / "workspace" / "workspace.json").write_text('{"format":"eg-workspace","version":1}\n', encoding="utf-8")
+    (proj_dir / "workspace" / "2026-12-30_demo").mkdir(parents=True, exist_ok=True)
+    (proj_dir / "workspace" / "2026-12-30_demo" / "brief.card.json").write_text(
+        '{"format":"eg-card","version":1,"template":"research","title":"Demo","items":[]}\n',
+        encoding="utf-8",
+    )
     return proj_dir
 
 
@@ -172,6 +179,7 @@ def test_export_project_game_data_mode(tmp_path: Path) -> None:
     assert not (export_dir / "game_data" / ".studio").exists()
     assert not (export_dir / "game_data" / ".forge").exists()
     assert not (export_dir / "game_data" / ".git").exists()
+    assert not (export_dir / "game_data" / "workspace").exists()
 
     for legal_name in ("LICENSE", "THIRD_PARTY_NOTICES.txt", "AI_DISCLOSURE.md", "LICENSE-ASSETS.md"):
         assert (export_dir / legal_name).is_file()

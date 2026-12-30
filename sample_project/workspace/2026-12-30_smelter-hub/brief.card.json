@@ -1,0 +1,17 @@
+{
+  "format": "eg-card",
+  "version": 1,
+  "template": "research",
+  "title": "Smelter Hub Brief",
+  "summary": "Starter design brief for the smelter hub crafting station.",
+  "sample": true,
+  "step_id": "2026-12-30_smelter-hub",
+  "items": [
+    {
+      "id": "smelter_scope",
+      "title": "Core Smelter Loop",
+      "body": "Player inserts raw ore and fuel into the smelter block to produce ingots.",
+      "status": "accepted"
+    }
+  ]
+}
