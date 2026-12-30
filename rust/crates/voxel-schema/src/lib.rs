@@ -31,9 +31,10 @@ pub use storage::{ChunkBinaryCodec, StorageError, CHUNK_VOLUME};
 pub use tags::{TagFileEntry, TagKind, TagRegistry};
 pub use trigger::{TriggerEdgeDef, TriggerGraphDef, TriggerNodeDef, TriggerNodeKind};
 pub use types::{
-    BiomeDef, BlockComponent, BlockDef, BlockTextures, EntityAiProfile, EntityCategory, EntityDef,
-    EntityFaction, EntitySpawnRules, EntityVisualType, ItemDef, ItemKind, LootDropDef,
-    MapMarkerDef, MapMarkerKind, MapRegionOverride, MapRegionShape, RecipeDef, RecipeIngredient,
+    BiomeDef, BlockComponent, BlockDef, BlockSoundOverrides, BlockTextures, EntityAiProfile,
+    EntityCategory, EntityDef, EntityFaction, EntitySoundOverrides, EntitySpawnRules,
+    EntityVisualType, ItemDef, ItemKind, ItemSoundOverrides, LootDropDef, MapMarkerDef,
+    MapMarkerKind, MapRegionOverride, MapRegionShape, RecipeDef, RecipeIngredient, SoundGroupDef,
     StructureDef, WorkbenchState, WorldGenParams, WorldPresetDef,
 };
 pub use world_meta::{

@@ -1024,6 +1024,20 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 			var ev_kind := str(ev.get("kind", ""))
 			if ev_kind == "entity_hit_player":
 				show_toast("受到攻击 -%d 生命" % int(round(float(ev.get("damage", 0)))))
+				if _audio_manager != null:
+					var attacker_id := int(ev.get("attacker_id", -1))
+					var attacker_key: String = ""
+					var attacker_pos := Vector3.ZERO
+					var ent_arr: Array = parsed.get("entities", []) if typeof(parsed.get("entities", null)) == TYPE_ARRAY else []
+					for ent in ent_arr:
+						if typeof(ent) == TYPE_DICTIONARY and int(ent.get("id", -2)) == attacker_id:
+							attacker_key = str(ent.get("entity_key", ""))
+							attacker_pos = Vector3(float(ent.get("x", 0.0)), float(ent.get("y", 0.0)), float(ent.get("z", 0.0)))
+							break
+					if not attacker_key.is_empty() and _audio_manager.has_method("play_entity_sfx_3d"):
+						_audio_manager.play_entity_sfx_3d(attacker_key, "attack", attacker_pos, -2.0)
+					if _audio_manager.has_method("play_entity_sfx"):
+						_audio_manager.play_entity_sfx("player", "hurt", -2.0)
 			elif ev_kind == "loot_drop":
 				var msg := str(ev.get("message", ""))
 				if not msg.is_empty():

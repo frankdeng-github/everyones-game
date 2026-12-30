@@ -390,6 +390,7 @@ mod tests {
             kind: None,
             attack_damage: 1.0,
             heal_amount: 0.0,
+            sounds: None,
         });
         registry
             .item_by_key
@@ -406,6 +407,7 @@ mod tests {
             kind: None,
             attack_damage: 1.0,
             heal_amount: 0.0,
+            sounds: None,
         });
         registry
             .item_by_key
@@ -557,6 +559,8 @@ mod tests {
                 side: "furnace".to_string(),
             },
             drop_item: None,
+            sound_group: None,
+            sounds: None,
             components: vec![BlockComponent::Tickable {
                 interval_ticks: 5,
                 trigger_graph: Some("furnace_smelt".to_string()),

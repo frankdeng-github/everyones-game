@@ -9,6 +9,7 @@ const BLOCK_COMPONENT_TYPES: Array[String] = [
 	"container",
 	"interactable",
 	"tickable",
+	"sounds",
 ]
 
 var _all_schemas: Dictionary = {}

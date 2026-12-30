@@ -7,6 +7,10 @@
     "bottom": "cobblestone",
     "side": "stone"
   },
+  "sound_group": "stone",
+  "sounds": {
+    "interact": "smelter_open"
+  },
   "components": [
     {
       "type": "solid",

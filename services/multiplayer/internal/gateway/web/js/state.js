@@ -5,6 +5,7 @@ export const state = {
     recipes: [],
     entities: [],
     biomes: [],
+    sound_groups: [],
     maps: [],
     structures: [],
     sprites: [],
@@ -74,6 +75,12 @@ export const state = {
     followAgent: true,
     liveOps: [],
   },
+  audioCatalog: {
+    loaded: false,
+    projectId: "",
+    items: [],
+    soundGroups: [],
+  },
 };
 
 /**
@@ -92,6 +99,10 @@ export const hooks = {
   renderSelectedEntity3D: async () => {},
   setEntity3DVisible: () => {},
   loadArtGaps: async () => {},
+  loadAudioCatalog: async () => {},
+  ensureAudioCatalogLoaded: async () => {},
+  playAudioCuePreview: async () => {},
+  focusAudioCueInWorkshop: async () => {},
   renderEngineCards: () => {},
   loadWorkspaceCards: async () => {},
   openWorkspaceCard: async () => {},

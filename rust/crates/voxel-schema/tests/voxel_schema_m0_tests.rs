@@ -34,6 +34,8 @@ fn block_component_bidirectional_normalization() {
             bottom: "stone.png".to_string(),
         },
         drop_item: Some("cobblestone".to_string()),
+        sound_group: None,
+        sounds: None,
         components: vec![],
     };
     legacy.normalize_components();
@@ -61,6 +63,8 @@ fn block_component_bidirectional_normalization() {
             bottom: "glass.png".to_string(),
         },
         drop_item: None,
+        sound_group: None,
+        sounds: None,
         components: vec![
             BlockComponent::Solid {
                 hardness: 0.3,
@@ -137,6 +141,7 @@ fn export_all_schemas_contains_expected_keys() {
         "recipe",
         "entity",
         "biome",
+        "sound_group",
         "structure",
         "world_preset",
         "container_layout",
@@ -185,4 +190,113 @@ fn project_loader_loads_overlay_and_standalone() {
         .any(|b| b.key == "custom_lamp"));
 
     let _ = fs::remove_dir_all(&proj_dir);
+}
+
+#[test]
+fn sound_groups_and_3_tier_sound_bindings_load_and_validate() {
+    let base_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../data");
+    let sample_proj = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../sample_project");
+
+    let loaded = ProjectLoader::load(Some(&base_dir), &sample_proj).unwrap();
+    for group_key in ["earth", "stone", "wood", "sand", "foliage", "water"] {
+        assert!(
+            loaded
+                .registry
+                .sound_groups
+                .iter()
+                .any(|g| g.key == group_key),
+            "missing starter sound group: {group_key}"
+        );
+    }
+
+    let oak_log = loaded
+        .registry
+        .blocks
+        .iter()
+        .find(|b| b.key == "oak_log")
+        .expect("oak_log missing");
+    assert_eq!(oak_log.sound_group.as_deref(), Some("wood"));
+
+    let beacon = loaded
+        .registry
+        .blocks
+        .iter()
+        .find(|b| b.key == "camp_beacon")
+        .expect("camp_beacon missing");
+    assert_eq!(
+        beacon.sounds.as_ref().and_then(|s| s.place_sfx.as_deref()),
+        Some("beacon_chime")
+    );
+
+    let smelter = loaded
+        .registry
+        .blocks
+        .iter()
+        .find(|b| b.key == "smelter")
+        .expect("smelter overlay missing");
+    assert_eq!(smelter.sound_group.as_deref(), Some("stone"));
+    assert_eq!(
+        smelter
+            .sounds
+            .as_ref()
+            .and_then(|s| s.interact_sfx.as_deref()),
+        Some("smelter_open")
+    );
+
+    let stone_sword = loaded
+        .registry
+        .items
+        .iter()
+        .find(|i| i.key == "stone_sword")
+        .expect("stone_sword missing");
+    assert_eq!(
+        stone_sword
+            .sounds
+            .as_ref()
+            .and_then(|s| s.hit_sfx.as_deref()),
+        Some("sword_stone_hit")
+    );
+
+    let golem = loaded
+        .registry
+        .entities
+        .iter()
+        .find(|e| e.key == "stone_golem")
+        .expect("stone_golem missing");
+    assert_eq!(
+        golem.sounds.as_ref().and_then(|s| s.hurt_sfx.as_deref()),
+        Some("golem_hurt")
+    );
+
+    // Reject unknown sound_group reference when sound_groups registry is non-empty
+    let bad_proj = temp_dir("bad_sound_group");
+    fs::write(
+        bad_proj.join("project.json"),
+        r#"{
+            "schema_version": 3,
+            "id": "bad_sg",
+            "name": "Bad Sound Group",
+            "extends_base_pack": true,
+            "active_map": "sunlit_grove"
+        }"#,
+    )
+    .unwrap();
+    fs::create_dir_all(bad_proj.join("blocks")).unwrap();
+    fs::write(
+        bad_proj.join("blocks/mystery.json"),
+        r#"{
+            "key": "mystery",
+            "name": "Mystery",
+            "textures": { "top": "stone", "side": "stone", "bottom": "stone" },
+            "sound_group": "nonexistent_material"
+        }"#,
+    )
+    .unwrap();
+    let err = ProjectLoader::load(Some(&base_dir), &bad_proj)
+        .expect_err("expected unknown sound_group validation error");
+    assert!(
+        err.to_string().contains("nonexistent_material"),
+        "unexpected error: {err}"
+    );
+    let _ = fs::remove_dir_all(&bad_proj);
 }

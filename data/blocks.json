@@ -19,7 +19,8 @@
     "hardness": 0.6,
     "light_emission": 0,
     "textures": { "top": "grass_top", "side": "grass_side", "bottom": "dirt" },
-    "drop_item": "dirt"
+    "drop_item": "dirt",
+    "sound_group": "earth"
   },
   {
     "id": 2,
@@ -30,7 +31,8 @@
     "hardness": 0.5,
     "light_emission": 0,
     "textures": { "top": "dirt", "side": "dirt", "bottom": "dirt" },
-    "drop_item": "dirt"
+    "drop_item": "dirt",
+    "sound_group": "earth"
   },
   {
     "id": 3,
@@ -41,7 +43,8 @@
     "hardness": 1.5,
     "light_emission": 0,
     "textures": { "top": "stone", "side": "stone", "bottom": "stone" },
-    "drop_item": "cobblestone"
+    "drop_item": "cobblestone",
+    "sound_group": "stone"
   },
   {
     "id": 4,
@@ -52,7 +55,8 @@
     "hardness": 1.2,
     "light_emission": 0,
     "textures": { "top": "oak_log_top", "side": "oak_log_side", "bottom": "oak_log_top" },
-    "drop_item": "oak_log"
+    "drop_item": "oak_log",
+    "sound_group": "wood"
   },
   {
     "id": 5,
@@ -63,7 +67,8 @@
     "hardness": 0.2,
     "light_emission": 0,
     "textures": { "top": "oak_leaves", "side": "oak_leaves", "bottom": "oak_leaves" },
-    "drop_item": null
+    "drop_item": null,
+    "sound_group": "foliage"
   },
   {
     "id": 6,
@@ -74,7 +79,8 @@
     "hardness": 0.4,
     "light_emission": 0,
     "textures": { "top": "sand", "side": "sand", "bottom": "sand" },
-    "drop_item": "sand"
+    "drop_item": "sand",
+    "sound_group": "sand"
   },
   {
     "id": 7,
@@ -85,7 +91,8 @@
     "hardness": 0.0,
     "light_emission": 0,
     "textures": { "top": "water", "side": "water", "bottom": "water" },
-    "drop_item": null
+    "drop_item": null,
+    "sound_group": "water"
   },
   {
     "id": 8,
@@ -96,7 +103,8 @@
     "hardness": 1.0,
     "light_emission": 0,
     "textures": { "top": "planks", "side": "planks", "bottom": "planks" },
-    "drop_item": "planks"
+    "drop_item": "planks",
+    "sound_group": "wood"
   },
   {
     "id": 9,
@@ -107,7 +115,8 @@
     "hardness": 1.5,
     "light_emission": 0,
     "textures": { "top": "cobblestone", "side": "cobblestone", "bottom": "cobblestone" },
-    "drop_item": "cobblestone"
+    "drop_item": "cobblestone",
+    "sound_group": "stone"
   },
   {
     "id": 10,
@@ -118,7 +127,8 @@
     "hardness": 2.0,
     "light_emission": 0,
     "textures": { "top": "coal_ore", "side": "coal_ore", "bottom": "coal_ore" },
-    "drop_item": "coal"
+    "drop_item": "coal",
+    "sound_group": "stone"
   },
   {
     "id": 11,
@@ -129,6 +139,11 @@
     "hardness": 1.0,
     "light_emission": 12,
     "textures": { "top": "camp_beacon_top", "side": "camp_beacon_side", "bottom": "planks" },
-    "drop_item": "camp_beacon"
+    "drop_item": "camp_beacon",
+    "sound_group": "wood",
+    "sounds": {
+      "place": "beacon_chime",
+      "interact": "beacon_chime"
+    }
   }
 ]

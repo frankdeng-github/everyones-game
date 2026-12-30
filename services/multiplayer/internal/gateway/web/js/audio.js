@@ -3,8 +3,10 @@ import { state, hooks, el, showToast, injectAIPrompt } from "./state.js";
 const MIRLI_STORAGE_KEY = "eg_workbench_mirli_url";
 
 let audioItems = [];
+let soundGroups = [];
 let audioFilter = "all";
 let audioBusy = false;
+let previewAudio = null;
 
 const CATEGORY_LABELS = {
   sfx: "动作音效",
@@ -85,6 +87,7 @@ function renderAudioCues() {
   filtered.forEach((item) => {
     const card = document.createElement("div");
     card.className = "audio-cue-card";
+    card.dataset.cueId = item.id;
 
     const head = document.createElement("div");
     head.className = "audio-cue-head";
@@ -129,6 +132,29 @@ function renderAudioCues() {
 
     head.append(titleWrap, badges);
     card.appendChild(head);
+
+    const boundList = Array.isArray(item.bound_to) ? item.bound_to : [];
+    const boundRow = document.createElement("div");
+    boundRow.className = "audio-bound-row";
+    if (boundList.length > 0) {
+      const boundLbl = document.createElement("span");
+      boundLbl.className = "audio-bound-label";
+      boundLbl.textContent = "绑定对象：";
+      boundRow.appendChild(boundLbl);
+      boundList.forEach((refText) => {
+        const badge = document.createElement("span");
+        badge.className = "audio-bound-badge";
+        badge.textContent = refText;
+        boundRow.appendChild(badge);
+      });
+      card.appendChild(boundRow);
+    } else if (item.category !== "ambient") {
+      const hint = document.createElement("span");
+      hint.className = "muted";
+      hint.textContent = "未直接绑定到材质组或单个对象（可作为全局默认回退，或在方块/物品/角色中选用）";
+      boundRow.appendChild(hint);
+      card.appendChild(boundRow);
+    }
 
     if (item.exists && item.audio_url) {
       const playerRow = document.createElement("div");
@@ -228,6 +254,236 @@ function renderAudioCues() {
   });
 }
 
+function buildCueOptionLabel(it) {
+  return it.title && it.title !== it.id ? `${it.title} (${it.id})` : it.id;
+}
+
+function populateGroupActionSelect(sel, currentVal, fallbackCue) {
+  sel.textContent = "";
+  const defOpt = document.createElement("option");
+  defOpt.value = "";
+  defOpt.textContent = fallbackCue ? `— 全局默认 (${fallbackCue}) —` : "— 不触发 / 全局默认 —";
+  sel.appendChild(defOpt);
+
+  let seenCurrent = !currentVal;
+  audioItems.forEach((it) => {
+    if (it.category === "ambient") return;
+    const opt = document.createElement("option");
+    opt.value = it.id;
+    opt.textContent = buildCueOptionLabel(it);
+    if (it.id === currentVal) seenCurrent = true;
+    sel.appendChild(opt);
+  });
+  if (!seenCurrent && currentVal) {
+    const customOpt = document.createElement("option");
+    customOpt.value = currentVal;
+    customOpt.textContent = currentVal;
+    sel.appendChild(customOpt);
+  }
+  sel.value = currentVal || "";
+}
+
+async function saveSoundGroupRecord(key, payload, button) {
+  const origText = button ? button.textContent : "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "保存中...";
+  }
+  try {
+    const res = await fetch(`/api/v1/workbench/sound-groups/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: state.activeProjectId || "",
+        ...payload,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(`保存材质音色组失败：${formatErr(data, res.status)}`);
+      return false;
+    }
+    showToast(`已保存材质音色组「${payload.name || key}」`);
+    await Promise.all([loadAudioCatalog(), hooks.loadCatalog?.()]);
+    return true;
+  } catch (err) {
+    showToast(`保存材质音色组异常：${err.message}`);
+    return false;
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = origText;
+    }
+  }
+}
+
+function renderSoundGroups() {
+  const box = el("audio-groups-list");
+  if (!box) return;
+  box.textContent = "";
+
+  if (!Array.isArray(soundGroups) || soundGroups.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "当前暂无材质音色组，可点击右上角新增。";
+    box.appendChild(empty);
+    return;
+  }
+
+  const actionsMeta = [
+    ["break", "挖掘破碎", "block_break"],
+    ["place", "放置落定", "block_place"],
+    ["step", "行走脚步", "player_footstep"],
+    ["interact", "右键交互", ""],
+  ];
+
+  soundGroups.forEach((g) => {
+    const card = document.createElement("div");
+    card.className = "sound-group-card";
+
+    const head = document.createElement("div");
+    head.className = "sound-group-head";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "audio-cue-title-wrap";
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "sound-group-name-input";
+    nameInput.value = g.name || g.key;
+    nameInput.setAttribute("aria-label", `${g.key} 材质组名称`);
+    const keyCode = document.createElement("code");
+    keyCode.className = "audio-cue-id";
+    keyCode.textContent = g.key;
+    titleWrap.append(nameInput, keyCode);
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary btn-sm";
+    saveBtn.textContent = "保存材质组";
+
+    head.append(titleWrap, saveBtn);
+    card.appendChild(head);
+
+    const grid = document.createElement("div");
+    grid.className = "sound-overrides-grid";
+    const selectsByAction = {};
+
+    actionsMeta.forEach(([actKey, actLabel, fallbackCue]) => {
+      const field = document.createElement("div");
+      field.className = "sound-field";
+
+      const lbl = document.createElement("label");
+      const selId = `sg-${g.key}-${actKey}`;
+      lbl.setAttribute("for", selId);
+      lbl.textContent = actLabel;
+
+      const row = document.createElement("div");
+      row.className = "sound-select-row";
+
+      const sel = document.createElement("select");
+      sel.id = selId;
+      populateGroupActionSelect(sel, g[actKey] || "", fallbackCue);
+      selectsByAction[actKey] = sel;
+
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.className = "btn btn-ghost btn-sm btn-sfx-preview";
+      playBtn.textContent = "▶";
+      playBtn.title = `试听${actLabel}音效`;
+      playBtn.setAttribute("aria-label", `试听 ${g.name || g.key} ${actLabel}音效`);
+      playBtn.addEventListener("click", () => {
+        const chosen = sel.value || fallbackCue;
+        if (!chosen) {
+          showToast("该动作未绑定音效");
+          return;
+        }
+        playAudioCuePreview(chosen);
+      });
+
+      row.append(sel, playBtn);
+      field.append(lbl, row);
+      grid.appendChild(field);
+    });
+
+    saveBtn.addEventListener("click", async () => {
+      await saveSoundGroupRecord(
+        g.key,
+        {
+          name: nameInput.value.trim() || g.key,
+          break: selectsByAction.break.value,
+          place: selectsByAction.place.value,
+          step: selectsByAction.step.value,
+          interact: selectsByAction.interact.value,
+        },
+        saveBtn
+      );
+    });
+
+    card.appendChild(grid);
+    box.appendChild(card);
+  });
+}
+
+export async function ensureAudioCatalogLoaded(force = false) {
+  const pid = state.activeProjectId || "";
+  if (!force && state.audioCatalog.loaded && state.audioCatalog.projectId === pid && state.audioCatalog.items.length > 0) {
+    return state.audioCatalog;
+  }
+  await loadAudioCatalog();
+  return state.audioCatalog;
+}
+
+export async function playAudioCuePreview(cueId) {
+  const id = String(cueId || "").trim();
+  if (!id) {
+    showToast("当前未选择音效");
+    return;
+  }
+  await ensureAudioCatalogLoaded();
+  const item = audioItems.find((it) => it.id === id);
+  if (!item || !item.exists || !item.audio_url) {
+    showToast(`音效 ${id} 尚未生成音频文件，可前往「音效工坊」一键生成`);
+    return;
+  }
+  try {
+    if (previewAudio) {
+      previewAudio.pause();
+      previewAudio.currentTime = 0;
+    }
+    previewAudio = new Audio(item.audio_url);
+    await previewAudio.play();
+  } catch (err) {
+    showToast(`试听播放失败：${err.message}`);
+  }
+}
+
+export async function focusAudioCueInWorkshop(cueId = "") {
+  document.querySelectorAll("dialog[open]").forEach((dlg) => dlg.close());
+  if (audioFilter !== "all") {
+    audioFilter = "all";
+    document.querySelectorAll("#audio-filter-pills .pill").forEach((p) => {
+      p.classList.toggle("active", (p.getAttribute("data-audio-filter") || "all") === "all");
+    });
+  }
+  el("tab-audio")?.click();
+  await ensureAudioCatalogLoaded(true);
+  const id = String(cueId || "").trim();
+  if (id) {
+    const targetCard = Array.from(document.querySelectorAll(".audio-cue-card")).find((c) => c.dataset.cueId === id);
+    if (targetCard) {
+      targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
+      targetCard.classList.add("audio-cue-highlight");
+      setTimeout(() => targetCard.classList.remove("audio-cue-highlight"), 2200);
+      return;
+    }
+  }
+  const drawer = el("audio-groups-drawer");
+  if (drawer) {
+    drawer.open = true;
+    drawer.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
 export async function loadAudioCatalog() {
   const pid = state.activeProjectId || "";
   const mirliUrl = getMirliUrl();
@@ -243,7 +499,15 @@ export async function loadAudioCatalog() {
       return;
     }
     audioItems = Array.isArray(data.items) ? data.items : [];
+    soundGroups = Array.isArray(data.sound_groups) ? data.sound_groups : [];
+    state.audioCatalog = {
+      loaded: true,
+      projectId: pid,
+      items: audioItems,
+      soundGroups,
+    };
     renderAudioStatus(data);
+    renderSoundGroups();
     renderAudioCues();
   } catch (err) {
     showToast(`加载音效清单异常：${err.message}`);
@@ -365,6 +629,39 @@ async function uploadAudioFile(assetId, category, loop, file) {
 
 export function initAudio() {
   hooks.loadAudioCatalog = loadAudioCatalog;
+  hooks.ensureAudioCatalogLoaded = ensureAudioCatalogLoaded;
+  hooks.playAudioCuePreview = playAudioCuePreview;
+  hooks.focusAudioCueInWorkshop = focusAudioCueInWorkshop;
+
+  const newGroupCard = el("audio-new-group-card");
+  el("btn-audio-group-toggle-new")?.addEventListener("click", () => {
+    if (newGroupCard) {
+      newGroupCard.hidden = !newGroupCard.hidden;
+      if (!newGroupCard.hidden) el("audio-group-new-key")?.focus();
+    }
+  });
+  el("btn-audio-group-cancel-new")?.addEventListener("click", () => {
+    if (newGroupCard) newGroupCard.hidden = true;
+  });
+  el("btn-audio-group-create-btn")?.addEventListener("click", async () => {
+    const key = (el("audio-group-new-key")?.value || "").trim();
+    const name = (el("audio-group-new-name")?.value || "").trim() || key;
+    if (!/^[a-z0-9_]+$/.test(key)) {
+      showToast("材质组标识只能包含小写字母、数字和下划线（例如 crystal）");
+      el("audio-group-new-key")?.focus();
+      return;
+    }
+    const ok = await saveSoundGroupRecord(
+      key,
+      { name, break: "block_break", place: "block_place", step: "player_footstep", interact: "" },
+      el("btn-audio-group-create-btn")
+    );
+    if (ok) {
+      if (newGroupCard) newGroupCard.hidden = true;
+      if (el("audio-group-new-key")) el("audio-group-new-key").value = "";
+      if (el("audio-group-new-name")) el("audio-group-new-name").value = "";
+    }
+  });
 
   const mirliInput = el("audio-mirli-url");
   if (mirliInput) {

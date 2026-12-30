@@ -250,6 +250,14 @@ impl ClientWorld {
         self.schedule_dirty_meshes();
     }
 
+    pub fn block_key_at(&self, wx: i32, wy: i32, wz: i32) -> Option<&str> {
+        let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(wx, wy, wz));
+        let key = DimChunkPos::new(self.active_dimension.clone(), cpos);
+        let chunk = self.chunks.get(&key)?;
+        let id = chunk.get(local.x as usize, local.y as usize, local.z as usize);
+        self.registry.block(id).map(|b| b.key.as_str())
+    }
+
     pub fn raycast_voxel(
         &self,
         origin: [f32; 3],

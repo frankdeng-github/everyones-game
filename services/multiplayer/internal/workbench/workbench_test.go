@@ -190,3 +190,131 @@ func TestAudioCatalogUploadAndSSRFGuard(t *testing.T) {
 		t.Fatalf("expected 200 audio/wav stream, got %d (%s)", recStream.Code, recStream.Header().Get("Content-Type"))
 	}
 }
+
+func TestSoundGroupsAndProjectAudioBindings(t *testing.T) {
+	root := t.TempDir()
+	projDir := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "assets", "manifest.json"), []byte(`{"textures":[],"sprites":[],"audio":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "recipes.json"), []byte(`[]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "sound_groups.json"), []byte(`[{"key":"wood","name":"木材","break":"wood_break","place":"wood_place","step":"wood_step"}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "blocks.json"), []byte(`[
+		{"id":0,"key":"air","name":"空气","solid":false,"transparent":true,"hardness":0,"light_emission":0,"textures":{"top":"air","side":"air","bottom":"air"}},
+		{"id":1,"key":"oak_log","name":"橡木原木","solid":true,"transparent":false,"hardness":2,"light_emission":0,"textures":{"top":"oak_log_top","side":"oak_log","bottom":"oak_log_top"},"sound_group":"wood"}
+	]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "items.json"), []byte(`[{"key":"stone_sword","name":"石剑","kind":"weapon","max_stack":1,"attack_damage":12}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "entities.json"), []byte(`[{"key":"stone_golem","name":"巨石傀儡","category":"monster","faction":"hostile","sprite":"stone_golem","ai_profile":"chase_melee","max_hp":80,"move_speed":2,"width":1,"height":2}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(root, t.TempDir(), nil, nil)
+	svc.SetRepoModeEnabled(false) // Project Sandbox Mode
+	svc.SetProjectResolver(func(id string) (string, bool) {
+		if id == "demo" {
+			return projDir, true
+		}
+		return "", false
+	})
+	mux := http.NewServeMux()
+	svc.RegisterRoutes(mux)
+
+	// 1. Create custom sound group in project sandbox mode
+	sgBody := `{"project_id":"demo","name":"水晶","break":"beacon_chime","place":"beacon_chime","step":"stone_step"}`
+	reqSG := httptest.NewRequest(http.MethodPut, "/api/v1/workbench/sound-groups/crystal", bytes.NewBufferString(sgBody))
+	reqSG.RemoteAddr = "127.0.0.1:54321"
+	reqSG.Header.Set("Content-Type", "application/json")
+	recSG := httptest.NewRecorder()
+	mux.ServeHTTP(recSG, reqSG)
+	if recSG.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PUT sound-groups/crystal, got %d: %s", recSG.Code, recSG.Body.String())
+	}
+
+	// 2. Bind block, item, and entity sounds in project sandbox mode
+	for _, payload := range []string{
+		`{"project_id":"demo","target_kind":"block","key":"oak_log","sound_group":"crystal","sounds":{"interact":"smelter_open"}}`,
+		`{"project_id":"demo","target_kind":"item","key":"stone_sword","sounds":{"hit":"sword_stone_hit"}}`,
+		`{"project_id":"demo","target_kind":"entity","key":"stone_golem","sounds":{"hurt":"golem_hurt"}}`,
+	} {
+		reqBind := httptest.NewRequest(http.MethodPut, "/api/v1/workbench/audio/bindings", bytes.NewBufferString(payload))
+		reqBind.RemoteAddr = "127.0.0.1:54321"
+		reqBind.Header.Set("Content-Type", "application/json")
+		recBind := httptest.NewRecorder()
+		mux.ServeHTTP(recBind, reqBind)
+		if recBind.Code != http.StatusOK {
+			t.Fatalf("expected 200 on PUT audio/bindings (%s), got %d: %s", payload, recBind.Code, recBind.Body.String())
+		}
+	}
+
+	// 3. Verify GET /api/v1/workbench/catalog?project_id=demo merges sound_groups and overlays
+	reqWbCat := httptest.NewRequest(http.MethodGet, "/api/v1/workbench/catalog?project_id=demo", nil)
+	reqWbCat.RemoteAddr = "127.0.0.1:54321"
+	recWbCat := httptest.NewRecorder()
+	mux.ServeHTTP(recWbCat, reqWbCat)
+	if recWbCat.Code != http.StatusOK {
+		t.Fatalf("expected 200 on workbench catalog, got %d: %s", recWbCat.Code, recWbCat.Body.String())
+	}
+	var wbCat struct {
+		SoundGroups []map[string]any `json:"sound_groups"`
+		Blocks      []workbenchBlock `json:"blocks"`
+	}
+	if err := json.Unmarshal(recWbCat.Body.Bytes(), &wbCat); err != nil {
+		t.Fatal(err)
+	}
+	if len(wbCat.SoundGroups) != 2 {
+		t.Fatalf("expected 2 merged sound_groups (wood + crystal), got %d", len(wbCat.SoundGroups))
+	}
+	var foundOak bool
+	for _, b := range wbCat.Blocks {
+		if b.Key == "oak_log" {
+			foundOak = true
+			if b.SoundGroup != "crystal" || b.Sounds["interact"] != "smelter_open" {
+				t.Fatalf("unexpected oak_log overlay: group=%q sounds=%v", b.SoundGroup, b.Sounds)
+			}
+		}
+	}
+	if !foundOak {
+		t.Fatal("oak_log not found in merged catalog")
+	}
+
+	// 4. Verify GET /api/v1/workbench/audio/catalog?project_id=demo computes reverse bound_to references
+	reqAudCat := httptest.NewRequest(http.MethodGet, "/api/v1/workbench/audio/catalog?project_id=demo", nil)
+	reqAudCat.RemoteAddr = "127.0.0.1:54321"
+	recAudCat := httptest.NewRecorder()
+	mux.ServeHTTP(recAudCat, reqAudCat)
+	if recAudCat.Code != http.StatusOK {
+		t.Fatalf("expected 200 on audio catalog, got %d: %s", recAudCat.Code, recAudCat.Body.String())
+	}
+	var audCat struct {
+		Items []struct {
+			ID      string   `json:"id"`
+			BoundTo []string `json:"bound_to"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(recAudCat.Body.Bytes(), &audCat); err != nil {
+		t.Fatal(err)
+	}
+	boundByCue := map[string][]string{}
+	for _, it := range audCat.Items {
+		boundByCue[it.ID] = it.BoundTo
+	}
+	if len(boundByCue["smelter_open"]) == 0 || len(boundByCue["sword_stone_hit"]) == 0 || len(boundByCue["golem_hurt"]) == 0 || len(boundByCue["beacon_chime"]) == 0 {
+		t.Fatalf("expected reverse bound_to entries for smelter_open, sword_stone_hit, golem_hurt, beacon_chime; got smelter=%v sword=%v golem=%v beacon=%v",
+			boundByCue["smelter_open"], boundByCue["sword_stone_hit"], boundByCue["golem_hurt"], boundByCue["beacon_chime"])
+	}
+}

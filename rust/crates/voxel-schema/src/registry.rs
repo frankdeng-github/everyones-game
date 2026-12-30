@@ -7,8 +7,8 @@ use crate::pack::DataPackLoader;
 use crate::resource_id::ResourceId;
 use crate::tags::{resolve_kind, TagKind, TagRegistry};
 use crate::types::{
-    BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, RecipeIngredient, StructureDef,
-    WorldPresetDef,
+    BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, RecipeIngredient, SoundGroupDef,
+    StructureDef, WorldPresetDef,
 };
 
 #[derive(Debug, Error)]
@@ -67,6 +67,10 @@ pub struct GameDataRegistry {
     pub structure_by_key: HashMap<String, usize>,
     pub maps: Vec<WorldPresetDef>,
     pub map_by_key: HashMap<String, usize>,
+    pub sound_groups: Vec<SoundGroupDef>,
+    pub sound_group_by_key: HashMap<String, usize>,
+    pub sound_group_ids: Vec<ResourceId>,
+    pub sound_group_by_rid: HashMap<ResourceId, usize>,
     pub active_map: String,
     pub tags: TagRegistry,
     pub texture_layers: Vec<String>,
@@ -91,12 +95,28 @@ impl GameDataRegistry {
         entities: Vec<EntityDef>,
         structures: Vec<StructureDef>,
         maps: Vec<WorldPresetDef>,
+        sound_groups: Vec<SoundGroupDef>,
         active_map: String,
         raw_block_tags: HashMap<ResourceId, Vec<String>>,
         raw_item_tags: HashMap<ResourceId, Vec<String>>,
         raw_biome_tags: HashMap<ResourceId, Vec<String>>,
         raw_entity_tags: HashMap<ResourceId, Vec<String>>,
     ) -> Result<Self, DataError> {
+        let mut sound_group_by_key = HashMap::with_capacity(sound_groups.len());
+        let mut sound_group_ids = Vec::with_capacity(sound_groups.len());
+        let mut sound_group_by_rid = HashMap::with_capacity(sound_groups.len());
+        for (idx, sg) in sound_groups.iter().enumerate() {
+            let rid = sg.resource_id()?;
+            if sound_group_by_rid.insert(rid.clone(), idx).is_some() {
+                return Err(DataError::DuplicateKey {
+                    kind: "sound_groups",
+                    key: rid.to_string(),
+                });
+            }
+            sound_group_by_key.insert(sg.key.clone(), idx);
+            sound_group_by_key.insert(rid.short_key().to_string(), idx);
+            sound_group_ids.push(rid);
+        }
         let mut block_by_key = HashMap::with_capacity(blocks.len());
         let mut block_ids = Vec::with_capacity(blocks.len());
         let mut block_by_rid = HashMap::with_capacity(blocks.len());
@@ -165,6 +185,22 @@ impl GameDataRegistry {
                         from: format!("block:{}", b.key),
                         target: format!("item:{drop}"),
                     });
+                }
+            }
+            if !sound_groups.is_empty() {
+                if let Some(sg) = b
+                    .sound_group
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let sg_rid = ResourceId::parse(sg)?;
+                    if !sound_group_by_rid.contains_key(&sg_rid) {
+                        return Err(DataError::MissingReference {
+                            from: format!("block:{}", b.key),
+                            target: format!("sound_group:{sg}"),
+                        });
+                    }
                 }
             }
         }
@@ -447,6 +483,10 @@ impl GameDataRegistry {
             structure_by_key,
             maps,
             map_by_key,
+            sound_groups,
+            sound_group_by_key,
+            sound_group_ids,
+            sound_group_by_rid,
             active_map,
             tags,
             texture_layers,
@@ -527,6 +567,16 @@ impl GameDataRegistry {
 
     pub fn map_by_id(&self, key: &str) -> Option<&WorldPresetDef> {
         self.map_by_key.get(key).and_then(|&idx| self.maps.get(idx))
+    }
+
+    pub fn sound_group_by_id(&self, key: &str) -> Option<&SoundGroupDef> {
+        if let Some(&idx) = self.sound_group_by_key.get(key) {
+            return self.sound_groups.get(idx);
+        }
+        ResourceId::parse(key)
+            .ok()
+            .and_then(|rid| self.sound_group_by_rid.get(&rid).copied())
+            .and_then(|idx| self.sound_groups.get(idx))
     }
 
     pub fn active_map_preset(&self) -> Option<&WorldPresetDef> {

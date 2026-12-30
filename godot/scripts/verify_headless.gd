@@ -226,6 +226,27 @@ func _init() -> void:
 	audio_mgr.set_master_volume(1.0)
 	audio_mgr.set_sfx_volume(1.0)
 	audio_mgr.set_ambient_volume(1.0)
+
+	# 3-tier sound binding resolution assertions (override -> material sound_group -> global fallback)
+	var oak_break_cue: String = audio_mgr.resolve_block_cue("oak_log", "break")
+	var beacon_place_cue: String = audio_mgr.resolve_block_cue("camp_beacon", "place")
+	var fallback_break_cue: String = audio_mgr.resolve_block_cue("nonexistent_block", "break")
+	var sword_hit_cue: String = audio_mgr.resolve_item_cue("stone_sword", "hit")
+	var planks_place_cue: String = audio_mgr.resolve_item_cue("planks", "place")
+	var golem_hurt_cue: String = audio_mgr.resolve_entity_cue("stone_golem", "hurt")
+	if oak_break_cue != "wood_break" or beacon_place_cue != "beacon_chime" or fallback_break_cue != "block_break" or sword_hit_cue != "sword_stone_hit" or planks_place_cue != "wood_place" or golem_hurt_cue != "golem_hurt":
+		printerr("[HEADLESS_VERIFY] FAIL: 3-tier audio resolution mismatch oak=%s beacon=%s fallback=%s sword=%s planks=%s golem=%s" % [
+			oak_break_cue, beacon_place_cue, fallback_break_cue, sword_hit_cue, planks_place_cue, golem_hurt_cue
+		])
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if not audio_mgr.play_block_sfx("oak_log", "break") or not audio_mgr.play_item_sfx("stone_sword", "hit") or not audio_mgr.play_entity_sfx("stone_golem", "hurt"):
+		printerr("[HEADLESS_VERIFY] FAIL: play_block_sfx / play_item_sfx / play_entity_sfx returned false")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
 	var hud_initial := root_node.get_node_or_null("HudLayer")
 	if hud_initial != null and hud_initial.has_method("open_menu") and hud_initial.has_method("close_all_modals"):
 		hud_initial.open_menu()
@@ -274,6 +295,11 @@ func _init() -> void:
 	var hit: Dictionary = world_node.raycast_voxel(8.5, 40.0, 8.5, 0.0, -1.0, 0.0, 60.0)
 	if not hit.get("hit", false):
 		printerr("[HEADLESS_VERIFY] FAIL: raycast_voxel did not hit solid ground")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if str(hit.get("block_key", "")).is_empty() or not world_node.has_method("get_block_key_at") or str(world_node.get_block_key_at(int(hit.get("x", 8)), int(hit.get("y", 16)), int(hit.get("z", 8)))).is_empty():
+		printerr("[HEADLESS_VERIFY] FAIL: raycast_voxel.block_key or get_block_key_at missing: %s" % str(hit))
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
