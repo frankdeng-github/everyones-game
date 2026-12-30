@@ -97,6 +97,7 @@ export const hooks = {
   renderEntities: () => {},
   selectEntity3D: () => {},
   renderSelectedEntity3D: async () => {},
+  refresh3DStatus: async () => {},
   setEntity3DVisible: () => {},
   loadArtGaps: async () => {},
   loadAudioCatalog: async () => {},
@@ -113,6 +114,21 @@ export const hooks = {
 };
 
 export const el = (id) => document.getElementById(id);
+
+export function getActiveProjectId() {
+  return state.activeProjectId || state.projects?.[0]?.id || "";
+}
+
+export function withProjectQuery(path, extraParams = {}) {
+  const q = new URLSearchParams();
+  const pid = getActiveProjectId();
+  if (pid && pid !== "__repo__") q.set("project_id", pid);
+  Object.entries(extraParams || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+  });
+  const qs = q.toString();
+  return qs ? `${path}${path.includes("?") ? "&" : "?"}${qs}` : path;
+}
 
 export function formatApiError(data, fallback = "") {
   if (!data) return String(fallback || "");

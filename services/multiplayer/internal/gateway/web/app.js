@@ -165,13 +165,18 @@ async function loadProjects() {
   state.audioCatalog.loaded = false;
   hooks.onActiveProjectChanged?.();
   await loadCatalog();
+  await hooks.refresh3DStatus?.();
   hooks.renderSelectedEntity3D?.();
   sel.addEventListener("change", async () => {
     state.activeProjectId = sel.value || "";
     state.audioCatalog.loaded = false;
     hooks.onActiveProjectChanged?.();
     await loadCatalog();
+    await hooks.refresh3DStatus?.();
     await hooks.renderSelectedEntity3D?.();
+    if (el("tab-art")?.getAttribute("aria-selected") === "true") {
+      await loadArtGaps();
+    }
     if (el("tab-audio")?.getAttribute("aria-selected") === "true") {
       await loadAudioCatalog();
     }

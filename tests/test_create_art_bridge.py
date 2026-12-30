@@ -664,3 +664,115 @@ def test_generate_single_records_token_usage_in_return_and_ledger(
     last_entry = json.loads(ledger_lines[-1])
     assert last_entry["usage"] == {"prompt_tokens": 120, "completion_tokens": 45, "total_tokens": 165}
     assert last_entry["finish_reason"] == "STOP"
+
+
+def test_project_extends_base_pack_merges_and_isolates_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    proj = tmp_path / "overlay_project"
+    (proj / "blocks").mkdir(parents=True)
+    (proj / "project.json").write_text(
+        json.dumps({"schema_version": 3, "id": "overlay_demo", "name": "Overlay Demo", "extends_base_pack": True}),
+        encoding="utf-8",
+    )
+    (proj / "blocks" / "smelter.json").write_text(
+        json.dumps({"key": "overlay_demo:smelter", "name": "Smelter", "textures": {"top": "smelter_top"}}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+
+    rc = create_art_bridge.main(["scan", "--root", str(repo), "--project", str(proj)])
+    assert rc == 0
+    scan_out = json.loads(capsys.readouterr().out)
+    by_id = {item["id"]: item for item in scan_out["items"]}
+    assert "smelter_top" in by_id
+    assert "concept_hero" in by_id
+    assert "dirt" in by_id
+    assert by_id["dirt"]["scope"] == "base"
+    assert by_id["smelter_top"]["scope"] == "missing"
+
+    repo_concept = repo / "assets" / "concepts" / "entities" / "hero.png"
+    repo_concept_before = repo_concept.read_bytes() if repo_concept.is_file() else None
+
+    state = _MockCreateArtState()
+    state.jobs.append({
+        "id": "job-concept",
+        "tasks": [
+            {
+                "id": "task-concept-hero",
+                "source": {"kind": "generic", "externalKey": "concept_hero", "filenameStem": "concept_hero"},
+                "status": "completed",
+                "selectedVersion": 1,
+                "approvedAt": "2026-12-30T12:00:00.000Z",
+                "candidates": [{"version": 1, "mimeType": "image/png"}],
+            }
+        ],
+    })
+    server, url = _start_mock_server(state)
+    try:
+        rc_enq = create_art_bridge.main([
+            "enqueue",
+            "--root",
+            str(repo),
+            "--project",
+            str(proj),
+            "--create-art-url",
+            url,
+            "--asset-ids",
+            "concept_hero",
+            "--prompt",
+            "custom project hero prompt",
+        ])
+        assert rc_enq == 0
+        enq_out = json.loads(capsys.readouterr().out)
+        assert enq_out["ok"] is True
+        assert enq_out["assets"] == ["concept_hero"]
+        assert (proj / "outputs" / "art-raw" / "bridge-state.json").is_file()
+        assert not (repo / "outputs" / "art-raw" / "bridge-state.json").exists()
+
+        rc_sync = create_art_bridge.main([
+            "sync",
+            "--root",
+            str(repo),
+            "--project",
+            str(proj),
+            "--create-art-url",
+            url,
+            "--allow-unapproved",
+        ])
+        assert rc_sync == 0
+        sync_out = json.loads(capsys.readouterr().out)
+        assert "concept_hero" in sync_out["synced"]
+    finally:
+        server.shutdown()
+
+    assert (proj / "assets" / "concepts" / "entities" / "hero.png").is_file()
+    if repo_concept_before is None:
+        assert not repo_concept.exists()
+    else:
+        assert repo_concept.read_bytes() == repo_concept_before
+
+    rc_rescan = create_art_bridge.main(["scan", "--root", str(repo), "--project", str(proj)])
+    assert rc_rescan == 0
+    rescan_by_id = {item["id"]: item for item in json.loads(capsys.readouterr().out)["items"]}
+    assert rescan_by_id["concept_hero"]["scope"] == "project"
+    assert rescan_by_id["concept_hero"]["status"] == "ready"
+
+    raw_png = tmp_path / "dirt_upload.png"
+    raw_png.write_bytes(_make_png_bytes((32, 32)))
+    rc_imp = create_art_bridge.main([
+        "import-texture",
+        "--root",
+        str(repo),
+        "--project",
+        str(proj),
+        "--name",
+        "dirt",
+        "--input",
+        str(raw_png),
+    ])
+    assert rc_imp == 0
+    assert (proj / "assets" / "textures" / "blocks" / "dirt.png").is_file()
+    assert not (repo / "outputs" / "art-raw" / "dirt_import.png").exists()

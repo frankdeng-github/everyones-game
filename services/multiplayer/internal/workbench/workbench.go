@@ -218,25 +218,64 @@ func isLoopbackRequest(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func (s *Service) handleBlockAsset(w http.ResponseWriter, r *http.Request) {
+func (s *Service) resolveRequestTargetRoot(w http.ResponseWriter, r *http.Request, bodyProjectID string, mutating bool) (string, bool, bool) {
+	pid := strings.TrimSpace(bodyProjectID)
+	if pid == "" {
+		pid = strings.TrimSpace(r.URL.Query().Get("project_id"))
+	}
+	return s.resolvePromptTargetRoot(w, r, pid, mutating)
+}
+
+func (s *Service) serveOverlayAsset(w http.ResponseWriter, r *http.Request, relParts []string, contentType string) {
 	if !s.requireWorkbenchLocal(w, r, false) {
 		return
 	}
-	name := r.PathValue("file")
-	if !validBlockAssetRe.MatchString(name) {
-		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid block texture filename")
-		return
+	var candidates []string
+	pid := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	if pid != "" && pid != "__repo__" {
+		if s.projectResolver == nil {
+			http.NotFound(w, r)
+			return
+		}
+		projPath, ok := s.projectResolver(pid)
+		if !ok || strings.TrimSpace(projPath) == "" {
+			http.NotFound(w, r)
+			return
+		}
+		parts := append([]string{projPath}, relParts...)
+		candidates = append(candidates, filepath.Join(parts...))
 	}
-	target := filepath.Join(s.root, "assets", "textures", "blocks", name)
-	data, err := os.ReadFile(target)
+	baseParts := append([]string{s.root}, relParts...)
+	candidates = append(candidates, filepath.Join(baseParts...))
+
+	var data []byte
+	var err error
+	for _, target := range candidates {
+		data, err = os.ReadFile(target)
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+func (s *Service) handleBlockAsset(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("file")
+	if !validBlockAssetRe.MatchString(name) {
+		if !s.requireWorkbenchLocal(w, r, false) {
+			return
+		}
+		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid block texture filename")
+		return
+	}
+	s.serveOverlayAsset(w, r, []string{"assets", "textures", "blocks", name}, "image/png")
 }
 
 func (s *Service) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
@@ -277,8 +316,10 @@ func (s *Service) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 	structures := readOptionalJSONDir(filepath.Join(s.root, "data", "structures"))
 
 	pid := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	resolvedProjPath := ""
 	if pid != "" && pid != "__repo__" && s.projectResolver != nil {
 		if projPath, ok := s.projectResolver(pid); ok && strings.TrimSpace(projPath) != "" {
+			resolvedProjPath = projPath
 			blocks = mergeProjectBlocksOverlay(blocks, projPath)
 			items = mergeProjectRecordsOverlay(items, projPath, "items")
 			entities = mergeProjectRecordsOverlay(entities, projPath, "entities")
@@ -286,10 +327,10 @@ func (s *Service) handleGetCatalog(w http.ResponseWriter, r *http.Request) {
 			soundGroups = s.loadMergedSoundGroups(projPath)
 		}
 	}
-	sprites := s.readManifestArray("sprites")
-	icons := s.readManifestArray("icons")
-	models := s.readManifestArray("models")
-	concepts := s.readManifestArray("concepts")
+	sprites := s.readMergedManifestArray(resolvedProjPath, "sprites")
+	icons := s.readMergedManifestArray(resolvedProjPath, "icons")
+	models := s.readMergedManifestArray(resolvedProjPath, "models")
+	concepts := s.readMergedManifestArray(resolvedProjPath, "concepts")
 	_, blenderErr := exec.LookPath("blender")
 	artSummary := map[string]any{
 		"sprites_count":  len(sprites),
@@ -373,7 +414,7 @@ func (s *Service) handlePutBlocks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handlePostBlockTexture(w http.ResponseWriter, r *http.Request) {
-	if !s.requireRepoWrite(w, r) {
+	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
 	name := strings.TrimSpace(r.PathValue("name"))
@@ -391,11 +432,13 @@ func (s *Service) handlePostBlockTexture(w http.ResponseWriter, r *http.Request)
 	}
 
 	var rawImg []byte
+	var bodyProjectID string
 	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 	if strings.HasPrefix(ct, "image/") || strings.HasPrefix(ct, "application/octet-stream") {
 		rawImg = body
 	} else {
 		var payload struct {
+			ProjectID   string `json:"project_id"`
 			ImageBase64 string `json:"image_base64"`
 			PNGBase64   string `json:"png_base64"`
 		}
@@ -403,6 +446,7 @@ func (s *Service) handlePostBlockTexture(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusBadRequest, "invalid_texture_payload", "expected image/* body or JSON {image_base64}")
 			return
 		}
+		bodyProjectID = payload.ProjectID
 		b64 := strings.TrimSpace(payload.ImageBase64)
 		if b64 == "" {
 			b64 = strings.TrimSpace(payload.PNGBase64)
@@ -419,6 +463,10 @@ func (s *Service) handlePostBlockTexture(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusBadRequest, "invalid_base64", err.Error())
 			return
 		}
+	}
+	targetRoot, isRepo, ok := s.resolveRequestTargetRoot(w, r, bodyProjectID, true)
+	if !ok {
+		return
 	}
 	if len(rawImg) == 0 {
 		writeError(w, http.StatusBadRequest, "invalid_texture_payload", "empty texture payload")
@@ -443,7 +491,12 @@ func (s *Service) handlePostBlockTexture(w http.ResponseWriter, r *http.Request)
 		_ = tmpFile.Close()
 		defer os.Remove(tmpName)
 
-		s.runCreateArtBridge(w, r, "import-texture", "--root", s.root, "--name", name, "--input", tmpName)
+		args := []string{"import-texture", "--root", s.root}
+		if !isRepo {
+			args = append(args, "--project", targetRoot)
+		}
+		args = append(args, "--name", name, "--input", tmpName)
+		s.runCreateArtBridge(w, r, args...)
 		return
 	}
 
@@ -453,12 +506,12 @@ func (s *Service) handlePostBlockTexture(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	relPath := "assets/textures/blocks/" + name + ".png"
-	absPath := filepath.Join(s.root, relPath)
+	absPath := filepath.Join(targetRoot, relPath)
 	if err := writeAtomicBytes(absPath, rawImg); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_texture_failed", err.Error())
 		return
 	}
-	if err := s.upsertManifestSectionEntry("textures", name, map[string]any{
+	if err := s.upsertManifestSectionEntryAt(targetRoot, "textures", name, map[string]any{
 		"name":   name,
 		"path":   relPath,
 		"size":   []int{cfg.Width, cfg.Height},
@@ -689,7 +742,11 @@ func (s *Service) readActiveMap() string {
 }
 
 func (s *Service) readManifestArray(field string) []any {
-	raw, err := os.ReadFile(filepath.Join(s.root, "assets", "manifest.json"))
+	return readManifestArrayAt(s.root, field)
+}
+
+func readManifestArrayAt(root, field string) []any {
+	raw, err := os.ReadFile(filepath.Join(root, "assets", "manifest.json"))
 	if err != nil {
 		return []any{}
 	}
@@ -702,6 +759,40 @@ func (s *Service) readManifestArray(field string) []any {
 		return []any{}
 	}
 	return arr
+}
+
+func (s *Service) readMergedManifestArray(projPath, field string) []any {
+	base := readManifestArrayAt(s.root, field)
+	if strings.TrimSpace(projPath) == "" {
+		return base
+	}
+	overlay := readManifestArrayAt(projPath, field)
+	if len(overlay) == 0 {
+		return base
+	}
+	out := make([]any, 0, len(base)+len(overlay))
+	idxByName := make(map[string]int, len(base)+len(overlay))
+	for _, item := range base {
+		if m, ok := item.(map[string]any); ok {
+			if name := strings.TrimSpace(anyString(m["name"])); name != "" {
+				idxByName[name] = len(out)
+			}
+		}
+		out = append(out, item)
+	}
+	for _, item := range overlay {
+		if m, ok := item.(map[string]any); ok {
+			if name := strings.TrimSpace(anyString(m["name"])); name != "" {
+				if idx, exists := idxByName[name]; exists {
+					out[idx] = item
+					continue
+				}
+				idxByName[name] = len(out)
+			}
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func probeCreateArt() map[string]any {
@@ -1014,24 +1105,15 @@ func (s *Service) handleDeleteStructure(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Service) handleSpriteAsset(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, false) {
-		return
-	}
 	name := r.PathValue("file")
 	if !validBlockAssetRe.MatchString(name) {
+		if !s.requireWorkbenchLocal(w, r, false) {
+			return
+		}
 		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid sprite filename")
 		return
 	}
-	target := filepath.Join(s.root, "assets", "sprites", name)
-	data, err := os.ReadFile(target)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	s.serveOverlayAsset(w, r, []string{"assets", "sprites", name}, "image/png")
 }
 
 func isPow2(n int) bool {
@@ -1046,7 +1128,7 @@ func isValidSpriteDimensions(w, h int) bool {
 }
 
 func (s *Service) handlePostSprite(w http.ResponseWriter, r *http.Request) {
-	if !s.requireRepoWrite(w, r) {
+	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
 	name := r.PathValue("name")
@@ -1064,17 +1146,20 @@ func (s *Service) handlePostSprite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var rawPNG []byte
+	var bodyProjectID string
 	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 	if strings.HasPrefix(ct, "image/png") {
 		rawPNG = body
 	} else {
 		var payload struct {
+			ProjectID string `json:"project_id"`
 			PNGBase64 string `json:"png_base64"`
 		}
 		if err := json.Unmarshal(body, &payload); err != nil || strings.TrimSpace(payload.PNGBase64) == "" {
 			writeError(w, http.StatusBadRequest, "invalid_sprite_payload", "expected image/png body or JSON {png_base64}")
 			return
 		}
+		bodyProjectID = payload.ProjectID
 		b64 := strings.TrimSpace(payload.PNGBase64)
 		if idx := strings.Index(b64, ","); idx != -1 && strings.HasPrefix(b64[:idx], "data:image/png;base64") {
 			b64 = b64[idx+1:]
@@ -1085,6 +1170,11 @@ func (s *Service) handlePostSprite(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rawPNG = decoded
+	}
+
+	targetRoot, _, ok := s.resolveRequestTargetRoot(w, r, bodyProjectID, true)
+	if !ok {
+		return
 	}
 
 	cfg, err := png.DecodeConfig(bytes.NewReader(rawPNG))
@@ -1098,13 +1188,13 @@ func (s *Service) handlePostSprite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	spriteRelPath := "assets/sprites/" + name + ".png"
-	spriteAbsPath := filepath.Join(s.root, spriteRelPath)
+	spriteAbsPath := filepath.Join(targetRoot, spriteRelPath)
 	if err := writeAtomicBytes(spriteAbsPath, rawPNG); err != nil {
 		writeError(w, http.StatusInternalServerError, "write_sprite_failed", err.Error())
 		return
 	}
 
-	if err := s.upsertManifestSprite(name, spriteRelPath, cfg.Width, cfg.Height); err != nil {
+	if err := s.upsertManifestSpriteAt(targetRoot, name, spriteRelPath, cfg.Width, cfg.Height); err != nil {
 		writeError(w, http.StatusInternalServerError, "update_manifest_failed", err.Error())
 		return
 	}
@@ -1118,24 +1208,15 @@ func (s *Service) handlePostSprite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleItemIconAsset(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, false) {
-		return
-	}
 	name := r.PathValue("file")
 	if !validBlockAssetRe.MatchString(name) {
+		if !s.requireWorkbenchLocal(w, r, false) {
+			return
+		}
 		writeError(w, http.StatusBadRequest, "bad_asset_name", "invalid icon filename")
 		return
 	}
-	target := filepath.Join(s.root, "assets", "icons", "items", name)
-	data, err := os.ReadFile(target)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	s.serveOverlayAsset(w, r, []string{"assets", "icons", "items", name}, "image/png")
 }
 
 func (s *Service) runCreateArtBridge(w http.ResponseWriter, r *http.Request, args ...string) {
@@ -1183,18 +1264,24 @@ func (s *Service) runCreateArtBridgeWithTimeout(w http.ResponseWriter, r *http.R
 }
 
 func (s *Service) handleArtGaps(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, false) {
+	targetRoot, isRepo, ok := s.resolveRequestTargetRoot(w, r, "", false)
+	if !ok {
 		return
 	}
-	s.runCreateArtBridge(w, r, "scan", "--root", s.root)
+	args := []string{"scan", "--root", s.root}
+	if !isRepo {
+		args = append(args, "--project", targetRoot)
+	}
+	s.runCreateArtBridge(w, r, args...)
 }
 
 func (s *Service) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
-	if !s.requireRepoWrite(w, r) {
+	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
 	var req struct {
-		Items []struct {
+		ProjectID string `json:"project_id"`
+		Items     []struct {
 			Key    string `json:"key"`
 			ID     string `json:"id"`
 			Prompt string `json:"prompt"`
@@ -1215,6 +1302,10 @@ func (s *Service) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	targetRoot, isRepo, ok := s.resolveRequestTargetRoot(w, r, req.ProjectID, true)
+	if !ok {
+		return
 	}
 	var keys []string
 	seen := make(map[string]struct{})
@@ -1243,6 +1334,9 @@ func (s *Service) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	args := []string{"enqueue", "--root", s.root}
+	if !isRepo {
+		args = append(args, "--project", targetRoot)
+	}
 	if len(keys) > 0 {
 		args = append(args, "--asset-ids", strings.Join(keys, ","))
 	}
@@ -1261,10 +1355,11 @@ func (s *Service) handleArtEnqueue(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleArtSync(w http.ResponseWriter, r *http.Request) {
-	if !s.requireRepoWrite(w, r) {
+	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
 	var req struct {
+		ProjectID       string `json:"project_id"`
 		JobID           string `json:"job_id"`
 		AllowUnapproved bool   `json:"allow_unapproved"`
 	}
@@ -1281,7 +1376,14 @@ func (s *Service) handleArtSync(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	targetRoot, isRepo, ok := s.resolveRequestTargetRoot(w, r, req.ProjectID, true)
+	if !ok {
+		return
+	}
 	args := []string{"sync", "--root", s.root}
+	if !isRepo {
+		args = append(args, "--project", targetRoot)
+	}
 	if jobID := strings.TrimSpace(req.JobID); jobID != "" {
 		args = append(args, "--job-id", jobID)
 	}
@@ -1292,11 +1394,12 @@ func (s *Service) handleArtSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
-	if !s.requireRepoWrite(w, r) {
+	if !s.requireWorkbenchLocal(w, r, true) {
 		return
 	}
 	var req struct {
-		Item *struct {
+		ProjectID string `json:"project_id"`
+		Item      *struct {
 			Key    string `json:"key"`
 			ID     string `json:"id"`
 			Prompt string `json:"prompt"`
@@ -1318,6 +1421,10 @@ func (s *Service) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	targetRoot, isRepo, ok := s.resolveRequestTargetRoot(w, r, req.ProjectID, true)
+	if !ok {
+		return
+	}
 	key := strings.TrimSpace(req.AssetID)
 	prompt := strings.TrimSpace(req.Prompt)
 	if req.Item != nil {
@@ -1335,7 +1442,11 @@ func (s *Service) handleArtGenerate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "missing asset_id or item.key")
 		return
 	}
-	args := []string{"generate", "--root", s.root, "--asset-id", key}
+	args := []string{"generate", "--root", s.root}
+	if !isRepo {
+		args = append(args, "--project", targetRoot)
+	}
+	args = append(args, "--asset-id", key)
 	if prompt != "" {
 		args = append(args, "--prompt", prompt)
 	}
@@ -1358,7 +1469,20 @@ func (s *Service) handleGodotStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGodotReimport(w http.ResponseWriter, r *http.Request) {
-	if !s.requireRepoWrite(w, r) {
+	if !s.requireWorkbenchLocal(w, r, true) {
+		return
+	}
+	var req struct {
+		ProjectID string `json:"project_id"`
+	}
+	if r.Body != nil {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 16*1024))
+		if len(bytes.TrimSpace(body)) > 0 {
+			_ = json.Unmarshal(body, &req)
+		}
+	}
+	_, isRepo, ok := s.resolveRequestTargetRoot(w, r, req.ProjectID, true)
+	if !ok {
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
@@ -1383,6 +1507,15 @@ func (s *Service) handleGodotReimport(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}
+
+	if !isRepo {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"mode":   "project_overlay",
+			"status": "overlay_loaded_at_runtime",
+		})
+		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
@@ -1420,7 +1553,11 @@ type manifestSpriteEntry struct {
 }
 
 func (s *Service) upsertManifestSprite(name, relPath string, w, h int) error {
-	manifestPath := filepath.Join(s.root, "assets", "manifest.json")
+	return s.upsertManifestSpriteAt(s.root, name, relPath, w, h)
+}
+
+func (s *Service) upsertManifestSpriteAt(targetRoot, name, relPath string, w, h int) error {
+	manifestPath := filepath.Join(targetRoot, "assets", "manifest.json")
 	manifest := map[string]any{
 		"textures": []any{},
 		"sprites":  []manifestSpriteEntry{},

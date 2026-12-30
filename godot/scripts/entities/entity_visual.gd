@@ -47,15 +47,22 @@ func _ready() -> void:
 	add_child(_label)
 
 static func _get_cached_texture(sprite_key: String, category: String) -> Texture2D:
-	var cache_key := sprite_key if not sprite_key.is_empty() else ("_fallback_" + category)
+	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
+	var base_key := sprite_key if not sprite_key.is_empty() else ("_fallback_" + category)
+	var cache_key := env_proj + "|" + base_key
 	if _texture_cache.has(cache_key):
 		return _texture_cache[cache_key]
 
 	var img: Image = null
 	if not sprite_key.is_empty():
-		var tex_path := ProjectSettings.globalize_path("res://../assets/sprites/%s.png" % sprite_key)
-		if FileAccess.file_exists(tex_path):
-			img = Image.load_from_file(tex_path)
+		if not env_proj.is_empty():
+			var proj_tex := env_proj.path_join("assets/sprites/%s.png" % sprite_key)
+			if FileAccess.file_exists(proj_tex):
+				img = Image.load_from_file(proj_tex)
+		if img == null:
+			var tex_path := ProjectSettings.globalize_path("res://../assets/sprites/%s.png" % sprite_key)
+			if FileAccess.file_exists(tex_path):
+				img = Image.load_from_file(tex_path)
 
 	if img == null:
 		img = Image.create(16, 24, false, Image.FORMAT_RGBA8)

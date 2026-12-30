@@ -29,39 +29,135 @@ from tools.assets.phase_c_contracts import DEFAULT_PRESERVE_RIG, PRESERVE_RIG_MO
 _SLUG_RE = re.compile(r"^[a-z0-9_]+$")
 
 
-def _load_entities(root: Path) -> list[dict[str, Any]]:
+def _short_key(raw: Any) -> str:
+    s = str(raw or "").strip()
+    if ":" in s:
+        return s.rsplit(":", 1)[-1].strip()
+    return s
+
+
+def _project_extends_base_pack(root: Path) -> bool:
+    proj_json = root / "project.json"
+    if not proj_json.is_file():
+        return False
+    try:
+        doc = json.loads(proj_json.read_text(encoding="utf-8"))
+        return isinstance(doc, dict) and bool(doc.get("extends_base_pack"))
+    except Exception:
+        return False
+
+
+def _effective_base_root(root: Path, base_root: Path | None) -> Path | None:
+    if base_root is None:
+        return None
+    try:
+        if base_root.resolve() == root.resolve():
+            return None
+    except OSError:
+        if base_root == root:
+            return None
+    if not _project_extends_base_pack(root):
+        return None
+    return base_root
+
+
+def _resolve_existing_asset(root: Path, rel_path: str, base_root: Path | None = None) -> tuple[Path | None, str]:
+    proj_cand = root / rel_path
+    if proj_cand.is_file():
+        return proj_cand, ("project" if _effective_base_root(root, base_root) is not None else "base")
+    eff_base = _effective_base_root(root, base_root)
+    if eff_base is not None:
+        base_cand = eff_base / rel_path
+        if base_cand.is_file():
+            return base_cand, "base"
+    return None, "missing"
+
+
+def _load_entities(root: Path, base_root: Path | None = None) -> list[dict[str, Any]]:
     p = root / "data" / "entities.json"
-    if p.is_file():
+    if p.is_file() and not (root / "project.json").is_file():
         return json.loads(p.read_text(encoding="utf-8"))
+    proj_records: list[dict[str, Any]] = []
+    flat = root / "entities.json"
+    if flat.is_file():
+        data = json.loads(flat.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            proj_records.extend(item for item in data if isinstance(item, dict))
+        elif isinstance(data, dict):
+            proj_records.append(data)
     ent_dir = root / "entities"
     if ent_dir.is_dir():
-        records: list[dict[str, Any]] = []
         for f in sorted(ent_dir.glob("*.json")):
             data = json.loads(f.read_text(encoding="utf-8"))
             if isinstance(data, list):
-                records.extend(item for item in data if isinstance(item, dict))
+                proj_records.extend(item for item in data if isinstance(item, dict))
             elif isinstance(data, dict):
-                records.append(data)
-        return records
+                proj_records.append(data)
+    eff_base = _effective_base_root(root, base_root)
+    if eff_base is not None and (eff_base / "data" / "entities.json").is_file():
+        base_records = json.loads((eff_base / "data" / "entities.json").read_text(encoding="utf-8"))
+        out: list[dict[str, Any]] = []
+        idx_by_key: dict[str, int] = {}
+        for rec in base_records:
+            if not isinstance(rec, dict):
+                continue
+            k = _short_key(rec.get("key"))
+            if k:
+                idx_by_key[k] = len(out)
+            out.append(dict(rec))
+        for rec in proj_records:
+            k = _short_key(rec.get("key"))
+            if not k:
+                continue
+            if k in idx_by_key:
+                merged = dict(out[idx_by_key[k]])
+                merged.update(rec)
+                out[idx_by_key[k]] = merged
+            else:
+                idx_by_key[k] = len(out)
+                out.append(dict(rec))
+        return out
+    if proj_records:
+        return proj_records
+    if p.is_file():
+        return json.loads(p.read_text(encoding="utf-8"))
     return []
 
 
 def _save_entities(root: Path, entities: list[dict[str, Any]]) -> None:
     p = root / "data" / "entities.json"
-    if p.is_file() or not (root / "entities").is_dir():
+    if p.is_file() and not (root / "project.json").is_file():
+        atomic_write_bytes(p, (json.dumps(entities, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        return
+    if not (root / "entities").is_dir() and not (root / "project.json").is_file():
         atomic_write_bytes(p, (json.dumps(entities, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
         return
     ent_dir = root / "entities"
     for ent in entities:
-        key = str(ent.get("key") or "").strip()
+        key = _short_key(ent.get("key"))
         if not key:
             continue
         atomic_write_bytes(ent_dir / f"{key}.json", (json.dumps(ent, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
+def _save_single_entity(root: Path, ent: dict[str, Any], entities: list[dict[str, Any]]) -> None:
+    p = root / "data" / "entities.json"
+    if p.is_file() and not (root / "project.json").is_file():
+        atomic_write_bytes(p, (json.dumps(entities, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        return
+    if not (root / "entities").is_dir() and not (root / "project.json").is_file():
+        atomic_write_bytes(p, (json.dumps(entities, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        return
+    key = _short_key(ent.get("key"))
+    if not key:
+        return
+    atomic_write_bytes(root / "entities" / f"{key}.json", (json.dumps(ent, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
 def _find_entity(entities: list[dict[str, Any]], key: str) -> dict[str, Any] | None:
+    clean = _short_key(key)
     for ent in entities:
-        if ent.get("key") == key:
+        if ent.get("key") == key or _short_key(ent.get("key")) == clean:
             return ent
     return None
 
@@ -656,8 +752,9 @@ def _run_blender(args: list[str], timeout: float = 90.0) -> dict[str, Any]:
     raise RuntimeError("Blender finished without EG3D_JSON output")
 
 
-def cmd_status(root: Path) -> dict[str, Any]:
-    entities = _load_entities(root)
+def cmd_status(root: Path, base_root: Path | None = None) -> dict[str, Any]:
+    entities = _load_entities(root, base_root=base_root)
+    eff_base = _effective_base_root(root, base_root)
     blender_bin = shutil.which("blender")
     blender_ver = None
     if blender_bin:
@@ -675,18 +772,22 @@ def cmd_status(root: Path) -> dict[str, Any]:
         model_rel = f"assets/models/entities/{slug}.glb"
         bp_rel = f"assets/models/entities/{slug}.blueprint.json"
         concept_rel = f"assets/concepts/entities/{slug}.png"
-        model_abs = root / model_rel
+        model_abs, model_scope = _resolve_existing_asset(root, model_rel, base_root=base_root)
+        bp_abs, _ = _resolve_existing_asset(root, bp_rel, base_root=base_root)
+        concept_abs, concept_scope = _resolve_existing_asset(root, concept_rel, base_root=base_root)
         ent_status[key] = {
             "key": key,
             "model_slug": slug,
             "visual_type": ent.get("visual_type", "sprite_2d"),
             "art_prompt": ent.get("art_prompt") or "",
-            "has_model": model_abs.is_file(),
+            "has_model": model_abs is not None,
+            "model_scope": model_scope,
             "model_path": model_rel,
-            "model_size_bytes": model_abs.stat().st_size if model_abs.is_file() else 0,
-            "has_blueprint": (root / bp_rel).is_file(),
+            "model_size_bytes": model_abs.stat().st_size if model_abs is not None else 0,
+            "has_blueprint": bp_abs is not None,
             "blueprint_path": bp_rel,
-            "has_concept": (root / concept_rel).is_file(),
+            "has_concept": concept_abs is not None,
+            "concept_scope": concept_scope,
             "concept_path": concept_rel,
         }
 
@@ -694,7 +795,7 @@ def cmd_status(root: Path) -> dict[str, Any]:
         "ok": True,
         "blender_available": blender_bin is not None,
         "blender_version": blender_ver,
-        "providers": get_provider_statuses(root),
+        "providers": get_provider_statuses(eff_base or root),
         "entities": ent_status,
     }
 
@@ -712,8 +813,9 @@ def generate_voxel_for_entity(
     use_blender: bool = True,
     inspect: bool = True,
     max_tris: int = 3000,
+    base_root: Path | None = None,
 ) -> dict[str, Any]:
-    entities = _load_entities(root)
+    entities = _load_entities(root, base_root=base_root)
     ent = _find_entity(entities, entity_key)
     if ent is None:
         raise ValueError(f"Unknown entity_key: {entity_key}")
@@ -732,11 +834,11 @@ def generate_voxel_for_entity(
     elif blueprint_json and blueprint_json.is_file():
         blueprint = json.loads(blueprint_json.read_text(encoding="utf-8"))
     else:
-        concept_path = root / "assets" / "concepts" / "entities" / f"{slug}.png"
-        sprite_path = root / "assets" / "sprites" / f"{ent.get('sprite') or slug}.png"
+        concept_path, _ = _resolve_existing_asset(root, f"assets/concepts/entities/{slug}.png", base_root=base_root)
+        sprite_path, _ = _resolve_existing_asset(root, f"assets/sprites/{ent.get('sprite') or slug}.png", base_root=base_root)
         pal_override = None
         if use_palette_from_concept:
-            src_img = concept_path if concept_path.is_file() else (sprite_path if sprite_path.is_file() else None)
+            src_img = concept_path if concept_path is not None else sprite_path
             if src_img:
                 base_bp = build_voxel_blueprint(entity_key, str(ent.get("category", "creature")), float(ent.get("height", 1.6)), style)
                 arch = base_bp["archetype"]
@@ -797,7 +899,7 @@ def generate_voxel_for_entity(
             ent["model"] = slug
         if prompt is not None and prompt.strip():
             ent["art_prompt"] = prompt.strip()
-        _save_entities(root, entities)
+        _save_single_entity(root, ent, entities)
 
     out: dict[str, Any] = {
         "ok": True,
@@ -833,10 +935,11 @@ def normalize_model_for_entity(
     activate: bool = False,
     inspect: bool = True,
     manifest_extra: dict[str, Any] | None = None,
+    base_root: Path | None = None,
 ) -> dict[str, Any]:
     if preserve_rig not in PRESERVE_RIG_MODES:
         raise ValueError(f"Unsupported preserve_rig mode: {preserve_rig!r}; expected one of {PRESERVE_RIG_MODES}")
-    entities = _load_entities(root)
+    entities = _load_entities(root, base_root=base_root)
     ent = _find_entity(entities, entity_key)
     if ent is None:
         raise ValueError(f"Unknown entity_key: {entity_key}")
@@ -886,7 +989,7 @@ def normalize_model_for_entity(
     if activate:
         ent["visual_type"] = "model_3d"
         ent["model"] = slug
-        _save_entities(root, entities)
+        _save_single_entity(root, ent, entities)
 
     out: dict[str, Any] = {"ok": True, "entity_key": entity_key, "model_slug": slug, "model_path": model_rel, **stats}
     if inspection_res is not None:
@@ -973,22 +1076,24 @@ def inspect_entity_model(
     blueprint_path: Path | None = None,
     max_tris: int = 3000,
     require_symmetry: bool = True,
+    base_root: Path | None = None,
 ) -> dict[str, Any]:
     exp_w: float | None = None
     exp_h: float | None = None
     title = ""
     if entity_key:
-        entities = _load_entities(root)
+        entities = _load_entities(root, base_root=base_root)
         ent = _find_entity(entities, entity_key)
         if ent is None:
             raise ValueError(f"Unknown entity_key: {entity_key}")
         slug = _entity_model_slug(ent)
         if glb_path is None:
-            glb_path = root / "assets" / "models" / "entities" / f"{slug}.glb"
+            resolved_glb, _ = _resolve_existing_asset(root, f"assets/models/entities/{slug}.glb", base_root=base_root)
+            glb_path = resolved_glb or (root / "assets" / "models" / "entities" / f"{slug}.glb")
         if blueprint_path is None:
-            cand_bp = root / "assets" / "models" / "entities" / f"{slug}.blueprint.json"
-            if cand_bp.is_file():
-                blueprint_path = cand_bp
+            resolved_bp, _ = _resolve_existing_asset(root, f"assets/models/entities/{slug}.blueprint.json", base_root=base_root)
+            if resolved_bp is not None:
+                blueprint_path = resolved_bp
         exp_w = float(ent["width"]) if ent.get("width") else None
         exp_h = float(ent["height"]) if ent.get("height") else None
         title = f"{entity_key} ({slug})"
@@ -1013,21 +1118,23 @@ def generate_with_external_provider(
     prompt: str | None = None,
     target_tris: int = 3000,
     activate: bool = False,
+    base_root: Path | None = None,
 ) -> dict[str, Any]:
-    entities = _load_entities(root)
+    entities = _load_entities(root, base_root=base_root)
     ent = _find_entity(entities, entity_key)
     if ent is None:
         raise ValueError(f"Unknown entity_key: {entity_key}")
     slug = _entity_model_slug(ent)
-    concept_path = root / "assets" / "concepts" / "entities" / f"{slug}.png"
+    eff_base = _effective_base_root(root, base_root)
+    concept_path, _ = _resolve_existing_asset(root, f"assets/concepts/entities/{slug}.png", base_root=base_root)
     used_prompt = (prompt or ent.get("art_prompt") or "").strip()
     if not used_prompt:
         import prompt_compiler
         used_prompt = prompt_compiler.compile_prompt(
-            root, entity_key, kind="entity_concept", view_mode="single_3d"
+            root, entity_key, kind="entity_concept", view_mode="single_3d", repo_root=eff_base or ROOT
         )["prompt"]
 
-    raw_glb = generate_glb_with_provider(root, provider, used_prompt, concept_path if concept_path.is_file() else None, target_tris)
+    raw_glb = generate_glb_with_provider(eff_base or root, provider, used_prompt, concept_path, target_tris)
     with tempfile.NamedTemporaryFile(prefix=f"{slug}_", suffix=".glb", delete=False) as tf:
         tf.write(raw_glb)
         tmp_path = Path(tf.name)
@@ -1040,13 +1147,14 @@ def generate_with_external_provider(
             target_tris=target_tris,
             source=provider,
             activate=activate,
+            base_root=base_root,
         )
     finally:
         tmp_path.unlink(missing_ok=True)
 
 
-def generate_starter_models(root: Path, activate: bool = False, use_blender: bool = True) -> dict[str, Any]:
-    entities = _load_entities(root)
+def generate_starter_models(root: Path, activate: bool = False, use_blender: bool = True, base_root: Path | None = None) -> dict[str, Any]:
+    entities = _load_entities(root, base_root=base_root)
     results = []
     for ent in entities:
         key = str(ent.get("key", ""))
@@ -1058,6 +1166,7 @@ def generate_starter_models(root: Path, activate: bool = False, use_blender: boo
             use_palette_from_concept=False,
             activate=activate,
             use_blender=use_blender,
+            base_root=base_root,
         )
         results.append(res)
     return {"ok": True, "count": len(results), "models": results}
@@ -1196,9 +1305,10 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     target_root = args.project.resolve() if args.project is not None else args.root
+    base_root = args.root.resolve() if args.project is not None else None
     try:
         if args.command == "status":
-            out = cmd_status(target_root)
+            out = cmd_status(target_root, base_root=base_root)
         elif args.command == "generate-voxel":
             out = generate_voxel_for_entity(
                 target_root,
@@ -1212,6 +1322,7 @@ def main(argv: list[str] | None = None) -> int:
                 use_blender=not args.no_blender,
                 inspect=not args.no_inspect,
                 max_tris=args.max_tris,
+                base_root=base_root,
             )
         elif args.command == "generate-provider":
             out = generate_with_external_provider(
@@ -1221,6 +1332,7 @@ def main(argv: list[str] | None = None) -> int:
                 prompt=args.prompt,
                 target_tris=args.target_tris,
                 activate=args.activate,
+                base_root=base_root,
             )
         elif args.command == "normalize":
             out = normalize_model_for_entity(
@@ -1235,6 +1347,7 @@ def main(argv: list[str] | None = None) -> int:
                 preserve_rig=args.preserve_rig,
                 activate=args.activate,
                 inspect=not args.no_inspect,
+                base_root=base_root,
             )
         elif args.command == "inspect":
             out = inspect_entity_model(
@@ -1244,6 +1357,7 @@ def main(argv: list[str] | None = None) -> int:
                 blueprint_path=args.blueprint,
                 max_tris=args.max_tris,
                 require_symmetry=not args.no_symmetry,
+                base_root=base_root,
             )
         elif args.command == "project-skin":
             out = project_voxel_skin_for_entity(
@@ -1263,7 +1377,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_colors=args.max_colors,
             )
         else:
-            out = generate_starter_models(target_root, activate=args.activate, use_blender=not args.no_blender)
+            out = generate_starter_models(target_root, activate=args.activate, use_blender=not args.no_blender, base_root=base_root)
     except ProviderNotConfiguredError as exc:
         print(json.dumps({"ok": False, "code": "provider_not_configured", "provider": exc.provider, "required_env": exc.required_env, "error": str(exc), "hint": exc.hint}, ensure_ascii=False))
         return 2

@@ -1,4 +1,4 @@
-import { state, hooks, el, showToast, sendPromptToAI, injectAIPrompt, formatApiError } from "./state.js";
+import { state, hooks, el, showToast, sendPromptToAI, injectAIPrompt, formatApiError, getActiveProjectId, withProjectQuery } from "./state.js";
 
 let assetCacheBust = Date.now();
 const lastEnqueuedJobByTex = new Map();
@@ -255,7 +255,7 @@ export function renderBlocks() {
       stack.className = "block-tex-stack";
       texList.forEach((t) => {
         const img = document.createElement("img");
-        img.src = `/assets/blocks/${encodeURIComponent(t.tex)}.png?t=${assetCacheBust}`;
+        img.src = withProjectQuery(`/assets/blocks/${encodeURIComponent(t.tex)}.png`, { t: assetCacheBust });
         img.alt = `${b.name} ${t.facesLabel}`;
         img.title = `${t.facesLabel}: ${t.tex}.png`;
         img.className = "block-tex";
@@ -327,8 +327,8 @@ export function renderItems() {
     img.width = 16;
     img.height = 16;
     img.alt = it.key;
-    const primarySrc = `/assets/icons/items/${encodeURIComponent(it.key)}.png`;
-    const fallbackSrc = it.kind === "block" ? `/assets/blocks/${encodeURIComponent(it.key)}.png` : "";
+    const primarySrc = withProjectQuery(`/assets/icons/items/${encodeURIComponent(it.key)}.png`, { t: assetCacheBust });
+    const fallbackSrc = it.kind === "block" ? withProjectQuery(`/assets/blocks/${encodeURIComponent(it.key)}.png`, { t: assetCacheBust }) : "";
     img.src = primarySrc;
     const btnFixIcon = document.createElement("button");
     btnFixIcon.type = "button";
@@ -422,7 +422,7 @@ function renderBlockDialogTextures(block) {
 
     const img = document.createElement("img");
     img.className = "block-tex-preview";
-    img.src = `/assets/blocks/${encodeURIComponent(t.tex)}.png?t=${assetCacheBust}`;
+    img.src = withProjectQuery(`/assets/blocks/${encodeURIComponent(t.tex)}.png`, { t: assetCacheBust });
     img.alt = `${t.facesLabel} (${t.tex})`;
 
     const info = document.createElement("div");
@@ -449,21 +449,26 @@ function renderBlockDialogTextures(block) {
       if (!file) return;
       try {
         const buf = await file.arrayBuffer();
-        const res = await fetch(`/api/v1/workbench/blocks/textures/${encodeURIComponent(t.tex)}`, {
+        const pid = getActiveProjectId();
+        const res = await fetch(withProjectQuery(`/api/v1/workbench/blocks/textures/${encodeURIComponent(t.tex)}`), {
           method: "POST",
           headers: { "Content-Type": file.type || "application/octet-stream" },
           body: buf,
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
-          fetch("/api/v1/workbench/godot/reimport", { method: "POST" }).catch(() => {});
+          fetch("/api/v1/workbench/godot/reimport", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ project_id: pid }),
+          }).catch(() => {});
           assetCacheBust = Date.now();
           await loadCatalog();
           const cur = state.catalog.blocks[state.editingBlockIndex];
           if (cur) renderBlockDialogTextures(cur);
           showToast(`已导入贴图 ${t.tex}.png (16×16)`);
         } else {
-          showToast(`导入失败：${data.error?.message || data.error || res.status}`);
+          showToast(`导入失败：${formatApiError(data, res.status)}`);
         }
       } catch (err) {
         showToast(`导入异常：${err.message}`);
@@ -481,13 +486,13 @@ function renderBlockDialogTextures(block) {
       const res = await fetch("/api/v1/workbench/art/enqueue", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items: [{ key: t.tex }] }),
+        body: JSON.stringify({ project_id: getActiveProjectId(), items: [{ key: t.tex }] }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.job_id) {
         lastEnqueuedJobByTex.set(t.tex, String(data.job_id));
       }
-      showToast(res.ok ? `已推送 ${t.tex} 到 CreateArt` : `推送失败：${data.error?.message || data.error || res.status}`);
+      showToast(res.ok ? `已推送 ${t.tex} 到 CreateArt` : `推送失败：${formatApiError(data, res.status)}`);
     });
 
     const btnSync = document.createElement("button");
@@ -495,7 +500,8 @@ function renderBlockDialogTextures(block) {
     btnSync.className = "btn btn-ghost btn-sm";
     btnSync.textContent = "拉取入库";
     btnSync.addEventListener("click", async () => {
-      const syncBody = { allow_unapproved: false };
+      const pid = getActiveProjectId();
+      const syncBody = { project_id: pid, allow_unapproved: false };
       const jid = lastEnqueuedJobByTex.get(t.tex);
       if (jid) syncBody.job_id = jid;
       const res = await fetch("/api/v1/workbench/art/sync", {
@@ -506,14 +512,20 @@ function renderBlockDialogTextures(block) {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         const count = (data.synced || []).length;
-        if (count > 0) fetch("/api/v1/workbench/godot/reimport", { method: "POST" }).catch(() => {});
+        if (count > 0) {
+          fetch("/api/v1/workbench/godot/reimport", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ project_id: pid }),
+          }).catch(() => {});
+        }
         assetCacheBust = Date.now();
         await loadCatalog();
         const cur = state.catalog.blocks[state.editingBlockIndex];
         if (cur) renderBlockDialogTextures(cur);
         showToast(count > 0 ? `已拉取入库 ${count} 项贴图` : "未发现新的已采纳贴图（可先在 CreateArt 点击「入库」）");
       } else {
-        showToast(`拉取失败：${data.error?.message || data.error || res.status}`);
+        showToast(`拉取失败：${formatApiError(data, res.status)}`);
       }
     });
 
@@ -611,7 +623,7 @@ export function renderEntities() {
     const tdSpr = document.createElement("td");
     if (ent.sprite) {
       const img = document.createElement("img");
-      img.src = `/assets/sprites/${ent.sprite}.png`;
+      img.src = withProjectQuery(`/assets/sprites/${encodeURIComponent(ent.sprite)}.png`, { t: assetCacheBust });
       img.alt = ent.name;
       img.className = "sprite-preview";
       img.onerror = () => { img.hidden = true; };
@@ -991,19 +1003,26 @@ export function initCatalog() {
   el("btn-refresh-catalog").addEventListener("click", loadCatalog);
   el("btn-blocks-sync-art")?.addEventListener("click", async () => {
     try {
+      const pid = getActiveProjectId();
       const res = await fetch("/api/v1/workbench/art/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ allow_unapproved: false }),
+        body: JSON.stringify({ project_id: pid, allow_unapproved: false }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         const count = (data.synced || []).length;
-        if (count > 0) fetch("/api/v1/workbench/godot/reimport", { method: "POST" }).catch(() => {});
+        if (count > 0) {
+          fetch("/api/v1/workbench/godot/reimport", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ project_id: pid }),
+          }).catch(() => {});
+        }
         await loadCatalog();
         showToast(count > 0 ? `已拉取入库 ${count} 项贴图` : "未发现新的已采纳贴图（可先在 CreateArt 点击「入库」）");
       } else {
-        showToast(`拉取失败：${data.error?.message || data.error || res.status}`);
+        showToast(`拉取失败：${formatApiError(data, res.status)}`);
       }
     } catch (err) {
       showToast(`拉取异常：${err.message}`);

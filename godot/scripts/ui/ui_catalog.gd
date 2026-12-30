@@ -115,16 +115,39 @@ static func _ensure_blocks_loaded() -> void:
 						if typeof(entry) == TYPE_DICTIONARY and entry.has("key"):
 							_blocks_by_key[str(entry["key"])] = entry
 				break
+	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
+	if not env_proj.is_empty():
+		var proj_blocks_dir := env_proj.path_join("blocks")
+		var dir := DirAccess.open(proj_blocks_dir)
+		if dir != null:
+			dir.list_dir_begin()
+			var fname := dir.get_next()
+			while fname != "":
+				if not dir.current_is_dir() and fname.ends_with(".json"):
+					var bf := FileAccess.open(proj_blocks_dir.path_join(fname), FileAccess.READ)
+					if bf != null:
+						var parsed = JSON.parse_string(bf.get_as_text())
+						if typeof(parsed) == TYPE_DICTIONARY and parsed.has("key"):
+							var rk := str(parsed["key"])
+							_blocks_by_key[rk] = parsed
+							var sk := rk.get_slice(":", rk.get_slice_count(":") - 1)
+							if not sk.is_empty():
+								_blocks_by_key[sk] = parsed
+				fname = dir.get_next()
+			dir.list_dir_end()
 
 static func get_item_texture(item_id: String) -> Texture2D:
 	if item_id.is_empty():
 		return null
-	if _texture_cache.has(item_id):
-		return _texture_cache[item_id]
-	var candidates: Array[String] = [
-		"res://../assets/icons/items/%s.png" % item_id,
-		"assets/icons/items/%s.png" % item_id,
-	]
+	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
+	var cache_key := env_proj + "|" + item_id
+	if _texture_cache.has(cache_key):
+		return _texture_cache[cache_key]
+	var candidates: Array[String] = []
+	if not env_proj.is_empty():
+		candidates.append(env_proj.path_join("assets/icons/items/%s.png" % item_id))
+	candidates.append("res://../assets/icons/items/%s.png" % item_id)
+	candidates.append("assets/icons/items/%s.png" % item_id)
 	_ensure_blocks_loaded()
 	if _blocks_by_key.has(item_id):
 		var block_meta: Dictionary = _blocks_by_key[item_id]
@@ -133,8 +156,12 @@ static func get_item_texture(item_id: String) -> Texture2D:
 			for face in ["top", "side"]:
 				var tex_name := str(textures.get(face, ""))
 				if not tex_name.is_empty():
+					if not env_proj.is_empty():
+						candidates.append(env_proj.path_join("assets/textures/blocks/%s.png" % tex_name))
 					candidates.append("res://../assets/textures/blocks/%s.png" % tex_name)
 					candidates.append("assets/textures/blocks/%s.png" % tex_name)
+	if not env_proj.is_empty():
+		candidates.append(env_proj.path_join("assets/textures/blocks/%s.png" % item_id))
 	candidates.append("res://../assets/textures/blocks/%s.png" % item_id)
 	candidates.append("assets/textures/blocks/%s.png" % item_id)
 	for path in candidates:
@@ -142,7 +169,7 @@ static func get_item_texture(item_id: String) -> Texture2D:
 			var img := Image.load_from_file(path)
 			if img != null:
 				var tex := ImageTexture.create_from_image(img)
-				_texture_cache[item_id] = tex
+				_texture_cache[cache_key] = tex
 				return tex
-	_texture_cache[item_id] = null
+	_texture_cache[cache_key] = null
 	return null

@@ -657,3 +657,48 @@ bpy.ops.export_scene.gltf(
     gltf_never = _read_glb_json(repo / "assets" / "models" / "entities" / f"{res_never['model_slug']}.glb")
     assert len(gltf_never.get("skins", [])) == 0
     assert len(gltf_never.get("animations", [])) == 0
+
+
+def test_project_extends_base_pack_generates_single_entity_override(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    proj = tmp_path / "overlay_proj"
+    proj.mkdir(parents=True)
+    (proj / "project.json").write_text(
+        json.dumps({"schema_version": 3, "id": "overlay_3d", "name": "Overlay 3D", "extends_base_pack": True}),
+        encoding="utf-8",
+    )
+
+    rc_st = entity_3d_pipeline.main(["status", "--root", str(repo), "--project", str(proj)])
+    assert rc_st == 0
+    st = json.loads(capsys.readouterr().out)
+    assert "player" in st["entities"]
+    assert "meadow_slime" in st["entities"]
+
+    repo_glb = repo / "assets" / "models" / "entities" / "hero.glb"
+    repo_glb_before = repo_glb.read_bytes() if repo_glb.is_file() else None
+
+    rc_gen = entity_3d_pipeline.main([
+        "generate-voxel",
+        "--root",
+        str(repo),
+        "--project",
+        str(proj),
+        "--entity-key",
+        "player",
+        "--no-blender",
+        "--no-inspect",
+        "--activate",
+    ])
+    assert rc_gen == 0
+    gen = json.loads(capsys.readouterr().out)
+    assert gen["ok"] is True
+    assert (proj / "assets" / "models" / "entities" / "hero.glb").is_file()
+    assert (proj / "entities" / "player.json").is_file()
+    # Unmodified base entities must not be duplicated into project/entities/
+    assert not (proj / "entities" / "meadow_slime.json").exists()
+    if repo_glb_before is None:
+        assert not repo_glb.exists()
+    else:
+        assert repo_glb.read_bytes() == repo_glb_before
