@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -247,6 +250,66 @@ func TestWebShellSmoke(t *testing.T) {
 		_ = r.Body.Close()
 		if r.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s status = %d, want 200", asset, r.StatusCode)
+		}
+	}
+}
+
+func TestWebESModuleImportExportIntegrity(t *testing.T) {
+	exportRe := regexp.MustCompile(`(?m)^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z0-9_$]+)`)
+	importRe := regexp.MustCompile(`import\s*\{([^}]+)\}\s*from\s*"([^"]+)"`)
+
+	jsFiles := []string{"web/app.js"}
+	entries, err := fs.ReadDir(workbenchFS, "web/js")
+	if err != nil {
+		t.Fatalf("ReadDir web/js: %v", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".js") {
+			jsFiles = append(jsFiles, "web/js/"+e.Name())
+		}
+	}
+
+	exports := make(map[string]map[string]bool, len(jsFiles))
+	contents := make(map[string]string, len(jsFiles))
+	for _, file := range jsFiles {
+		raw, err := fs.ReadFile(workbenchFS, file)
+		if err != nil {
+			t.Fatalf("ReadFile %s: %v", file, err)
+		}
+		txt := string(raw)
+		contents[file] = txt
+		exSet := make(map[string]bool)
+		for _, m := range exportRe.FindAllStringSubmatch(txt, -1) {
+			exSet[m[1]] = true
+		}
+		exports[file] = exSet
+	}
+
+	if strings.Contains(contents["web/app.js"], "innerHTML") {
+		t.Fatal("web/app.js must not use innerHTML")
+	}
+
+	for _, file := range jsFiles {
+		txt := contents[file]
+		dir := path.Dir(file)
+		for _, m := range importRe.FindAllStringSubmatch(txt, -1) {
+			target := path.Clean(path.Join(dir, m[2]))
+			exSet, ok := exports[target]
+			if !ok {
+				t.Fatalf("%s imports from missing module %s (resolved %s)", file, m[2], target)
+			}
+			for _, rawName := range strings.Split(m[1], ",") {
+				name := strings.TrimSpace(rawName)
+				if name == "" {
+					continue
+				}
+				if idx := strings.Index(name, " as "); idx >= 0 {
+					name = strings.TrimSpace(name[:idx])
+				}
+				if !exSet[name] {
+					t.Fatalf("%s imports %q from %s, but %s does not export it", file, name, m[2], target)
+				}
+			}
 		}
 	}
 }

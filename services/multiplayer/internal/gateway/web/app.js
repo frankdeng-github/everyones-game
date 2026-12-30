@@ -1,4 +1,4 @@
-import { el, state, api } from "./js/state.js";
+import { el, state, hooks } from "./js/state.js";
 import { initCatalog, loadCatalog } from "./js/catalog.js";
 import { initSprite } from "./js/sprite.js";
 import { initEntity3D, setEntity3DVisible } from "./js/entity3d.js";
@@ -66,7 +66,9 @@ async function loadProjects() {
   const sel = el("select-active-project");
   if (!sel) return;
   try {
-    const data = await api("/api/v1/projects");
+    const res = await fetch("/api/v1/projects");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
     const list = Array.isArray(data?.projects) ? data.projects : [];
     state.projects = list;
     const seen = new Set();
@@ -80,17 +82,22 @@ async function loadProjects() {
     }
     if (!seen.has("sample_project")) opts.unshift({ id: "sample_project", label: "sample_project" });
     if (!seen.has("__repo__")) opts.push({ id: "__repo__", label: "__repo__ (全局仓库)" });
-    sel.innerHTML = opts
-      .map((o) => `<option value="${o.id}">${o.label}</option>`)
-      .join("");
+    sel.textContent = "";
+    for (const o of opts) {
+      const opt = document.createElement("option");
+      opt.value = o.id;
+      opt.textContent = o.label;
+      sel.appendChild(opt);
+    }
   } catch {
     // Keep fallback options rendered in index.html
   }
   sel.value = state.activeProjectId || "sample_project";
-  sel.addEventListener("change", () => {
+  sel.addEventListener("change", async () => {
     state.activeProjectId = sel.value || "sample_project";
-    loadWorkspaceCards(state.activeProjectId);
-    loadFileActivity(state.activeProjectId, state.sessionId);
+    await loadWorkspaceCards(state.activeProjectId);
+    await loadFileActivity(state.activeProjectId, state.sessionId);
+    await hooks.refreshProjectSessions();
   });
 }
 
