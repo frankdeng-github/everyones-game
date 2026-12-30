@@ -170,3 +170,13 @@
   - `go-gateway-web` (`feat/sandbox-go-web`): `services/multiplayer/internal/gateway/{server.go,workbench_test.go}`, `services/multiplayer/internal/workbench/{workbench.go,workbench_3d.go,workbench_test.go}`, `services/multiplayer/internal/gateway/web/{index.html,app.js,styles.css,js/{state.js,ai.js,catalog.js,entity3d.js,map.js,structure.js,art.js,sprite.js}}`, `scripts/launcher.py`, `tests/test_launcher.py`
   - `mcp-and-skills` (`feat/sandbox-mcp-skills`): `tools/mcp/everyones_game_mcp.py`, `tests/{test_project_mcp_sandbox.py,test_mcp_server.py,test_skills_sync.py}`, `.agents/skills/*/SKILL.md`, `.claude/skills/*/SKILL.md`, `scripts/sync_skills.py`
   - `godot-studio-fix` (`feat/sandbox-godot-studio`): `godot/studio/{ai_dock/ai_dock_panel.gd,studio_api_client.gd}`, `godot/scripts/verify_studio_headless.gd`
+
+## Ponytail Audit Remediation Ownership
+
+Phase 1 parallel `/swarm` slices for `ponytail-audit` remediation (`contract/ponytail-audit-fixes`):
+
+- `audit-go`: `services/multiplayer/` (activity snapshot paths, `ClaudeParser` `FileOps`, `HandleLine` decomposition, `project_ai.go` 409 lock / stderr / SSE ping, `workspacecards/service.go` mutex, `RestoreSnapshot` atomicity, `handleExportProject` path containment, `main.go` ticker shutdown).
+- `audit-py-mcp`: `tools/mcp_server/` and `scripts/export_project.py` (`validate_project` with `extends_base_pack`, `create_art_bridge.py` `generate_single` decomposition, `godot_bridge.py` / `catalog_ops.py` / `asset_ops.py` complexity reduction).
+- `audit-py-assets`: `tools/assets/` (`entity_3d_pipeline.py` <-> `voxel_texture_projector.py` import cycle elimination, `material_pipeline.py` & `mesh_pipeline.py` complexity reduction).
+- `audit-rust`: `crates/` (`voxel-mesher` / `voxel-core` / `voxel-godot` complexity reduction).
+- `audit-godot`: `godot/studio/` (`studio_context.gd` `base_pack_path` preservation, `main_window.gd` `_on_project_mutated`, `viewport_panel.gd` `base_pack.is_empty()`, `inspector_panel.gd` `refresh_catalog` & `request_ai_help`).
