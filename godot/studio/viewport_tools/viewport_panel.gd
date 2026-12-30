@@ -47,7 +47,8 @@ func load_active_project() -> bool:
 			_sub_viewport.add_child(_renderer)
 	if _world_bridge != null:
 		var proj_path: String = str(_ctx.get("active_project_path")) if _ctx != null and _ctx.get("active_project_path") != null else ""
-		var base_pack: String = str(_ctx.get("base_pack_path")) if _ctx != null and _ctx.get("base_pack_path") != null else ProjectSettings.globalize_path("res://../data")
+		var raw_base_pack = _ctx.get("base_pack_path") if _ctx != null else null
+		var base_pack: String = str(raw_base_pack) if raw_base_pack != null and not str(raw_base_pack).is_empty() else ProjectSettings.globalize_path("res://../data")
 		if not proj_path.is_empty() and _world_bridge.has_method("init_project"):
 			_world_bridge.call("init_project", base_pack, proj_path, "")
 		elif _world_bridge.has_method("init_world_with_preset"):
