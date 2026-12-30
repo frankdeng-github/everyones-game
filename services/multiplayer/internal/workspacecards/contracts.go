@@ -21,12 +21,14 @@ const (
 )
 
 var (
-	CardTemplates    = []string{"gallery", "research", "comparison", "audio"}
-	CardItemStatuses = []string{"candidate", "review", "accepted", "rejected", "integrated"}
-	ApprovalStates   = []string{"unreviewed", "visual_accepted", "engine_integrated"}
-	AllowedImageExts = []string{".png", ".jpg", ".jpeg", ".webp", ".gif"}
-	AllowedAudioExts = []string{".ogg", ".wav", ".mp3"}
-	ContextFiles     = []string{"goals.md", "style.md", "preferences.md"}
+	CardTemplates     = []string{"gallery", "research", "comparison", "audio", "checklist"}
+	ChecklistVerdicts = []string{"pass", "missing", "broken", "not_assessed"}
+	CardItemStatuses  = []string{"candidate", "review", "accepted", "rejected", "integrated"}
+	ApprovalStates    = []string{"unreviewed", "visual_accepted", "engine_integrated"}
+	ProjectStages     = []string{"concept", "brief_ready", "vertical_slice", "playtest_pending", "ready_for_export"}
+	AllowedImageExts  = []string{".png", ".jpg", ".jpeg", ".webp", ".gif"}
+	AllowedAudioExts  = []string{".ogg", ".wav", ".mp3"}
+	ContextFiles      = []string{"brief.md", "goals.md", "style.md", "preferences.md"}
 	SecretPrefixes   = []string{
 		"sk-", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_",
 		"AIza", "Bearer ", "xoxb-", "xoxp-", "AKIA",
@@ -106,18 +108,55 @@ type CardItem struct {
 	Model         string         `json:"model,omitempty"`
 	ReceiptID     string         `json:"receipt_id,omitempty"`
 	ReviewNote    string         `json:"review_note,omitempty"`
+	BriefItemID   string         `json:"brief_item_id,omitempty"`
+	Verdict       string         `json:"verdict,omitempty"`
+	Evidence      string         `json:"evidence,omitempty"`
 }
 
 type CardDocument struct {
-	Format   string     `json:"format"`
-	Version  int        `json:"version"`
-	Template string     `json:"template"`
-	Title    string     `json:"title"`
-	Summary  string     `json:"summary,omitempty"`
-	Sample   bool       `json:"sample,omitempty"`
-	StepID   string     `json:"step_id,omitempty"`
-	Updated  string     `json:"updated,omitempty"`
-	Items    []CardItem `json:"items"`
+	Format          string     `json:"format"`
+	Version         int        `json:"version"`
+	Template        string     `json:"template"`
+	Title           string     `json:"title"`
+	Summary         string     `json:"summary,omitempty"`
+	Sample          bool       `json:"sample,omitempty"`
+	StepID          string     `json:"step_id,omitempty"`
+	Updated         string     `json:"updated,omitempty"`
+	HumanPlaytested bool       `json:"human_playtested,omitempty"`
+	BriefRef        string     `json:"brief_ref,omitempty"`
+	Items           []CardItem `json:"items"`
+}
+
+type ProjectGap struct {
+	ID       string `json:"id"`
+	Category string `json:"category"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Detail   string `json:"detail"`
+	Path     string `json:"path,omitempty"`
+}
+
+type NextStepSuggestion struct {
+	ID               string `json:"id"`
+	Priority         int    `json:"priority"`
+	Title            string `json:"title"`
+	Reason           string `json:"reason"`
+	RecommendedSkill string `json:"recommended_skill"`
+	TargetSector     string `json:"target_sector"`
+	SuggestedPrompt  string `json:"suggested_prompt"`
+}
+
+type ProjectGapsResponse struct {
+	OK               bool                 `json:"ok"`
+	ProjectID        string               `json:"project_id"`
+	Stage            string               `json:"stage"`
+	HasBrief         bool                 `json:"has_brief"`
+	HasKeepAvoid     bool                 `json:"has_keep_avoid"`
+	BriefItemCount   int                  `json:"brief_item_count"`
+	ChecklistSummary map[string]int       `json:"checklist_summary"`
+	HumanPlaytested  bool                 `json:"human_playtested"`
+	Gaps             []ProjectGap         `json:"gaps"`
+	NextSteps        []NextStepSuggestion `json:"next_steps"`
 }
 
 type CardSummary struct {

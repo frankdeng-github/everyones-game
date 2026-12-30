@@ -640,6 +640,11 @@ PROJECT_TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "workspace_get_card", "description": "Read an editable workspace card and its ETag.", "inputSchema": {"type": "object", "properties": {"card_id": {"type": "string"}, "step_path": {"type": "string"}}, "required": ["card_id", "step_path"]}},
     {"name": "workspace_upsert_card", "description": "Atomically upsert an editable workspace card with optional expected_etag optimistic lock.", "inputSchema": {"type": "object", "properties": {"card_id": {"type": "string"}, "step_path": {"type": "string"}, "card_data": {"type": "object"}, "expected_etag": {"type": "string"}}, "required": ["card_id", "step_path", "card_data"]}},
     {"name": "workspace_verify_delivery", "description": "Verify a SHA-256 delivery.manifest.json inside the sandboxed project.", "inputSchema": {"type": "object", "properties": {"manifest_path": {"type": "string"}}, "required": ["manifest_path"]}},
+    {"name": "workspace_get_context", "description": "Read a workspace context markdown file (brief.md, goals.md, style.md, preferences.md).", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
+    {"name": "workspace_put_context", "description": "Write a workspace context markdown file (brief.md, goals.md, style.md, preferences.md).", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "content": {"type": "string"}}, "required": ["name", "content"]}},
+    {"name": "workspace_list_chipsets", "description": "List available Voxel Genre Chipsets metadata.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "workspace_get_chipset", "description": "Load one Voxel Genre Chipset sheet on demand.", "inputSchema": {"type": "object", "properties": {"chipset_id": {"type": "string"}}, "required": ["chipset_id"]}},
+    {"name": "project_scan_gaps", "description": "Scan the sandboxed project for brief, checklist, gameplay-loop, asset, and delivery gaps.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "project_get_schemas", "description": "Export JSON schemas from voxel-schema-cli.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "project_validate", "description": "Validate the sandboxed project with voxel-schema-cli.", "inputSchema": {"type": "object", "properties": {}}},
     {
@@ -1111,6 +1116,8 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
         import delivery_manifest
         return delivery_manifest.verify_delivery_manifest(manifest_path, root)
+    if name in ("workspace_get_context", "workspace_put_context", "workspace_list_chipsets", "workspace_get_chipset", "project_scan_gaps"):
+        return {"ok": False, "error": "not_implemented_yet"}
 
     return {"ok": False, "error": f"Unknown tool: {name}"}
 

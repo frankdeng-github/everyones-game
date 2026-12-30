@@ -180,3 +180,18 @@ Phase 1 parallel `/swarm` slices for `ponytail-audit` remediation (`contract/pon
 - `audit-py-assets`: `tools/assets/` (`entity_3d_pipeline.py` <-> `voxel_texture_projector.py` import cycle elimination, `material_pipeline.py` & `mesh_pipeline.py` complexity reduction).
 - `audit-rust`: `crates/` (`voxel-mesher` / `voxel-core` / `voxel-godot` complexity reduction).
 - `audit-godot`: `godot/studio/` (`studio_context.gd` `base_pack_path` preservation, `main_window.gd` `_on_project_mutated`, `viewport_panel.gd` `base_pack.is_empty()`, `inspector_panel.gd` `refresh_catalog` & `request_ai_help`).
+
+## Voxel Brief, Chipsets, Checklist & Gap Guidance Ownership
+
+Phase 1 parallel `/swarm` slices (`contract/brief-chipsets-gaps`):
+
+- **Frozen Phase 0 Contracts (Read-Only in Phase 1)**:
+  - `tools/assets/wave1_workspace_contracts.py`
+  - `services/multiplayer/internal/workspacecards/contracts.go`
+  - `services/multiplayer/internal/workbenchai/contracts.go`
+  - `docs/CONTRACT_OWNERSHIP.md`
+- **Phase 1 Exclusive Writable Slices**:
+  - `brief-skills` (`feat/brief-skills`): `.agents/skills/game-concept-and-brief/**`, `.agents/skills/feature-handoff/SKILL.md`, `.agents/skills/workspace-authoring/SKILL.md`, `.claude/skills/**`, `sample_project/workspace/context/brief.md`, `sample_project/workspace/2026-12-30_smelter-hub/handover.card.json`.
+  - `brief-py-mcp` (`feat/brief-py-mcp`): `tools/assets/workspace_cards.py`, `tools/assets/project_gap_scanner.py`, `tools/mcp/everyones_game_mcp.py`, `tests/test_project_gaps_and_brief.py`, `tests/test_skills_sync.py`.
+  - `brief-go` (`feat/brief-go`): `services/multiplayer/internal/workspacecards/{schema.go,service.go,gaps.go,service_test.go}`, `services/multiplayer/internal/workbenchai/{handoff.go,skills.go,skills_test.go,handoff_test.go}`.
+  - `brief-web-godot` (`feat/brief-web-godot`): `services/multiplayer/internal/gateway/web/{cards.css,js/{cards.js,state.js}}`, `godot/studio/{studio_api_client.gd,ai_dock/ai_dock_panel.gd}`, `godot/scripts/verify_studio_headless.gd`.

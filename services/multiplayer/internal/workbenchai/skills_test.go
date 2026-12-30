@@ -24,8 +24,8 @@ func TestLoadRepoSkillsAllNineLoaded(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatalf("unexpected skill load errors: %v", errs)
 	}
-	if len(skills) != 9 {
-		t.Fatalf("expected 9 repo skills, got %d", len(skills))
+	if len(skills) != len(canonicalSkillNames()) {
+		t.Fatalf("expected %d repo skills, got %d", len(canonicalSkillNames()), len(skills))
 	}
 	for _, s := range skills {
 		if !s.Loaded || s.Name == "" || s.Body == "" {
@@ -95,7 +95,7 @@ func TestGetSkillsHealthEndpoint(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if !resp.OK || len(resp.Skills) != 9 {
-		t.Fatalf("expected OK=true and 9 skills, got ok=%v len=%d errs=%v", resp.OK, len(resp.Skills), resp.Errors)
+	if !resp.OK || len(resp.Skills) != len(canonicalSkillNames()) {
+		t.Fatalf("expected OK=true and %d skills, got ok=%v len=%d errs=%v", len(canonicalSkillNames()), resp.OK, len(resp.Skills), resp.Errors)
 	}
 }

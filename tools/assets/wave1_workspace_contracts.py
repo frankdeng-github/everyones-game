@@ -26,9 +26,11 @@ CARD_VERSION = 1
 DELIVERY_FORMAT = "eg-delivery-manifest"
 DELIVERY_VERSION = 1
 
-CARD_TEMPLATES: tuple[str, ...] = ("gallery", "research", "comparison", "audio")
+CARD_TEMPLATES: tuple[str, ...] = ("gallery", "research", "comparison", "audio", "checklist")
+CHECKLIST_VERDICTS: tuple[str, ...] = ("pass", "missing", "broken", "not_assessed")
 CARD_ITEM_STATUSES: tuple[str, ...] = ("candidate", "review", "accepted", "rejected", "integrated")
 APPROVAL_STATES: tuple[str, ...] = ("unreviewed", "visual_accepted", "engine_integrated")
+PROJECT_STAGES: tuple[str, ...] = ("concept", "brief_ready", "vertical_slice", "playtest_pending", "ready_for_export")
 
 CARD_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
 
@@ -56,12 +58,13 @@ SECRET_PREFIXES: tuple[str, ...] = (
     "AKIA",
 )
 
-CONTEXT_FILES: tuple[str, ...] = ("goals.md", "style.md", "preferences.md")
+CONTEXT_FILES: tuple[str, ...] = ("brief.md", "goals.md", "style.md", "preferences.md")
 
 SKILL_NAMES: tuple[str, ...] = (
     "3d-production-routing",
     "character-voxel-and-rig",
     "game-audio-workflow",
+    "game-concept-and-brief",
     "game-level-design",
     "game-ui-workflow",
     "game-vfx-workflow",
@@ -75,6 +78,11 @@ NEW_WORKSPACE_MCP_TOOLS: tuple[str, ...] = (
     "workspace_get_card",
     "workspace_upsert_card",
     "workspace_verify_delivery",
+    "workspace_get_context",
+    "workspace_put_context",
+    "workspace_list_chipsets",
+    "workspace_get_chipset",
+    "project_scan_gaps",
 )
 
 ENGINE_ONLY_MCP_TOOLS: tuple[str, ...] = (
@@ -115,6 +123,9 @@ class CardItem(TypedDict, total=False):
     model: str
     receipt_id: str
     review_note: str
+    brief_item_id: str
+    verdict: str
+    evidence: str
 
 
 class CardDocument(TypedDict, total=False):
@@ -123,6 +134,8 @@ class CardDocument(TypedDict, total=False):
     template: str
     title: str
     summary: str
+    human_playtested: bool
+    brief_ref: str
     items: list[CardItem]
 
 
