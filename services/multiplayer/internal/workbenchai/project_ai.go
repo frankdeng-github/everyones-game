@@ -238,6 +238,12 @@ func BuildProjectSystemPrompt(proj ProjectInfo, sector, targetID string, handoff
 func resolveRuntimeExec(svc *Service, runtimeID string) (string, string) {
 	if svc != nil {
 		svc.runtimeMu.Lock()
+		empty := len(svc.cachedRT) == 0
+		svc.runtimeMu.Unlock()
+		if empty {
+			svc.getRuntimes(false)
+		}
+		svc.runtimeMu.Lock()
 		for _, rt := range svc.cachedRT {
 			if rt.ID == runtimeID {
 				p := strings.TrimSpace(rt.Path)
@@ -355,18 +361,19 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var existingHandoffPath string
+	var existingHandoffPath, existingNativeID string
 	projSessMu.Lock()
 	existingSessions, _ := loadProjectSessions(proj.Path)
 	for _, s := range existingSessions {
 		if s.ID == sessID {
 			existingHandoffPath = s.HandoffPath
+			existingNativeID = s.NativeSessionID
 			break
 		}
 	}
 	projSessMu.Unlock()
 
-	sysPrompt := BuildProjectSystemPrompt(proj, strings.TrimSpace(req.Sector), strings.TrimSpace(req.TargetID), existingHandoffPath)
+	sysPrompt := BuildProjectSystemPromptWithSkills(repoRoot, proj, strings.TrimSpace(req.Sector), strings.TrimSpace(req.TargetID), existingHandoffPath, req.Prompt)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -386,20 +393,7 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 	var stdinPayload string
 	switch runtimeID {
 	case "antigravity", "claude", "codex":
-		cmd, stdinPayload = buildAICommand(ctx, runtimeID, execPath, proj.Path, perm, req.Model, configDir, "", sysPrompt, req.Prompt)
-		if runtimeID == "claude" && mcpPath != "" {
-			hasMCP := false
-			for i := 0; i < len(cmd.Args)-1; i++ {
-				if cmd.Args[i] == "--mcp-config" {
-					cmd.Args[i+1] = mcpPath
-					hasMCP = true
-					break
-				}
-			}
-			if !hasMCP {
-				cmd.Args = append(cmd.Args, "--mcp-config", mcpPath)
-			}
-		}
+		cmd, stdinPayload = buildProjectAICommand(ctx, runtimeID, execPath, proj.Path, repoRoot, mcpPath, perm, req.Model, configDir, existingNativeID, sysPrompt, req.Prompt)
 	default:
 		cmd = exec.CommandContext(ctx, execPath, "-p", req.Prompt)
 	}
@@ -433,6 +427,7 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 		parser = &parsers.AntigravityParser{}
 	}
 
+	var newNativeID string
 	var replyText strings.Builder
 	if err := cmd.Start(); err != nil {
 		emitSSE(map[string]any{"type": "error", "error": err.Error()})
@@ -457,6 +452,10 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 						if ev.Tool != nil && len(ev.Tool.FileOps) > 0 {
 							entries, _ := AppendProjectFileOps(proj.Path, sessID, ev.Tool.FileOps)
 							emitSSE(map[string]any{"type": "file_activity", "session_id": sessID, "entries": entries})
+						}
+					case "native_session":
+						if strings.TrimSpace(ev.NativeSessionID) != "" {
+							newNativeID = strings.TrimSpace(ev.NativeSessionID)
 						}
 					case "error":
 						emitSSE(map[string]any{"type": "error", "error": ev.Error})
@@ -498,6 +497,9 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 	target.TargetID = req.TargetID
 	if snapID != "" {
 		target.SnapshotID = snapID
+	}
+	if newNativeID != "" {
+		target.NativeSessionID = newNativeID
 	}
 	target.UserTurnCount++
 	userTurns := target.UserTurnCount

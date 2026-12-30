@@ -5,7 +5,7 @@ description: Author and maintain file-backed workspace cards with ETag optimisti
 
 # Workspace Authoring
 
-Manage `eg-workspace` / `eg-card` artifacts safely using `workspace_*` MCP tools.
+Manage `eg-workspace` / `eg-card` artifacts safely using `workspace_*` MCP tools (available in **Project Mode** only).
 
 ## Core Rules
 - **No Silent Overwrites**: Always read first with `workspace_get_card` to obtain the current `etag`, and pass `expected_etag` to `workspace_upsert_card`.

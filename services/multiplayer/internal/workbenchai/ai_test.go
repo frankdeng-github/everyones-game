@@ -67,6 +67,7 @@ func TestBuildAICommandProfilesAndMCP(t *testing.T) {
 
 func TestConcurrentChatStreamConflict409(t *testing.T) {
 	svc := NewService(t.TempDir())
+	svc.SetRepoModeEnabled(true)
 	svc.mu.Lock()
 	svc.sessions["wb-busy"] = &aiSession{ID: "wb-busy", Running: true}
 	svc.mu.Unlock()
@@ -84,6 +85,90 @@ func TestConcurrentChatStreamConflict409(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 Conflict for busy session, got %d", resp.StatusCode)
+	}
+}
+
+func TestWorkbenchChatStreamDeniedWhenRepoModeDisabled(t *testing.T) {
+	svc := NewService(t.TempDir())
+	mux := http.NewServeMux()
+	root := t.TempDir()
+	svc.RegisterRoutes(mux, func(http.ResponseWriter, *http.Request, bool) bool { return true }, func() string { return root })
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	resp, err := http.Post(ts.URL+"/api/v1/workbench/chat/stream", "application/json", strings.NewReader(`{"session_id":"wb-1","prompt":"hi"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when repo mode disabled, got %d", resp.StatusCode)
+	}
+}
+
+func TestBuildProjectAICommand(t *testing.T) {
+	projDir := t.TempDir()
+	repoRoot := t.TempDir()
+	mcpPath := filepath.Join(projDir, ".mcp.json")
+
+	// Claude: strict mcp config, restricted, full-access clamped to acceptEdits.
+	claudeCfg := t.TempDir()
+	cmdClaude, stdinClaude := buildProjectAICommand(
+		context.Background(), "claude", "claude", projDir, repoRoot, mcpPath, "full-access", "sonnet", claudeCfg, "nat-1", "sys", "hello",
+	)
+	joinedClaude := strings.Join(cmdClaude.Args, " ")
+	for _, want := range []string{"--restricted", "--strict-mcp-config", "--mcp-config " + mcpPath, "--permission-mode acceptEdits", "--resume nat-1", "--model sonnet"} {
+		if !strings.Contains(joinedClaude, want) {
+			t.Fatalf("claude args missing %q: %v", want, cmdClaude.Args)
+		}
+	}
+	if strings.Contains(joinedClaude, "bypassPermissions") || strings.Contains(joinedClaude, "dangerously-skip-permissions") {
+		t.Fatalf("claude args must not contain bypass flags: %v", cmdClaude.Args)
+	}
+	if cmdClaude.Dir != projDir || stdinClaude != "hello" {
+		t.Fatalf("unexpected claude dir/stdin: %q / %q", cmdClaude.Dir, stdinClaude)
+	}
+
+	// Codex: full-access clamped to workspace-write, resume, TOML mcp_servers.
+	codexHome := t.TempDir()
+	cmdCodex, stdinCodex := buildProjectAICommand(
+		context.Background(), "codex", "codex", projDir, repoRoot, mcpPath, "full-access", "o3", codexHome, "codex-nat", "sys", "hello",
+	)
+	joinedCodex := strings.Join(cmdCodex.Args, " ")
+	for _, want := range []string{"exec resume codex-nat", "-s workspace-write", "mcp_servers.everyones-game.command=", "-m o3"} {
+		if !strings.Contains(joinedCodex, want) {
+			t.Fatalf("codex args missing %q: %v", want, cmdCodex.Args)
+		}
+	}
+	if strings.Contains(joinedCodex, "danger-full-access") {
+		t.Fatalf("codex args must not contain danger-full-access: %v", cmdCodex.Args)
+	}
+	if cmdCodex.Dir != projDir || stdinCodex != "hello" {
+		t.Fatalf("unexpected codex dir/stdin: %q / %q", cmdCodex.Dir, stdinCodex)
+	}
+
+	// Antigravity: --no-server --sandbox, deny command(*) + repoRoot, read-only denies write_file(*).
+	cmdAgy, _ := buildProjectAICommand(
+		context.Background(), "antigravity", "agy", projDir, repoRoot, mcpPath, "read-only", "gemini", "", "", "sys", "hello",
+	)
+	joinedAgy := strings.Join(cmdAgy.Args, " ")
+	if !strings.Contains(joinedAgy, "--no-server") || !strings.Contains(joinedAgy, "--sandbox") {
+		t.Fatalf("agy args missing --no-server or --sandbox: %v", cmdAgy.Args)
+	}
+	if strings.Contains(joinedAgy, "--dangerously-skip-permissions") {
+		t.Fatalf("agy args must not contain --dangerously-skip-permissions: %v", cmdAgy.Args)
+	}
+	var settingsJSON string
+	for i := 0; i < len(cmdAgy.Args)-1; i++ {
+		if cmdAgy.Args[i] == "--settings" {
+			settingsJSON = cmdAgy.Args[i+1]
+			break
+		}
+	}
+	for _, want := range []string{"command(*)", "write_file(*)", "write_file(" + filepath.Clean(repoRoot) + ")", "mcp(everyones-game/eg_get_catalog)"} {
+		if !strings.Contains(settingsJSON, want) {
+			t.Fatalf("agy read-only settings missing %q: %s", want, settingsJSON)
+		}
 	}
 }
 

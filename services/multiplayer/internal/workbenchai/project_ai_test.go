@@ -175,3 +175,45 @@ func TestProjectAIMessageAliasAbortAliasAndContextInjection(t *testing.T) {
 		t.Fatalf("POST /ai/abort = %d, want 200: %s", rrAbort.Code, rrAbort.Body.String())
 	}
 }
+
+func TestProjectAINativeSessionPersistence(t *testing.T) {
+	projDir := t.TempDir()
+	prov := &mockProjectProvider{
+		projects: map[string]ProjectInfo{"p-nat": {ID: "p-nat", Name: "NativeProj", Path: projDir}},
+		repoRoot: t.TempDir(),
+	}
+	svc := NewService(t.TempDir())
+	mux := http.NewServeMux()
+	svc.RegisterProjectRoutes(mux, prov)
+
+	// Fake claude script that emits stream-json with session_id (captured as native_session).
+	fakeBinDir := t.TempDir()
+	fakeClaude := filepath.Join(fakeBinDir, "claude")
+	script := "#!/bin/sh\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"nat-xyz-123\"}'\necho '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}'\n"
+	if err := os.WriteFile(fakeClaude, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc.runtimeMu.Lock()
+	svc.cachedRT = []aiRuntimeInfo{{ID: "claude", Path: fakeClaude, Available: true}}
+	svc.runtimeMu.Unlock()
+
+	body, _ := json.Marshal(map[string]any{
+		"session_id": "sess-nat-1",
+		"runtime":    "claude",
+		"prompt":     "hello",
+	})
+	req := httptest.NewRequest("POST", "/api/v1/projects/p-nat/ai/chat/stream", bytes.NewReader(body))
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("POST /ai/chat/stream = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+
+	sessions, err := loadProjectSessions(projDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || sessions[0].NativeSessionID != "nat-xyz-123" {
+		t.Fatalf("expected NativeSessionID=nat-xyz-123, got %+v", sessions)
+	}
+}

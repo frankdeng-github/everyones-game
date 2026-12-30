@@ -128,7 +128,7 @@ func (s *Service) handleEntity3DStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleEntityConceptEnqueue(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
@@ -151,7 +151,7 @@ func (s *Service) handleEntityConceptEnqueue(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Service) handleEntityConceptGenerate(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
@@ -178,7 +178,7 @@ func (s *Service) handleEntityConceptGenerate(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Service) handleEntityConceptSync(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	var req struct {
@@ -195,7 +195,7 @@ func (s *Service) handleEntityConceptSync(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) handleEntityConceptUpload(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
@@ -257,7 +257,7 @@ func (s *Service) handleEntityConceptUpload(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
@@ -310,7 +310,7 @@ func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Service) handleEntityModelUpload(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
@@ -411,7 +411,7 @@ func (s *Service) handleEntityModelUpload(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) handleEntityModelNormalize(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
@@ -445,7 +445,7 @@ func (s *Service) handleEntityModelNormalize(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Service) handleEntityVisualPut(w http.ResponseWriter, r *http.Request) {
-	if !s.requireWorkbenchLocal(w, r, true) {
+	if !s.requireRepoWrite(w, r) {
 		return
 	}
 	key := r.PathValue("key")
