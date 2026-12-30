@@ -15,7 +15,7 @@ Author playable spaces, biomes, and structures following `DESIGN.md` (`Sunlit Ce
 3. **Implementation**:
    - Author world data via `eg_upsert_biome`, `eg_upsert_map`, and `eg_upsert_structure`.
    - In project mode, wire interactive spaces with `project_upsert_block`, `project_upsert_container`, `project_upsert_trigger_graph`, and `project_write_rhai_script`.
-   - Adjust scene nodes with `godot_add_node`, `godot_update_node_properties`, `godot_delete_node`, and `godot_save_scene`.
+   - Adjust scene nodes with `godot_add_node`, `godot_update_node_properties`, `godot_delete_node`, and `godot_save_scene` (**Engine Dev Mode only**; in **Project Mode**, author maps/structures via `eg_get_catalog`, `eg_upsert_*`, `project_upsert_*`, `workspace_*`).
 4. **Verification**:
-   - Reload via `godot_reload_project`, capture views with `godot_capture_screenshot`, and check `godot_get_runtime_errors`.
-   - Run `project_validate` / `eg_run_verify` and `workspace_verify_delivery` before promoting to `accepted`.
+   - Reload via `godot_reload_project`, capture views with `godot_capture_screenshot` (requires live Godot Editor bridge `:18085`; when offline, fall back to `entity_inspect_3d_model` 4-view contact sheet + `project_validate`), and check `godot_get_runtime_errors`.
+   - Run `project_validate` (**Project Mode**) / `eg_run_verify` (**Engine Dev Mode only**) and `workspace_verify_delivery` before promoting to `accepted`.

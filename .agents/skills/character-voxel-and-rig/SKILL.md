@@ -17,8 +17,8 @@ Produce voxel characters and articulated entities aligned with `DESIGN.md` (`Sun
    - Store each iteration as a separate `candidate` entry in `workspace_upsert_card` (pass `expected_etag`; preserve `rejected` takes).
 3. **Inspection & Godot Integration**:
    - Inspect mesh bounds and rig attachment points via `entity_inspect_3d_model`.
-   - Reimport into Godot with `godot_reimport_assets`, inspect `godot_get_scene_tree`, and capture turntables via `godot_capture_screenshot`.
+   - Reimport into Godot with `godot_reimport_assets` (**Engine Dev Mode only**; in **Project Mode**, use `godot_reload_project`), inspect `godot_get_scene_tree`, and capture turntables via `godot_capture_screenshot` (requires live Godot Editor bridge `:18085`; when offline, fall back to `entity_inspect_3d_model` 4-view contact sheet + `project_validate`).
 4. **Verification & Acceptance**:
    - Register entity metadata with `eg_upsert_entity`.
-   - Run `eg_run_verify` and `godot_get_runtime_errors` to confirm zero runtime warnings.
+   - Run `eg_run_verify` (**Engine Dev Mode only**; in **Project Mode**, use `project_validate`) and `godot_get_runtime_errors` to confirm zero runtime warnings.
    - Finalize delivery with `workspace_verify_delivery` before marking `accepted`.
