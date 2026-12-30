@@ -1,4 +1,4 @@
-import { state, hooks, el, showToast, injectAIPrompt } from "./state.js";
+import { state, hooks, el, showToast, formatApiError, injectAIPrompt } from "./state.js";
 import { renderSafeMarkdown } from "./ai.js";
 
 const TEMPLATES = ["gallery", "research", "comparison", "audio", "checklist"];
@@ -26,7 +26,7 @@ let initialized = false;
 let dragSourceIndex = -1;
 
 function activeProjectId() {
-  return state.activeProjectId || "sample_project";
+  return state.activeProjectId || state.projects?.[0]?.id || "";
 }
 
 function cardsState() {
@@ -116,7 +116,7 @@ async function loadWorkspaceGaps(pid) {
 export async function loadWorkspaceCards(projectId = activeProjectId()) {
   const ws = cardsState();
   const pid = projectId || activeProjectId();
-  if (pid === "__repo__") {
+  if (!pid || pid === "__repo__") {
     ws.workspace = null;
     ws.cards = [];
     ws.activeStepPath = "";
@@ -135,7 +135,7 @@ export async function loadWorkspaceCards(projectId = activeProjectId()) {
     loadWorkspaceGaps(pid),
   ]);
   if (!res.ok) {
-    showToast((res.data && (res.data.error || res.data.message)) || `加载评审卡失败 (${res.status})`);
+    showToast(formatApiError(res.data, `加载评审卡失败 (${res.status})`));
     renderCardsBoard();
     return;
   }
@@ -170,7 +170,7 @@ export async function openWorkspaceCard(stepPath, cardId) {
   const url = `/api/v1/projects/${encodeURIComponent(pid)}/workspace/cards/${encodeURIComponent(stepPath)}/${encodeURIComponent(cardId)}`;
   const res = await apiFetchJson(url);
   if (!res.ok) {
-    showToast((res.data && (res.data.error || res.data.message)) || `打开评审卡失败 (${res.status})`);
+    showToast(formatApiError(res.data, `打开评审卡失败 (${res.status})`));
     return;
   }
   ws.activeStepPath = stepPath;
@@ -228,7 +228,7 @@ async function saveCardDoc(docToSave, exitEditOnSuccess = true) {
     return false;
   }
   if (!res.ok) {
-    showToast((res.data && (res.data.error || res.data.message)) || `保存失败 (${res.status})`);
+    showToast(formatApiError(res.data, `保存失败 (${res.status})`));
     return false;
   }
 
@@ -282,7 +282,7 @@ async function uploadMediaFile(file, targetItemIndex, fieldName) {
     body: form,
   });
   if (!res.ok) {
-    showToast((res.data && (res.data.error || res.data.message)) || `上传媒体失败 (${res.status})`);
+    showToast(formatApiError(res.data, `上传媒体失败 (${res.status})`));
     return;
   }
   const relPath = res.data?.path || res.data?.media_path || res.data?.filename || file.name;
@@ -445,7 +445,7 @@ function openNewCardDialog() {
       }),
     });
     if (!res.ok) {
-      showToast((res.data && (res.data.error || res.data.message)) || `创建失败 (${res.status})`);
+      showToast(formatApiError(res.data, `创建失败 (${res.status})`));
       return;
     }
     dlg.close();
@@ -526,7 +526,7 @@ async function openContextDialog() {
         }
       );
       if (!res.ok) {
-        showToast((res.data && (res.data.error || res.data.message)) || `保存失败 (${res.status})`);
+        showToast(formatApiError(res.data, `保存失败 (${res.status})`));
         return;
       }
       showToast(`已保存 ${activeFile}`);
@@ -545,7 +545,7 @@ async function runDeliveryAction(action) {
   const url = `/api/v1/projects/${encodeURIComponent(pid)}/workspace/cards/${encodeURIComponent(ws.activeStepPath)}/delivery/${action}`;
   const res = await apiFetchJson(url, { method: "POST" });
   if (!res.ok) {
-    showToast((res.data && (res.data.error || res.data.message)) || `交付检查失败 (${res.status})`);
+    showToast(formatApiError(res.data, `交付检查失败 (${res.status})`));
     return;
   }
   ws.deliveryResult = res.data;

@@ -104,16 +104,18 @@ export async function loadArtGaps() {
     }));
     renderArtGaps();
     renderArtStatusBadges();
-    const pid = encodeURIComponent(state.activeProjectId || "sample_project");
-    fetch(`/api/v1/workbench/art/prompt/specs?project_id=${pid}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((info) => {
-        const badge = el("art-style-summary");
-        if (badge && info?.style_bible?.chipset_id) {
-          badge.textContent = `风格圣经: ${info.style_bible.chipset_id}`;
-        }
-      })
-      .catch(() => {});
+    const pid = state.activeProjectId || state.projects?.[0]?.id || "";
+    if (pid) {
+      fetch(`/api/v1/workbench/art/prompt/specs?project_id=${encodeURIComponent(pid)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((info) => {
+          const badge = el("art-style-summary");
+          if (badge && info?.style_bible?.chipset_id) {
+            badge.textContent = `风格圣经: ${info.style_bible.chipset_id}`;
+          }
+        })
+        .catch(() => {});
+    }
   } catch (err) {
     showToast(`扫描美术缺口异常：${err.message}`);
   }

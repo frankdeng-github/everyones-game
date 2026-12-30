@@ -1,4 +1,4 @@
-import { state, hooks, el, showToast, sendPromptToAI, injectAIPrompt } from "./state.js";
+import { state, hooks, el, showToast, formatApiError, sendPromptToAI, injectAIPrompt } from "./state.js";
 
 export function renderEngineCards() {
   const box = el("engine-cards");
@@ -233,7 +233,7 @@ function renderRuntimeModalCards() {
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          showToast(`保存失败：${err.error || res.status}`);
+          showToast(`保存失败：${formatApiError(err, res.status)}`);
         } else {
           showToast(`已保存 ${rt.label || rt.id} 配置`);
           await loadRuntimes(false);
@@ -650,7 +650,7 @@ async function triggerHandoff() {
     );
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      showToast(`交接失败：${err.error || res.status}`);
+      showToast(`交接失败：${formatApiError(err, res.status)}`);
       return;
     }
     const data = await res.json();
@@ -932,7 +932,7 @@ export function initAI() {
         aiCard.waitingEl.hidden = true;
         aiCard.statusEl.textContent = "失败";
         aiCard.errBox.hidden = false;
-        aiCard.errBox.textContent = `请求失败 (${res.status})：${errBody.error || errBody.message || "AI 引擎不可用"}`;
+        aiCard.errBox.textContent = `请求失败 (${res.status})：${formatApiError(errBody, "AI 引擎不可用")}`;
         return;
       }
 

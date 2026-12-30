@@ -43,7 +43,7 @@ export const state = {
   },
   abortController: null,
   projects: [],
-  activeProjectId: "sample_project",
+  activeProjectId: "",
   repoModeEnabled: false,
   activeSector: "blocks",
   activeTargetId: "",
@@ -102,6 +102,18 @@ export const hooks = {
 };
 
 export const el = (id) => document.getElementById(id);
+
+export function formatApiError(data, fallback = "") {
+  if (!data) return String(fallback || "");
+  if (typeof data === "string") return data;
+  if (typeof data.error === "string" && data.error) return data.error;
+  if (data.error && typeof data.error === "object") {
+    if (data.error.message) return String(data.error.message);
+    if (data.error.code) return String(data.error.code);
+  }
+  if (typeof data.message === "string" && data.message) return data.message;
+  return String(fallback || "");
+}
 
 export function showToast(msg) {
   const toast = el("toast");

@@ -12,7 +12,7 @@ let promptState = {
 };
 
 function currentProjectId() {
-  return state.activeProjectId || "sample_project";
+  return state.activeProjectId || state.projects?.[0]?.id || "";
 }
 
 function collectSpecFromUI() {
@@ -110,8 +110,10 @@ async function loadStyleChipsets() {
 
 async function loadEntityPromptSpec(ent) {
   if (!ent) return;
+  const pid = currentProjectId();
+  if (!pid) return;
   try {
-    const url = `/api/v1/workbench/art/prompt/specs?project_id=${encodeURIComponent(currentProjectId())}&asset_id=${encodeURIComponent(ent.key)}&kind=entity_concept`;
+    const url = `/api/v1/workbench/art/prompt/specs?project_id=${encodeURIComponent(pid)}&asset_id=${encodeURIComponent(ent.key)}&kind=entity_concept`;
     const res = await fetch(url);
     if (!res.ok) return;
     const data = await res.json();

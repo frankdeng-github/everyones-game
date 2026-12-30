@@ -1,4 +1,4 @@
-import { state, hooks, el, showToast } from "./state.js";
+import { state, hooks, el, showToast, formatApiError } from "./state.js";
 
 function activeProjectId(projectId) {
   return projectId || state.activeProjectId || "";
@@ -60,7 +60,7 @@ export async function openFileDiff(relPath, snapshotId = "") {
       const err = await res.json().catch(() => ({}));
       if (bodyEl) {
         bodyEl.textContent = "";
-        bodyEl.appendChild(buildTextSpan("diff-error", err.error || `加载失败 (${res.status})`));
+        bodyEl.appendChild(buildTextSpan("diff-error", formatApiError(err, `加载失败 (${res.status})`)));
       }
       return;
     }
@@ -88,7 +88,7 @@ async function restoreSnapshot(projectId, snapId) {
     );
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      showToast(`回滚失败：${err.error || res.status}`);
+      showToast(`回滚失败：${formatApiError(err, res.status)}`);
       return;
     }
     showToast(`已回滚到快照 ${snapId}`);
