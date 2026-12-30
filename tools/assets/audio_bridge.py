@@ -541,14 +541,48 @@ def inspect_wav_bytes(wav_bytes: bytes) -> dict[str, Any]:
     }
 
 
+def _apply_timbre_variation(samples: list[float], sample_rate: int, rng: random.Random) -> list[float]:
+    """Audibly re-voice a procedural take: pitch/rate shift, brightness filter and decay tilt."""
+    n = len(samples)
+    rate = rng.uniform(0.80, 1.25)
+    if abs(rate - 1.0) < 0.06:
+        rate = 1.0 + (0.08 if rate >= 1.0 else -0.08)
+    shifted = [0.0] * n
+    for i in range(n):
+        src = i * rate
+        j = int(src)
+        if j + 1 >= n:
+            break
+        frac = src - j
+        shifted[i] = samples[j] * (1.0 - frac) + samples[j + 1] * frac
+
+    # One-pole low-pass; alpha near 1.0 keeps it bright, low alpha makes it duller/softer.
+    alpha = rng.uniform(0.18, 1.0)
+    decay_tilt = rng.uniform(0.0, 9.0)
+    out = [0.0] * n
+    lp = 0.0
+    for i in range(n):
+        lp += alpha * (shifted[i] - lp)
+        t = i / sample_rate
+        out[i] = lp * math.exp(-t * decay_tilt)
+    return out
+
+
 def synthesize_procedural_wav(
     asset_id: str,
     duration_sec: float = 0.35,
     sample_rate: int = 44100,
+    variation: int = 0,
 ) -> bytes:
-    """Deterministic pure-Python procedural SFX synthesizer with crisp <20ms transients."""
+    """Pure-Python procedural SFX synthesizer with crisp <20ms transients.
+
+    variation == 0 yields the canonical deterministic take for ``asset_id``; any other value
+    reseeds the noise layers and re-voices pitch / brightness / decay so a regenerate click
+    produces an audibly new variant.
+    """
     seed = int.from_bytes(hashlib.sha256(asset_id.encode("utf-8")).digest()[:4], "little")
-    rng = random.Random(seed)
+    variation = int(variation or 0)
+    rng = random.Random(seed if variation == 0 else (seed ^ (variation * 2654435761)) & 0xFFFFFFFF)
     n = max(int(sample_rate * max(0.06, duration_sec)), 256)
     samples: list[float] = [0.0] * n
 
@@ -788,6 +822,9 @@ def synthesize_procedural_wav(
                 + 0.35 * (rng.random() * 2.0 - 1.0) * math.exp(-t * 40.0)
             ) * env
 
+    if variation != 0:
+        samples = _apply_timbre_variation(samples, sample_rate, random.Random(variation))
+
     return _encode_wav_pcm16(samples, sample_rate=sample_rate)
 
 
@@ -982,6 +1019,7 @@ def generate_audio_asset(
     fallback_procedural: bool = False,
     model: str = DEFAULT_MIRLI_MODEL,
     out_format: str = "ogg",
+    variation: int = 0,
 ) -> dict[str, Any]:
     if not _ASSET_ID_RE.fullmatch(asset_id):
         raise ValueError(f"Invalid asset_id {asset_id!r}; expected [a-z0-9_]+")
@@ -1008,7 +1046,7 @@ def generate_audio_asset(
     used_model: str | None = None
 
     if chosen == "procedural":
-        raw_wav = synthesize_procedural_wav(asset_id, duration_sec=eff_duration)
+        raw_wav = synthesize_procedural_wav(asset_id, duration_sec=eff_duration, variation=variation)
         source_label = "procedural_sfx"
     else:
         try:
@@ -1018,7 +1056,9 @@ def generate_audio_asset(
                 raw_wav = generate_via_mirli(mirli_url, eff_prompt, max(eff_duration, 1.0), model=model)
             used_model = model
             if chosen == "hybrid" and not eff_loop:
-                transient = synthesize_procedural_wav(asset_id, duration_sec=min(eff_duration, 0.25))
+                transient = synthesize_procedural_wav(
+                    asset_id, duration_sec=min(eff_duration, 0.25), variation=variation
+                )
                 processed_wav = postprocess_wav(raw_wav, eff_duration, loop=False, transient_wav=transient)
                 source_label = "hybrid_mirli_procedural"
             else:
@@ -1027,7 +1067,7 @@ def generate_audio_asset(
         except Exception:
             if not fallback_procedural:
                 raise
-            raw_wav = synthesize_procedural_wav(asset_id, duration_sec=eff_duration)
+            raw_wav = synthesize_procedural_wav(asset_id, duration_sec=eff_duration, variation=variation)
             processed_wav = postprocess_wav(raw_wav, eff_duration, loop=eff_loop)
             source_label = "procedural_sfx"
         else:
@@ -1072,6 +1112,7 @@ def generate_audio_asset(
         "format": final_fmt,
         "source": source_label,
         "model": used_model,
+        "variation": variation,
         "qa": qa,
     }
 
@@ -1152,6 +1193,7 @@ def main(argv: list[str] | None = None) -> int:
     p_gen.add_argument("--fallback-procedural", action="store_true")
     p_gen.add_argument("--model", default=DEFAULT_MIRLI_MODEL)
     p_gen.add_argument("--format", dest="out_format", default="ogg", choices=["ogg", "wav"])
+    p_gen.add_argument("--variation", type=int, default=0, help="0 = canonical procedural take; other values = new variant")
 
     p_pack = sub.add_parser("generate-starter")
     p_pack.add_argument("--root", type=Path, default=ROOT)
@@ -1193,6 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
                 fallback_procedural=args.fallback_procedural,
                 model=args.model,
                 out_format=args.out_format,
+                variation=args.variation,
             )
         elif args.command == "generate-starter":
             result = generate_starter_pack(

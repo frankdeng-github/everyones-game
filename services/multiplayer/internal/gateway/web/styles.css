@@ -1352,6 +1352,11 @@ tr.selected-row { background: #F5E6DA; }
   color: var(--text-dark);
 }
 
+.audio-procedural-hint {
+  margin: 0;
+  font-size: 12px;
+}
+
 .audio-bound-row {
   display: flex;
   flex-wrap: wrap;

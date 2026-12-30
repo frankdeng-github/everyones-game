@@ -60,6 +60,29 @@ def test_generate_procedural_updates_manifest_and_passes_qa(tmp_path: Path) -> N
     assert manifest["audio"][0]["name"] == "ui_click"
 
 
+def test_procedural_variation_regenerates_audibly_new_take(tmp_path: Path) -> None:
+    canonical_a = audio_bridge.synthesize_procedural_wav("player_jump", duration_sec=0.25)
+    canonical_b = audio_bridge.synthesize_procedural_wav("player_jump", duration_sec=0.25, variation=0)
+    assert canonical_a == canonical_b, "variation=0 must stay the deterministic canonical take"
+
+    var_1 = audio_bridge.synthesize_procedural_wav("player_jump", duration_sec=0.25, variation=101)
+    var_2 = audio_bridge.synthesize_procedural_wav("player_jump", duration_sec=0.25, variation=202)
+    assert len({canonical_a, var_1, var_2}) == 3
+    assert var_1 == audio_bridge.synthesize_procedural_wav("player_jump", duration_sec=0.25, variation=101)
+
+    repo = tmp_path / "repo"
+    (repo / "assets").mkdir(parents=True)
+    first = audio_bridge.generate_audio_asset(repo, "player_jump", provider="procedural", out_format="wav", variation=7)
+    bytes_first = (repo / first["path"]).read_bytes()
+    second = audio_bridge.generate_audio_asset(repo, "player_jump", provider="procedural", out_format="wav", variation=8)
+    bytes_second = (repo / second["path"]).read_bytes()
+    assert first["variation"] == 7 and second["variation"] == 8
+    assert bytes_first != bytes_second
+    for res in (first, second):
+        assert res["qa"]["silent"] is False
+        assert res["qa"]["clipping"] is False
+
+
 def test_generate_mirli_and_hybrid_via_mock_http_server(tmp_path: Path) -> None:
     raw_wav = audio_bridge.synthesize_procedural_wav("block_break", duration_sec=0.45)
     # Prepend 40ms of silence to verify leading-silence trimming in postprocess_wav
