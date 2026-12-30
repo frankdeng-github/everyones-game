@@ -46,6 +46,7 @@ CC0_RIGGED_CATALOG: list[dict[str, Any]] = [
         "author": "Quaternius",
         "source": "quaternius",
         "source_url": "https://quaternius.com/packs/universalcharacter.html",
+        "download_mode": "manual_local_catalog",
     },
     {
         "asset_id": "quaternius-cute-monsters",
@@ -59,6 +60,7 @@ CC0_RIGGED_CATALOG: list[dict[str, Any]] = [
         "author": "Quaternius",
         "source": "quaternius",
         "source_url": "https://quaternius.com/packs/cutemonsters.html",
+        "download_mode": "manual_local_catalog",
     },
     {
         "asset_id": "quaternius-modular-hero",
@@ -72,6 +74,7 @@ CC0_RIGGED_CATALOG: list[dict[str, Any]] = [
         "author": "Quaternius",
         "source": "quaternius",
         "source_url": "https://quaternius.com/packs/modularhero.html",
+        "download_mode": "manual_local_catalog",
     },
     {
         "asset_id": "kenney-animated-characters",
@@ -85,6 +88,7 @@ CC0_RIGGED_CATALOG: list[dict[str, Any]] = [
         "author": "Kenney",
         "source": "kenney",
         "source_url": "https://kenney.nl/assets/animated-characters-1",
+        "download_mode": "manual_local_catalog",
     },
 ]
 
@@ -370,18 +374,24 @@ def _search_local_catalog(query: str, kind: str, limit: int, local_dir: Path | N
         if kind != "all" and ikind != kind:
             continue
         if _matches_query(terms, item.get("asset_id"), item.get("name"), item.get("categories"), item.get("tags")):
-            out.append({
+            entry = {
                 "source": "local_catalog",
                 "asset_id": str(item.get("asset_id")),
                 "name": str(item.get("name") or item.get("asset_id")),
                 "kind": ikind,
+                "rigged": bool(item.get("rigged", False)),
                 "license": str(item.get("license") or "CC0-1.0"),
                 "author": str(item.get("author") or "Local CC0 Catalog"),
                 "categories": list(item.get("categories") or []),
                 "tags": list(item.get("tags") or []),
                 "source_url": str(item.get("source_url") or ""),
                 "attribution": str(item.get("attribution") or f"{item.get('name')} (CC0-1.0)"),
-            })
+            }
+            if item.get("asset_type"):
+                entry["asset_type"] = str(item["asset_type"])
+            elif entry["rigged"]:
+                entry["asset_type"] = "character"
+            out.append(entry)
             if len(out) >= limit:
                 break
     return out
@@ -406,6 +416,7 @@ def _search_rigged_catalog(query: str, kind: str, limit: int) -> list[dict[str, 
                 "categories": item["categories"],
                 "tags": item["tags"],
                 "source_url": item["source_url"],
+                "download_mode": item.get("download_mode", "manual_local_catalog"),
                 "attribution": f"{item['name']} by {item['author']} (CC0-1.0)",
             })
             if len(out) >= limit:
@@ -428,7 +439,7 @@ def search_cc0_assets(
     """Search CC0 models and textures across Poly Haven, ambientCG, Kenney, rigged character packs, and local catalogs."""
     if kind not in {"model", "texture", "all"}:
         raise ValueError(f"Invalid kind: {kind}")
-    if source not in {"all", "polyhaven", "ambientcg", "kenney", "local_catalog"}:
+    if source not in {"all", "polyhaven", "ambientcg", "kenney", "rigged_catalog", "local_catalog"}:
         raise ValueError(f"Invalid source: {source}")
 
     ph_base = (polyhaven_base or POLYHAVEN_API_BASE).rstrip("/")
@@ -450,6 +461,11 @@ def search_cc0_assets(
                 items.extend(_search_rigged_catalog(query, kind, rem))
             elif src == "kenney":
                 items.extend(_search_kenney(query, kind, rem))
+                seen_ids = {it["asset_id"] for it in items}
+                for rit in _search_rigged_catalog(query, kind, rem):
+                    if rit.get("source") == "kenney" and rit["asset_id"] not in seen_ids:
+                        items.append(rit)
+                        seen_ids.add(rit["asset_id"])
             elif src == "polyhaven":
                 items.extend(_search_polyhaven(query, kind, rem, ph_base))
             elif src == "ambientcg":
@@ -643,6 +659,33 @@ def import_cc0_asset(
             src_file, meta = _download_polyhaven(asset_id, kind, tmp_dir, ph_base)
         elif source == "ambientcg":
             src_file, meta = _download_ambientcg(asset_id, kind, tmp_dir, acg_base)
+        elif source in ("rigged_catalog", "quaternius") or (
+            source == "kenney" and any(r["asset_id"] == asset_id for r in CC0_RIGGED_CATALOG)
+        ):
+            rig_entry = next((r for r in CC0_RIGGED_CATALOG if r["asset_id"] == asset_id), None)
+            if not rig_entry:
+                raise ValueError(f"Unknown rigged CC0 pack: {asset_id}")
+            local_items = _scan_local_catalog(loc_dir)
+            local_match = next(
+                (
+                    i
+                    for i in local_items
+                    if i.get("asset_id") == asset_id or i.get("pack_id") == asset_id
+                ),
+                None,
+            )
+            if not local_match:
+                raise ValueError(
+                    f"Pack '{asset_id}' ({rig_entry['author']}, {rig_entry['license']}) requires manual download from "
+                    f"{rig_entry['source_url']}; extract into EG_CC0_LOCAL_DIR and import via source='local_catalog'."
+                )
+            src_file = Path(local_match["file_path"])
+            meta = {
+                "license": str(rig_entry["license"]),
+                "author": str(rig_entry["author"]),
+                "source_url": str(rig_entry["source_url"]),
+                "attribution": f"{rig_entry['name']} by {rig_entry['author']} ({rig_entry['license']})",
+            }
         elif source == "kenney":
             match = next((k for k in KENNEY_CC0_CATALOG if k["asset_id"] == asset_id), None)
             if not match:
@@ -777,8 +820,10 @@ def main(argv: list[str] | None = None) -> int:
     p_search = sub.add_parser("search")
     p_search.add_argument("--query", required=True)
     p_search.add_argument("--kind", default="model", choices=["model", "texture", "all"])
-    p_search.add_argument("--source", default="all", choices=["all", "polyhaven", "ambientcg", "kenney", "local_catalog"])
+    p_search.add_argument("--source", default="all", choices=["all", "polyhaven", "ambientcg", "kenney", "rigged_catalog", "local_catalog"])
     p_search.add_argument("--limit", type=int, default=10)
+    p_search.add_argument("--asset-type", default=None)
+    p_search.add_argument("--rigged-only", action="store_true")
     p_search.add_argument("--local-catalog", type=Path, default=None)
 
     p_imp = sub.add_parser("import")
@@ -813,6 +858,8 @@ def main(argv: list[str] | None = None) -> int:
                 kind=args.kind,
                 source=args.source,
                 limit=args.limit,
+                asset_type=args.asset_type,
+                rigged_only=args.rigged_only,
                 local_catalog_dir=args.local_catalog,
             )
         elif args.command == "import":

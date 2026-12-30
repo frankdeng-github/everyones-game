@@ -80,34 +80,72 @@ func _init() -> void:
 		return
 	hero_3d.queue_free()
 
-	# Dual-mode AnimationPlayer test
-	var anim_root := Node3D.new()
-	var anim_player := AnimationPlayer.new()
-	var anim_lib := AnimationLibrary.new()
-	var idle_anim := Animation.new()
-	idle_anim.length = 1.0
-	var walk_anim := Animation.new()
-	walk_anim.length = 1.0
-	anim_lib.add_animation("Idle", idle_anim)
-	anim_lib.add_animation("Walk_Loop", walk_anim)
-	anim_player.add_animation_library("", anim_lib)
-	anim_root.add_child(anim_player)
+	# Dual-mode AnimationPlayer test (synonym resolution, crossfade, hurt_flash, duplicate independence)
+	var sample_clips := PackedStringArray(["Standing", "Sprint", "Sword_Slash", "HitReact"])
+	if model_loader.resolve_clip_name(sample_clips, "idle") != "Standing" or model_loader.resolve_clip_name(sample_clips, "run") != "Sprint" or model_loader.resolve_clip_name(sample_clips, "attack") != "Sword_Slash" or model_loader.resolve_clip_name(sample_clips, "hurt") != "HitReact":
+		printerr("[HEADLESS_VERIFY] FAIL: resolve_clip_name synonym mismatch")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
 
-	model_loader.animate_model(anim_root, 0.5, false, false, false)
-	if String(anim_player.current_animation) != "Idle":
-		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer idle clip mismatch got=%s" % String(anim_player.current_animation))
-		anim_root.queue_free()
+	var anim_a := Node3D.new()
+	var anim_mesh := MeshInstance3D.new()
+	anim_a.add_child(anim_mesh)
+	var anim_player := AnimationPlayer.new()
+	anim_player.name = "AnimationPlayer"
+	var anim_lib := AnimationLibrary.new()
+	for cname in sample_clips:
+		var a := Animation.new()
+		a.length = 1.0
+		anim_lib.add_animation(cname, a)
+	anim_player.add_animation_library("", anim_lib)
+	anim_a.add_child(anim_player)
+
+	var anim_b := anim_a.duplicate() as Node3D
+	var ap_b := anim_b.find_child("AnimationPlayer", true, false) as AnimationPlayer
+
+	model_loader.animate_model(anim_a, 0.5, false, false, false)
+	if String(anim_player.current_animation) != "Standing":
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer idle synonym mismatch got=%s" % String(anim_player.current_animation))
+		anim_a.queue_free()
+		anim_b.queue_free()
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
-	model_loader.animate_model(anim_root, 0.5, true, false, false)
-	if String(anim_player.current_animation) != "Walk_Loop":
-		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer walk clip mismatch got=%s" % String(anim_player.current_animation))
-		anim_root.queue_free()
+	model_loader.animate_model(anim_b, 0.5, true, false, false)
+	if String(ap_b.current_animation) != "Sprint" or String(anim_player.current_animation) != "Standing":
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer duplicate/walk->run fallback mismatch a=%s b=%s" % [String(anim_player.current_animation), String(ap_b.current_animation)])
+		anim_a.queue_free()
+		anim_b.queue_free()
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
-	anim_root.queue_free()
+	model_loader.animate_model(anim_a, 0.5, false, true, false)
+	if String(anim_player.current_animation) != "Sword_Slash":
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer attack synonym mismatch got=%s" % String(anim_player.current_animation))
+		anim_a.queue_free()
+		anim_b.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(anim_a, 0.5, false, false, true)
+	if String(anim_player.current_animation) != "HitReact" or anim_mesh.material_override == null:
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer hurt_flash mismatch got=%s" % String(anim_player.current_animation))
+		anim_a.queue_free()
+		anim_b.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(anim_a, 0.6, false, false, false)
+	if String(anim_player.current_animation) != "Standing" or anim_mesh.material_override != null:
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer hurt_flash clear mismatch got=%s" % String(anim_player.current_animation))
+		anim_a.queue_free()
+		anim_b.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	anim_a.queue_free()
+	anim_b.queue_free()
 
 	var root_node := main_scene.instantiate()
 	var wc := root_node.get_node_or_null("WorldController")

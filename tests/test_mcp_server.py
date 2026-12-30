@@ -297,3 +297,26 @@ def test_cc0_import_asset_schema_and_preserve_rig_dispatch(monkeypatch: pytest.M
     cmd = run_mock.call_args[0][0]
     assert "--preserve-rig" in cmd
     assert cmd[cmd.index("--preserve-rig") + 1] == "always"
+
+
+def test_cc0_search_assets_schema_and_rigged_dispatch() -> None:
+    import subprocess
+    from unittest import mock
+
+    specs = {spec["name"]: spec for spec in mcp.TOOL_SPECS}
+    props = specs["cc0_search_assets"]["inputSchema"]["properties"]
+    assert "asset_type" in props
+    assert "rigged_only" in props
+    assert "rigged_catalog" in props["source"]["enum"]
+
+    fake_proc = mock.Mock(returncode=0, stdout='{"ok": true, "items": []}', stderr="")
+    with mock.patch.object(subprocess, "run", return_value=fake_proc) as run_mock:
+        res = mcp.dispatch_tool(
+            "cc0_search_assets",
+            {"query": "hero", "source": "rigged_catalog", "asset_type": "character", "rigged_only": True},
+        )
+    assert res["ok"] is True
+    cmd = run_mock.call_args[0][0]
+    assert "--asset-type" in cmd
+    assert cmd[cmd.index("--asset-type") + 1] == "character"
+    assert "--rigged-only" in cmd

@@ -109,3 +109,9 @@
   - `docs/ART_SPEC.md`
   - `docs/ARCHITECTURE.md`
   - `assets/LICENSE-ASSETS.md`
+
+
+## Phase D Hardening (End-to-End Rigged 3D, Blender/Godot Verification & CC0 Coherence)
+- `tools/assets/blender_voxel_builder.py` & `tests/test_entity_3d_pipeline.py`: exclude `glTF_not_exported` helper meshes, enforce `export_animations=False, export_skins=False` when `--preserve-rig never`, and add real Blender rigged `.glb` E2E test.
+- `godot/scripts/entities/entity_model_loader.gd` & `godot/scripts/verify_headless.gd`: add `ANIM_CLIP_PATTERNS` synonym resolution (`resolve_clip_name`), `load_model_from_path`, 0.15s crossfade, bidirectional `walk`/`run` fallback, and duplicate-instance headless verification.
+- `tools/assets/cc0_asset_library.py`, `tools/mcp/everyones_game_mcp.py`, `tests/test_cc0_asset_library.py`, `tests/test_mcp_server.py`: align `rigged_catalog` search/import, `local_catalog` rigged metadata, and MCP `cc0_search_assets` filters.

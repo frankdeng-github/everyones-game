@@ -4,19 +4,27 @@ class_name EntityModelLoader
 static var _scene_templates: Dictionary = {}
 static var _hurt_material: StandardMaterial3D = null
 
+const ANIM_CLIP_PATTERNS := {
+	"idle": ["idle", "stand", "breath", "rest", "t-pose", "tpose"],
+	"walk": ["walk", "stride", "patrol"],
+	"run": ["run", "sprint", "jog", "dash"],
+	"jump": ["jump", "leap", "hop", "air", "fall"],
+	"attack": ["attack", "slash", "swing", "punch", "kick", "strike", "shoot", "cast"],
+	"hurt": ["hurt", "hit", "damage", "flinch", "stagger", "death", "die"],
+}
+
 static func clear_cache() -> void:
 	_scene_templates.clear()
 
-static func load_model(model_key: String) -> Node3D:
-	if model_key.is_empty():
+static func load_model_from_path(abs_path: String) -> Node3D:
+	if abs_path.is_empty():
 		return null
-	if _scene_templates.has(model_key):
-		var cached = _scene_templates[model_key]
+	if _scene_templates.has(abs_path):
+		var cached = _scene_templates[abs_path]
 		if cached is Node3D:
 			return (cached as Node3D).duplicate()
 		return null
 
-	var abs_path := ProjectSettings.globalize_path("res://../assets/models/entities/%s.glb" % model_key)
 	if not FileAccess.file_exists(abs_path):
 		return null
 
@@ -34,8 +42,14 @@ static func load_model(model_key: String) -> Node3D:
 		return null
 
 	var root := generated as Node3D
-	_scene_templates[model_key] = root
+	_scene_templates[abs_path] = root
 	return root.duplicate()
+
+static func load_model(model_key: String) -> Node3D:
+	if model_key.is_empty():
+		return null
+	var abs_path := ProjectSettings.globalize_path("res://../assets/models/entities/%s.glb" % model_key)
+	return load_model_from_path(abs_path)
 
 static func _get_hurt_material() -> StandardMaterial3D:
 	if _hurt_material == null:
@@ -54,6 +68,7 @@ static func _collect_parts(root: Node3D) -> Dictionary:
 		"arm_r": null,
 		"leg_l": null,
 		"leg_r": null,
+		"skeleton": null,
 		"meshes": [],
 	}
 	var stack: Array[Node] = [root]
@@ -61,6 +76,8 @@ static func _collect_parts(root: Node3D) -> Dictionary:
 		var cur: Node = stack.pop_back()
 		if cur is MeshInstance3D:
 			(parts["meshes"] as Array).append(cur)
+		elif cur is Skeleton3D and parts["skeleton"] == null:
+			parts["skeleton"] = cur
 		var n := cur.name
 		if n == "Head":
 			parts["head"] = cur
@@ -105,17 +122,25 @@ static func _find_animation_player(root: Node3D) -> AnimationPlayer:
 	root.set_meta("_eg_anim_player", null)
 	return null
 
+static func resolve_clip_name(anim_list: PackedStringArray, state_name: String) -> String:
+	var key := state_name.to_lower()
+	var patterns: Array = ANIM_CLIP_PATTERNS.get(key, [key])
+	for pat in patterns:
+		var pat_s := String(pat)
+		for clip in anim_list:
+			if String(clip).to_lower().contains(pat_s):
+				return String(clip)
+	return ""
+
 static func _get_clip_map(root: Node3D, anim_player: AnimationPlayer) -> Dictionary:
 	if root.has_meta("_eg_clip_map"):
 		return root.get_meta("_eg_clip_map")
-	var canonical_states := ["idle", "walk", "run", "jump", "attack", "hurt"]
 	var clip_map: Dictionary = {}
 	var anim_list: PackedStringArray = anim_player.get_animation_list()
-	for state_name in canonical_states:
-		for clip in anim_list:
-			if String(clip).to_lower().contains(state_name):
-				clip_map[state_name] = String(clip)
-				break
+	for state_name in ANIM_CLIP_PATTERNS.keys():
+		var resolved := resolve_clip_name(anim_list, String(state_name))
+		if not resolved.is_empty():
+			clip_map[String(state_name)] = resolved
 	root.set_meta("_eg_clip_map", clip_map)
 	return clip_map
 
@@ -158,10 +183,12 @@ static func animate_model(
 				target_state = "idle"
 		if target_state == "run" and not clip_map.has("run") and clip_map.has("walk"):
 			target_state = "walk"
+		elif target_state == "walk" and not clip_map.has("walk") and clip_map.has("run"):
+			target_state = "run"
 		if clip_map.has(target_state):
 			var clip_name: String = clip_map[target_state]
 			if anim_player.current_animation != clip_name or not anim_player.is_playing():
-				anim_player.play(clip_name)
+				anim_player.play(clip_name, 0.15)
 			return
 
 	var weight := clampf(move_weight, 0.0, 1.0) if move_weight >= 0.0 else (1.0 if is_moving else 0.0)
