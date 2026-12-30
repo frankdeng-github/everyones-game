@@ -1,3 +1,46 @@
+.handoff-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px;
+  background: #FFF4DC;
+  border-bottom: 1px solid var(--accent-amber);
+  font-size: 12px;
+  color: #6E470A;
+  flex-shrink: 0;
+}
+
+.handoff-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.activity-drawer {
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+}
+
+.activity-drawer-summary {
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-dark);
+  cursor: pointer;
+  user-select: none;
+  list-style-position: inside;
+}
+
+.activity-drawer-body {
+  max-height: 220px;
+  overflow-y: auto;
+  border-top: 1px solid rgba(90, 74, 62, 0.14);
+}
+
 .activity-header {
   display: flex;
   flex-wrap: wrap;

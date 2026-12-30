@@ -34,6 +34,9 @@ dialog::backdrop {
 
 body {
   margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
   font-family: "Noto Sans CJK SC", "Inter", system-ui, -apple-system, sans-serif;
   background: var(--bg-canvas);
   color: var(--text-dark);
@@ -41,7 +44,15 @@ body {
   line-height: 1.5;
 }
 
+@media (min-width: 961px) {
+  body {
+    height: 100vh;
+    overflow: hidden;
+  }
+}
+
 .topbar {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -74,6 +85,7 @@ body {
 .topbar-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
@@ -143,7 +155,8 @@ body {
   grid-template-columns: minmax(340px, 42%) 1fr;
   gap: 16px;
   padding: 16px;
-  height: calc(100vh - 68px);
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 @media (max-width: 960px) {
@@ -175,6 +188,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .pane-title-row h2 {
@@ -305,12 +320,19 @@ body {
 }
 
 /* Tabs */
+#select-runtime {
+  min-width: 116px;
+}
+
 .tablist {
   display: flex;
+  flex-wrap: nowrap;
   gap: 4px;
   padding: 0 16px;
   border-bottom: 1px solid var(--border-subtle);
   background: #EFE8DC;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 [role="tab"] {
@@ -318,6 +340,8 @@ body {
   border: none;
   background: transparent;
   padding: 10px 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-muted);
@@ -559,6 +583,7 @@ input:user-invalid {
   gap: 6px;
   font-size: 12px;
   color: #D7CFC4;
+  white-space: nowrap;
 }
 
 .topbar-map-select select {
@@ -567,6 +592,7 @@ input:user-invalid {
   border: 1px solid #6B5B4B;
   border-radius: 6px;
   padding: 5px 8px;
+  height: 32px;
   font-size: 12px;
 }
 
@@ -866,7 +892,7 @@ input:user-invalid {
 
 /* AI Chat & Runtime Modal (CreateGame parity) */
 .pane-title-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.select-compact { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-subtle); background: #fff; color: var(--text-dark); font-size: 12px; max-width: 150px; }
+.select-compact { padding: 4px 8px; height: 28px; border-radius: 6px; border: 1px solid var(--border-subtle); background: #fff; color: var(--text-dark); font-size: 12px; max-width: 150px; }
 .input-model { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-subtle); background: #fff; color: var(--text-dark); font-size: 12px; width: 150px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .msg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-muted); margin-bottom: 6px; }

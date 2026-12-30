@@ -85,6 +85,19 @@ function ensureDialog(id, className) {
 export async function loadWorkspaceCards(projectId = activeProjectId()) {
   const ws = cardsState();
   const pid = projectId || activeProjectId();
+  if (pid === "__repo__") {
+    ws.workspace = null;
+    ws.cards = [];
+    ws.activeStepPath = "";
+    ws.activeCardId = "";
+    ws.activeETag = "";
+    ws.activeDoc = null;
+    ws.draftDoc = null;
+    ws.editMode = false;
+    ws.deliveryResult = null;
+    renderCardsBoard();
+    return;
+  }
   const res = await apiFetchJson(`/api/v1/projects/${encodeURIComponent(pid)}/workspace/cards`);
   if (!res.ok) {
     showToast((res.data && (res.data.error || res.data.message)) || `加载评审卡失败 (${res.status})`);
