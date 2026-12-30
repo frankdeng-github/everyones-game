@@ -283,6 +283,18 @@ func _init() -> void:
 		quit(1)
 		return
 
+	# Water must be rendered on its own translucent surface/material (not mixed with opaque terrain)
+	if not world_node.has_method("set_water_material") or not world_node.has_method("get_translucent_chunk_count"):
+		printerr("[HEADLESS_VERIFY] FAIL: OurWorld missing set_water_material / get_translucent_chunk_count")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if wc._water_material == null or wc._water_material.shader == null or not wc._water_material.shader.resource_path.ends_with("voxel_water.gdshader"):
+		printerr("[HEADLESS_VERIFY] FAIL: WorldController did not build dedicated water material")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
 	# AudioManager E2E assertions on OurWorld.tscn (after _ready() has run)
 	var audio_mgr := root_node.get_node_or_null("AudioManager")
 	if audio_mgr == null:

@@ -126,6 +126,25 @@ impl ClientWorld {
                 self.active_dimension = default_dimension;
             }
             ServerPacket::ChunkLoaded { pos, chunk } => {
+                // Already-loaded face neighbours were meshed against "missing" (air) here;
+                // rebuild them so boundary faces (e.g. water walls) are culled.
+                let cp = pos.pos;
+                for (dx, dy, dz) in [
+                    (1, 0, 0),
+                    (-1, 0, 0),
+                    (0, 1, 0),
+                    (0, -1, 0),
+                    (0, 0, 1),
+                    (0, 0, -1),
+                ] {
+                    let npos = DimChunkPos::new(
+                        pos.dim.clone(),
+                        ChunkPos::new(cp.x + dx, cp.y + dy, cp.z + dz),
+                    );
+                    if self.chunks.contains_key(&npos) {
+                        self.dirty_chunks.insert(npos);
+                    }
+                }
                 self.chunks.insert(pos.clone(), chunk);
                 self.dirty_chunks.insert(pos);
             }

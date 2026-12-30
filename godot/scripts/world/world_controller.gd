@@ -10,6 +10,7 @@ const CHUNK_SIZE: int = 16
 @export var save_dir: String = "user://saves/default"
 @export var use_storage: bool = true
 @export var terrain_shader: Shader = preload("res://shaders/voxel_terrain.gdshader")
+@export var water_shader: Shader = preload("res://shaders/voxel_water.gdshader")
 
 const CompanionVisualScript = preload("res://scripts/companions/companion_visual.gd")
 const EntityVisualScript = preload("res://scripts/entities/entity_visual.gd")
@@ -17,6 +18,7 @@ const EntityVisualScript = preload("res://scripts/entities/entity_visual.gd")
 var world_node: Node
 var _beacon_lights: Dictionary = {} # Vector3i -> OmniLight3D
 var _terrain_material: ShaderMaterial
+var _water_material: ShaderMaterial
 var _companions: Dictionary = {} # int -> CompanionVisual
 var _entities: Dictionary = {} # int -> EntityVisual
 var _entity_snapshots: Array = []
@@ -26,14 +28,19 @@ func _ready() -> void:
 	_setup_material()
 	if world_node != null and world_node.has_method("set_chunk_material") and _terrain_material != null:
 		world_node.set_chunk_material(_terrain_material)
+	if world_node != null and world_node.has_method("set_water_material") and _water_material != null:
+		world_node.set_water_material(_water_material)
 	call_deferred("_sync_initial_snapshot")
 
 func _setup_material() -> void:
 	_terrain_material = ShaderMaterial.new()
 	_terrain_material.shader = terrain_shader
+	_water_material = ShaderMaterial.new()
+	_water_material.shader = water_shader
 	var tex_array := _build_texture_array()
 	if tex_array != null:
 		_terrain_material.set_shader_parameter("block_textures", tex_array)
+		_water_material.set_shader_parameter("block_textures", tex_array)
 
 func _build_texture_array() -> Texture2DArray:
 	var images: Array[Image] = []
@@ -243,8 +250,13 @@ func _on_project_reloaded(_layers: PackedStringArray = PackedStringArray()) -> v
 	var tex_array := _build_texture_array()
 	if tex_array != null:
 		_terrain_material.set_shader_parameter("block_textures", tex_array)
+		if _water_material != null:
+			_water_material.set_shader_parameter("block_textures", tex_array)
 
-func get_chunk_count() -> int:
+func get_translucent_chunk_count() -> int:
+	if world_node != null and world_node.has_method("get_translucent_chunk_count"):
+		return world_node.get_translucent_chunk_count()
+	return 0
 	if world_node != null and world_node.has_method("get_chunk_count"):
 		return world_node.get_chunk_count()
 	return 0

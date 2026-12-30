@@ -3,11 +3,13 @@ class_name RuntimeWorldRenderer
 
 @export var world_bridge_path: NodePath = NodePath("../VoxelWorldBridge")
 @export var terrain_shader: Shader = preload("res://shaders/voxel_terrain.gdshader")
+@export var water_shader: Shader = preload("res://shaders/voxel_water.gdshader")
 @export var default_preset: String = "sunlit_grove"
 @export var save_dir: String = "user://saves/runtime"
 
 var world_bridge: Node
 var _terrain_material: ShaderMaterial
+var _water_material: ShaderMaterial
 var _project_dir: String = ""
 
 func _ready() -> void:
@@ -68,11 +70,17 @@ func _rebuild_terrain_material() -> void:
 	if _terrain_material == null:
 		_terrain_material = ShaderMaterial.new()
 		_terrain_material.shader = terrain_shader
+	if _water_material == null:
+		_water_material = ShaderMaterial.new()
+		_water_material.shader = water_shader
 	var tex_array := _build_texture_array()
 	if tex_array != null:
 		_terrain_material.set_shader_parameter("block_textures", tex_array)
+		_water_material.set_shader_parameter("block_textures", tex_array)
 	if world_bridge != null and world_bridge.has_method("set_chunk_material"):
 		world_bridge.set_chunk_material(_terrain_material)
+	if world_bridge != null and world_bridge.has_method("set_water_material"):
+		world_bridge.set_water_material(_water_material)
 
 func _build_texture_array() -> Texture2DArray:
 	var images: Array[Image] = []
