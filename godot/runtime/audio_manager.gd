@@ -4,9 +4,15 @@ class_name RuntimeAudioManager
 const POOL_2D_SIZE: int = 8
 const POOL_3D_SIZE: int = 8
 const DEFAULT_MAX_DISTANCE: float = 32.0
+const DEFAULT_SETTINGS_PATH: String = "user://audio_settings.json"
 
 var _project_dir: String = ""
 var _muted: bool = false
+var _master_volume: float = 1.0
+var _sfx_volume: float = 1.0
+var _ambient_volume: float = 1.0
+var _current_ambient_cue: String = ""
+var _current_ambient_base_db: float = -12.0
 var _cues: Dictionary = {} # cue_name -> AudioStream
 var _categories: Dictionary = {} # cue_name -> String
 var _players_2d: Array[AudioStreamPlayer] = []
@@ -17,6 +23,8 @@ var _next_3d_idx: int = 0
 
 func _ready() -> void:
 	_setup_pools()
+	if DisplayServer.get_name() != "headless":
+		load_settings()
 	_project_dir = _resolve_project_dir()
 	var bridge := get_node_or_null("../VoxelWorldBridge")
 	if bridge == null:
@@ -178,18 +186,96 @@ func get_loaded_cues() -> PackedStringArray:
 func get_cue_stream(cue_name: String) -> AudioStream:
 	return _cues.get(cue_name, null)
 
+func is_muted() -> bool:
+	return _muted
+
 func set_muted(muted: bool) -> void:
 	_muted = muted
-	if _muted and _ambient_player != null:
-		_ambient_player.stop()
+	_refresh_ambient_playback()
+	_persist_if_interactive()
+
+func get_master_volume() -> float:
+	return _master_volume
+
+func set_master_volume(vol: float) -> void:
+	_master_volume = clampf(vol, 0.0, 1.0)
+	_refresh_ambient_playback()
+	_persist_if_interactive()
+
+func get_sfx_volume() -> float:
+	return _sfx_volume
+
+func set_sfx_volume(vol: float) -> void:
+	_sfx_volume = clampf(vol, 0.0, 1.0)
+	_persist_if_interactive()
+
+func get_ambient_volume() -> float:
+	return _ambient_volume
+
+func set_ambient_volume(vol: float) -> void:
+	_ambient_volume = clampf(vol, 0.0, 1.0)
+	_refresh_ambient_playback()
+	_persist_if_interactive()
+
+func get_audio_settings() -> Dictionary:
+	return {
+		"muted": _muted,
+		"master_volume": _master_volume,
+		"sfx_volume": _sfx_volume,
+		"ambient_volume": _ambient_volume,
+	}
+
+func load_settings(path: String = DEFAULT_SETTINGS_PATH) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return false
+	var d: Dictionary = parsed
+	_muted = bool(d.get("muted", _muted))
+	_master_volume = clampf(float(d.get("master_volume", _master_volume)), 0.0, 1.0)
+	_sfx_volume = clampf(float(d.get("sfx_volume", _sfx_volume)), 0.0, 1.0)
+	_ambient_volume = clampf(float(d.get("ambient_volume", _ambient_volume)), 0.0, 1.0)
+	_refresh_ambient_playback()
+	return true
+
+func save_settings(path: String = DEFAULT_SETTINGS_PATH) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(get_audio_settings(), "\t"))
+	return true
+
+func _persist_if_interactive() -> void:
+	if DisplayServer.get_name() != "headless":
+		save_settings()
+
+func _refresh_ambient_playback() -> void:
+	if _ambient_player == null:
+		return
+	var gain := _master_volume * _ambient_volume
+	if _muted or gain <= 0.001:
+		if _ambient_player.playing:
+			_ambient_player.stop()
+		return
+	if _current_ambient_cue.is_empty() or not _cues.has(_current_ambient_cue):
+		return
+	_ambient_player.stream = _cues[_current_ambient_cue]
+	_ambient_player.volume_db = _current_ambient_base_db + linear_to_db(gain)
+	if not _ambient_player.playing and DisplayServer.get_name() != "headless":
+		_ambient_player.play()
 
 func play_sfx(cue_name: String, volume_db: float = 0.0, pitch_jitter: float = 0.10) -> bool:
-	if _muted or not _cues.has(cue_name) or _players_2d.is_empty():
+	var gain := _master_volume * _sfx_volume
+	if _muted or gain <= 0.001 or not _cues.has(cue_name) or _players_2d.is_empty():
 		return false
 	var player := _players_2d[_next_2d_idx % _players_2d.size()]
 	_next_2d_idx += 1
 	player.stream = _cues[cue_name]
-	player.volume_db = volume_db
+	player.volume_db = volume_db + linear_to_db(gain)
 	if pitch_jitter > 0.0 and not (player.stream is AudioStreamRandomizer):
 		player.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter)
 	else:
@@ -198,13 +284,14 @@ func play_sfx(cue_name: String, volume_db: float = 0.0, pitch_jitter: float = 0.
 	return true
 
 func play_sfx_3d(cue_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch_jitter: float = 0.10) -> bool:
-	if _muted or not _cues.has(cue_name) or _players_3d.is_empty():
+	var gain := _master_volume * _sfx_volume
+	if _muted or gain <= 0.001 or not _cues.has(cue_name) or _players_3d.is_empty():
 		return false
 	var player := _players_3d[_next_3d_idx % _players_3d.size()]
 	_next_3d_idx += 1
 	player.stream = _cues[cue_name]
 	player.global_position = world_pos
-	player.volume_db = volume_db
+	player.volume_db = volume_db + linear_to_db(gain)
 	if pitch_jitter > 0.0 and not (player.stream is AudioStreamRandomizer):
 		player.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter)
 	else:
@@ -213,13 +300,20 @@ func play_sfx_3d(cue_name: String, world_pos: Vector3, volume_db: float = 0.0, p
 	return true
 
 func play_ambient(cue_name: String, volume_db: float = -12.0) -> bool:
-	if _muted or not _cues.has(cue_name) or _ambient_player == null:
+	if not _cues.has(cue_name) or _ambient_player == null:
+		return false
+	_current_ambient_cue = cue_name
+	_current_ambient_base_db = volume_db
+	var gain := _master_volume * _ambient_volume
+	if _muted or gain <= 0.001:
+		_ambient_player.stop()
 		return false
 	_ambient_player.stream = _cues[cue_name]
-	_ambient_player.volume_db = volume_db
+	_ambient_player.volume_db = volume_db + linear_to_db(gain)
 	_ambient_player.play()
 	return true
 
 func stop_ambient() -> void:
+	_current_ambient_cue = ""
 	if _ambient_player != null:
 		_ambient_player.stop()
