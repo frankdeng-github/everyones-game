@@ -588,9 +588,72 @@ function renderActiveSession(sess) {
   renderSessionSelect();
 }
 
+function aiEndpoint(path) {
+  const pid = state.activeProjectId;
+  if (pid && pid !== "__repo__") {
+    return `/api/v1/projects/${encodeURIComponent(pid)}/ai/${path}`;
+  }
+  return `/api/v1/workbench/${path}`;
+}
+
+function hideHandoffBanner() {
+  const banner = el("handoff-banner");
+  if (banner) banner.hidden = true;
+}
+
+function showHandoffBanner() {
+  if (state.handoffDismissed) return;
+  if (state.userTurnCount < (state.handoffSnoozedUntilTurn || 0)) return;
+  const banner = el("handoff-banner");
+  if (banner) banner.hidden = false;
+}
+
+async function triggerHandoff() {
+  const pid = state.activeProjectId;
+  if (!pid || pid === "__repo__") {
+    showToast("请先选择一个项目后再执行 Fresh-Chat 交接");
+    return;
+  }
+  if (!state.sessionId) {
+    showToast("当前没有可交接的活跃会话");
+    return;
+  }
+  try {
+    const res = await fetch(
+      `/api/v1/projects/${encodeURIComponent(pid)}/ai/sessions/${encodeURIComponent(state.sessionId)}/handoff`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "auto" }),
+      }
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      showToast(`交接失败：${err.error || res.status}`);
+      return;
+    }
+    const data = await res.json();
+    hideHandoffBanner();
+    state.handoffDismissed = false;
+    state.handoffSnoozedUntilTurn = 0;
+    state.userTurnCount = 0;
+    if (data.session) {
+      await loadSessions(false);
+      renderActiveSession(data.session);
+    } else if (data.session_id) {
+      state.sessionId = data.session_id;
+      await loadSessions(false);
+    }
+    const savedPath = data.handoff_path || data.path || ".studio/handoffs/";
+    showToast(`已生成交接文档并开启新会话：${savedPath}`);
+  } catch (err) {
+    showToast(`交接失败：${err.message}`);
+  }
+}
+
 export async function loadSessions(restoreLatest = false) {
   try {
-    const res = await fetch("/api/v1/workbench/sessions");
+    const res = await fetch(aiEndpoint("sessions"));
     if (!res.ok) return;
     const data = await res.json();
     state.sessions = data.sessions || [];
@@ -603,9 +666,21 @@ export async function loadSessions(restoreLatest = false) {
 
 async function handleSSEEvent(ev, aiCard, ctx) {
   if (ev.session_id) state.sessionId = ev.session_id;
-  if (ev.type === "text_delta" && ev.delta) {
+  if (ev.type === "session") {
+    if (ev.session_id) state.sessionId = ev.session_id;
+  } else if (ev.type === "snapshot") {
+    const snapId = ev.snapshot_id || ev.id || "";
+    if (snapId) {
+      state.lastSnapshotId = snapId;
+      state.fileActivity.snapshotId = snapId;
+    }
+  } else if (ev.type === "text_delta" && ev.delta) {
     aiCard.waitingEl.hidden = true;
     ctx.accText += ev.delta;
+    renderSafeMarkdown(aiCard.textBody, ctx.accText);
+  } else if (ev.type === "text" && ev.text) {
+    aiCard.waitingEl.hidden = true;
+    ctx.accText = ev.text;
     renderSafeMarkdown(aiCard.textBody, ctx.accText);
   } else if (ev.type === "thinking_delta" && ev.delta) {
     aiCard.waitingEl.hidden = true;
@@ -615,6 +690,10 @@ async function handleSSEEvent(ev, aiCard, ctx) {
   } else if ((ev.type === "tool_start" || ev.type === "tool_end") && ev.tool) {
     aiCard.waitingEl.hidden = true;
     aiCard.upsertTool(ev.tool);
+  } else if (ev.type === "file_activity") {
+    hooks.recordLiveFileOps(ev.files || ev.ops || ev.file || ev);
+  } else if (ev.type === "handoff_recommended") {
+    showHandoffBanner();
   } else if (ev.type === "usage" && ev.usage) {
     ctx.lastUsage = ev.usage;
     const txt = formatUsageText(ctx.lastUsage, Date.now() - ctx.startedAt);
@@ -643,6 +722,8 @@ async function handleSSEEvent(ev, aiCard, ctx) {
       renderSafeMarkdown(aiCard.textBody, "已完成。");
     }
     await hooks.loadCatalog();
+    await hooks.loadWorkspaceCards();
+    await hooks.loadFileActivity(state.activeProjectId, state.sessionId);
     await hooks.refreshLobby?.();
     await loadSessions(false);
     if (!el("panel-art")?.hidden) await hooks.loadArtGaps();
@@ -679,6 +760,25 @@ async function streamChatResponse(res, aiCard, startedAt) {
 
 export function initAI() {
   hooks.renderEngineCards = renderEngineCards;
+  hooks.refreshProjectSessions = async () => {
+    state.sessionId = "";
+    state.handoffDismissed = false;
+    state.handoffSnoozedUntilTurn = 0;
+    state.userTurnCount = 0;
+    hideHandoffBanner();
+    await loadSessions(true);
+  };
+
+  el("btn-handoff-chat")?.addEventListener("click", triggerHandoff);
+  el("btn-handoff-now")?.addEventListener("click", triggerHandoff);
+  el("btn-handoff-later")?.addEventListener("click", () => {
+    state.handoffSnoozedUntilTurn = (state.userTurnCount || 0) + 5;
+    hideHandoffBanner();
+  });
+  el("btn-handoff-dismiss")?.addEventListener("click", () => {
+    state.handoffDismissed = true;
+    hideHandoffBanner();
+  });
 
   el("select-runtime")?.addEventListener("change", syncRuntimeControls);
   el("select-permission")?.addEventListener("change", updatePermissionBadgeStyle);
@@ -733,7 +833,7 @@ export function initAI() {
   el("btn-abort").addEventListener("click", async () => {
     if (state.abortController) state.abortController.abort();
     if (state.sessionId) {
-      await fetch("/api/v1/workbench/chat/abort", {
+      await fetch(aiEndpoint("chat/abort"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: state.sessionId }),
@@ -759,6 +859,7 @@ export function initAI() {
     const model = el("input-model") ? el("input-model").value.trim() : "";
 
     el("chat-input").value = "";
+    state.userTurnCount = (state.userTurnCount || 0) + 1;
     createMessageCard("user", { text: prompt });
     const aiCard = createMessageCard("assistant", {
       runtime,
@@ -772,7 +873,7 @@ export function initAI() {
     const startedAt = Date.now();
 
     try {
-      const res = await fetch("/api/v1/workbench/chat/stream", {
+      const res = await fetch(aiEndpoint("chat/stream"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
