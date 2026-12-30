@@ -275,3 +275,25 @@ def test_entity_project_voxel_skin_schema() -> None:
     props = specs["entity_project_voxel_skin"]["inputSchema"]["properties"]
     for key in ("entity_key", "texels_per_meter", "route", "painted_sheet_path", "execute", "activate", "use_blender", "include_image"):
         assert key in props
+
+
+def test_cc0_import_asset_schema_and_preserve_rig_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    from unittest import mock
+
+    specs = {spec["name"]: spec for spec in mcp.TOOL_SPECS}
+    props = specs["cc0_import_asset"]["inputSchema"]["properties"]
+    assert "preserve_rig" in props
+    assert props["preserve_rig"]["enum"] == ["auto", "always", "never"]
+    assert props["preserve_rig"]["default"] == "auto"
+
+    fake_proc = mock.Mock(returncode=0, stdout='{"ok": true}', stderr="")
+    with mock.patch.object(subprocess, "run", return_value=fake_proc) as run_mock:
+        res = mcp.dispatch_tool(
+            "cc0_import_asset",
+            {"source": "local_catalog", "asset_id": "local_hero", "entity_key": "hero", "preserve_rig": "always"},
+        )
+    assert res["ok"] is True
+    cmd = run_mock.call_args[0][0]
+    assert "--preserve-rig" in cmd
+    assert cmd[cmd.index("--preserve-rig") + 1] == "always"

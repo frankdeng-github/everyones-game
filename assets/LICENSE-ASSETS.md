@@ -68,3 +68,16 @@ excluded from `All Rights Reserved`).
   repository, runtime templates, plugins, and engine asset catalogs. OpenGame
   GCD assets are usable only externally by creators in independent closed-source
   games.
+
+## 6. Phase C: True CC0 Rigged Character Packs
+
+- **CC0-1.0 Rigged Catalog (`CC0_RIGGED_CATALOG`)**:
+  - `quaternius-universal-character` (Quaternius, CC0-1.0)
+  - `quaternius-cute-monsters` (Quaternius, CC0-1.0)
+  - `quaternius-modular-hero` (Quaternius, CC0-1.0)
+  - `kenney-animated-characters` (Kenney, CC0-1.0)
+- All rigged character imports via `tools/assets/cc0_asset_library.py` and MCP
+  `cc0_import_asset` (`preserve_rig`: `auto` | `always` | `never`) are tracked in
+  `assets/CC0_ATTRIBUTION.md` under **CC0-1.0**.
+- **OpenGame GCD (`opengame.io/gcd`)** remains **external-doc-only** and is
+  never bundled, mirrored, or ingested into this repository.
