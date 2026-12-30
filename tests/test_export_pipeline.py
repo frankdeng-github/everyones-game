@@ -240,3 +240,56 @@ def test_export_project_no_auto_build_raises_when_missing(tmp_path: Path) -> Non
             no_auto_build=True,
             repo_root=fake_repo,
         )
+
+
+def test_export_project_excludes_project_local_dev_assets(tmp_path: Path) -> None:
+    fake_repo = _make_fake_repo(tmp_path / "repo")
+    templates_dir = tmp_path / "templates"
+    brt.build_template(out_dir=templates_dir, skip_rust_build=True, repo_root=fake_repo)
+
+    proj_dir = _make_fake_project(tmp_path / "proj", extends_base=True)
+    proj_models = proj_dir / "assets" / "models" / "entities"
+    proj_models.mkdir(parents=True)
+    (proj_models / "hero.glb").write_bytes(b"PROJ_GLB")
+    for suffix in (
+        ".whitebox.png",
+        ".whitebox_parts.png",
+        ".skin.png",
+        ".painted.png",
+        ".projection.json",
+        ".blueprint.json",
+        ".sheet.png",
+        ".inspect.json",
+    ):
+        (proj_models / f"hero{suffix}").write_bytes(b"DEV")
+    proj_concepts = proj_dir / "assets" / "concepts" / "entities"
+    proj_concepts.mkdir(parents=True)
+    (proj_concepts / "hero.png").write_bytes(b"CONCEPT")
+
+    export_dir = tmp_path / "export_gd"
+    with patch("shutil.which", return_value=None):
+        summary = ep.export_project(
+            project_dir=proj_dir,
+            out_dir=export_dir,
+            mode="game_data",
+            templates_dir=templates_dir,
+            no_auto_build=True,
+            repo_root=fake_repo,
+        )
+
+    assert summary["ok"] is True
+    gd = export_dir / "game_data"
+    assert (gd / "assets" / "models" / "entities" / "hero.glb").read_bytes() == b"PROJ_GLB"
+    assert not (gd / ".forge").exists()
+    assert not (gd / "assets" / "concepts").exists()
+    for suffix in (
+        ".whitebox.png",
+        ".whitebox_parts.png",
+        ".skin.png",
+        ".painted.png",
+        ".projection.json",
+        ".blueprint.json",
+        ".sheet.png",
+        ".inspect.json",
+    ):
+        assert not (gd / "assets" / "models" / "entities" / f"hero{suffix}").exists()

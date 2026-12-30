@@ -827,7 +827,7 @@ def main(argv: list[str] | None = None) -> int:
     p_search.add_argument("--local-catalog", type=Path, default=None)
 
     p_imp = sub.add_parser("import")
-    p_imp.add_argument("--source", required=True, choices=["polyhaven", "ambientcg", "kenney", "local_catalog"])
+    p_imp.add_argument("--source", required=True, choices=["polyhaven", "ambientcg", "kenney", "rigged_catalog", "quaternius", "local_catalog"])
     p_imp.add_argument("--asset-id", required=True)
     p_imp.add_argument("--kind", default="model", choices=["model", "texture"])
     p_imp.add_argument("--root", type=Path, default=ROOT)

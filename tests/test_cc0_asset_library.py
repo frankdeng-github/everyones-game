@@ -354,3 +354,55 @@ def test_search_cli_rigged_only_and_asset_type(capsys: pytest.CaptureFixture[str
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
     assert payload["count"] >= 1
+
+
+def test_import_cli_rigged_catalog_source_choices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc_miss = cc0_asset_library.main([
+        "import",
+        "--source",
+        "rigged_catalog",
+        "--asset-id",
+        "quaternius-universal-character",
+        "--root",
+        str(tmp_path),
+        "--local-catalog",
+        str(tmp_path / "empty"),
+    ])
+    assert rc_miss == 1
+    err_payload = json.loads(capsys.readouterr().out)
+    assert err_payload["ok"] is False
+    assert "manual download" in err_payload["error"]
+
+    loc = tmp_path / "loc_cli"
+    loc.mkdir()
+    glb = loc / "uni.glb"
+    glb.write_bytes(b"glTF-uni")
+    (loc / "catalog.json").write_text(
+        json.dumps([{"asset_id": "quaternius-universal-character", "kind": "model", "file_path": str(glb)}]),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        cc0_asset_library.entity_3d_pipeline,
+        "normalize_model_for_entity",
+        lambda root, **kwargs: {"ok": True, "model_slug": "hero", "asset": str(root / "assets" / "models" / "entities" / "hero.glb")},
+    )
+    rc_ok = cc0_asset_library.main([
+        "import",
+        "--source",
+        "rigged_catalog",
+        "--asset-id",
+        "quaternius-universal-character",
+        "--root",
+        str(tmp_path),
+        "--entity-key",
+        "hero",
+        "--no-inspect",
+        "--local-catalog",
+        str(loc),
+    ])
+    assert rc_ok == 0
+    ok_payload = json.loads(capsys.readouterr().out)
+    assert ok_payload["ok"] is True
