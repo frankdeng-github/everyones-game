@@ -55,7 +55,9 @@ var _cached_active_map: String = ""
 var _cached_map_display_name: String = "阳光林地"
 var _last_workbench_inv_sig: String = ""
 var _slot_style_normal: StyleBoxFlat = null
+var _slot_style_hover: StyleBoxFlat = null
 var _slot_style_selected: StyleBoxFlat = null
+var _hovered_hotbar_slot: int = -1
 
 func _ready() -> void:
 	_world = get_parent().get_node_or_null("WorldController")
@@ -63,6 +65,7 @@ func _ready() -> void:
 	_player = get_parent().get_node_or_null("PlayerRig")
 
 	_slot_style_normal = UiTheme.make_panel_style(UiTheme.BG_SLOT, 6, UiTheme.BORDER_SUBTLE, 1)
+	_slot_style_hover = UiTheme.make_panel_style(UiTheme.BG_SLOT_HOVER, 6, UiTheme.BORDER_SUBTLE, 1)
 	_slot_style_selected = UiTheme.make_panel_style(UiTheme.BG_SLOT, 6, UiTheme.ACCENT_TERRACOTTA, 2)
 
 	_build_ui()
@@ -82,6 +85,9 @@ func _ready() -> void:
 			_player.world_saved.connect(show_toast.bind("世界已保存"))
 		if _player.has_signal("hotbar_selected"):
 			_player.hotbar_selected.connect(func(_idx: int): _refresh_hotbar())
+		if _player.has_signal("camera_mode_changed"):
+			_player.camera_mode_changed.connect(_on_camera_mode_changed)
+		_on_camera_mode_changed(bool(_player.get("is_first_person")))
 
 	_refresh_hotbar()
 
@@ -190,7 +196,7 @@ func _build_ui() -> void:
 	_hint_pill = PanelContainer.new()
 	_hint_pill.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_HUD_PILL, 8))
 	_hint_pill.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_hint_pill.offset_left = -380
+	_hint_pill.offset_left = -520
 	_hint_pill.offset_top = -52
 	_hint_pill.offset_right = -16
 	_hint_pill.offset_bottom = -16
@@ -207,7 +213,7 @@ func _build_ui() -> void:
 	var hint_label := Label.new()
 	hint_label.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
 	hint_label.add_theme_font_size_override("font_size", 12)
-	hint_label.text = "C 制作台  |  E 交互  |  左键 攻击/挖掘  |  V 视角"
+	hint_label.text = "左键 挖掘/攻击  |  右键 放置/拖动视角  |  点击/滚轮 选物品  |  C 制作台  |  V 视角"
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_margin.add_child(hint_label)
 
@@ -246,13 +252,27 @@ func _build_ui() -> void:
 	hb_margin.add_child(_hotbar_container)
 
 	for i in range(9):
+		var slot_idx := i
 		var slot := PanelContainer.new()
 		slot.custom_minimum_size = Vector2(48, 48)
+		slot.mouse_filter = Control.MOUSE_FILTER_STOP
+		slot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		slot.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_SLOT, 6))
+		slot.mouse_entered.connect(func():
+			_hovered_hotbar_slot = slot_idx
+			_refresh_hotbar()
+		)
+		slot.mouse_exited.connect(func():
+			if _hovered_hotbar_slot == slot_idx:
+				_hovered_hotbar_slot = -1
+				_refresh_hotbar()
+		)
+		slot.gui_input.connect(func(ev: InputEvent): _on_hotbar_slot_gui_input(ev, slot_idx, slot))
 		_hotbar_container.add_child(slot)
 
 		var overlay := Control.new()
 		overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+		overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		slot.add_child(overlay)
 
 		var icon := TextureRect.new()
@@ -263,6 +283,7 @@ func _build_ui() -> void:
 		icon.offset_bottom = -6
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		overlay.add_child(icon)
 
 		var key_lbl := Label.new()
@@ -270,6 +291,7 @@ func _build_ui() -> void:
 		key_lbl.position = Vector2(4, 2)
 		key_lbl.add_theme_font_size_override("font_size", 10)
 		key_lbl.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
+		key_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		overlay.add_child(key_lbl)
 
 		var count_lbl := Label.new()
@@ -281,6 +303,7 @@ func _build_ui() -> void:
 		count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		count_lbl.add_theme_font_size_override("font_size", 12)
 		count_lbl.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+		count_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		overlay.add_child(count_lbl)
 
 		_hotbar_slots.append(slot)
@@ -636,6 +659,16 @@ func _update_status_pill() -> void:
 		_hp_bar.max_value = maxf(1.0, max_hp)
 		_hp_bar.value = clampf(hp, 0.0, max_hp)
 
+func _on_camera_mode_changed(first_person: bool) -> void:
+	if _crosshair != null:
+		_crosshair.visible = first_person
+
+func _on_hotbar_slot_gui_input(ev: InputEvent, slot_idx: int, slot_ctrl: Control) -> void:
+	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+		if _player != null and _player.has_method("select_hotbar_slot"):
+			_player.select_hotbar_slot(slot_idx)
+		slot_ctrl.accept_event()
+
 func _refresh_hotbar() -> void:
 	if _player == null:
 		return
@@ -648,7 +681,8 @@ func _refresh_hotbar() -> void:
 
 	for i in range(mini(9, _hotbar_slots.size())):
 		var is_selected := (i == selected)
-		_hotbar_slots[i].add_theme_stylebox_override("panel", _slot_style_selected if is_selected else _slot_style_normal)
+		var style := _slot_style_selected if is_selected else (_slot_style_hover if i == _hovered_hotbar_slot else _slot_style_normal)
+		_hotbar_slots[i].add_theme_stylebox_override("panel", style)
 
 		if i < items.size():
 			var item_id: String = str(items[i])
@@ -720,6 +754,7 @@ func _populate_workbench() -> void:
 		hbox.add_child(btn)
 
 	var inv_list: Array = _snapshot_data.get("inventory", [])
+	var bag_slot_idx := 0
 	for entry in inv_list:
 		if typeof(entry) != TYPE_DICTIONARY:
 			continue
@@ -727,15 +762,31 @@ func _populate_workbench() -> void:
 		var cnt := int(entry.get("count", 0))
 		if item_id.is_empty() or cnt <= 0:
 			continue
+		var cur_slot := bag_slot_idx
+		bag_slot_idx += 1
 		var slot := PanelContainer.new()
 		slot.custom_minimum_size = Vector2(56, 56)
-		slot.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_SLOT, 6))
+		slot.tooltip_text = UiCatalog.display_name(item_id)
+		var is_sel := (_player != null and cur_slot < 9 and int(_player.selected_hotbar_index) == cur_slot)
+		slot.add_theme_stylebox_override("panel", _slot_style_selected if is_sel else UiTheme.make_panel_style(UiTheme.BG_SLOT, 6))
+		if cur_slot < 9:
+			slot.mouse_filter = Control.MOUSE_FILTER_STOP
+			slot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			slot.gui_input.connect(func(ev: InputEvent):
+				if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+					if _player != null and _player.has_method("select_hotbar_slot"):
+						_player.select_hotbar_slot(cur_slot)
+						_populate_workbench()
+						show_toast("已选定：%s" % UiCatalog.display_name(item_id), 1.4)
+					slot.accept_event()
+			)
 		_backpack_grid.add_child(slot)
 
 		var icon := TextureRect.new()
 		icon.texture = UiCatalog.get_item_texture(str(item_id))
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		slot.add_child(icon)
 
 		var lbl := Label.new()
@@ -743,6 +794,7 @@ func _populate_workbench() -> void:
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		lbl.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		lbl.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		slot.add_child(lbl)
 
 func _on_craft_pressed(recipe_id: String) -> void:
@@ -949,4 +1001,5 @@ func _emit_blocking_state() -> void:
 	var blocking := _workbench_open or _menu_open or _licenses_open or _dialogue_open or _command_open
 	ui_blocking_changed.emit(blocking)
 	if not DisplayServer.get_name().to_lower().contains("headless"):
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if blocking else Input.MOUSE_MODE_CAPTURED
+		var want_capture: bool = (not blocking) and _player != null and _player.has_method("wants_captured_mouse") and bool(_player.wants_captured_mouse())
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if want_capture else Input.MOUSE_MODE_VISIBLE

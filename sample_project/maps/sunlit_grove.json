@@ -9,14 +9,14 @@
     "springs"
   ],
   "gen": {
-    "biome_scale": 0.009,
-    "cave_threshold": 0.34,
+    "biome_scale": 0.008,
+    "cave_threshold": 0.42,
     "enable_caves": true,
     "enable_structures": true,
     "enable_trees": true,
-    "ore_threshold": 0.44,
+    "ore_threshold": 0.46,
     "sea_level": 14,
-    "terrain_scale": 0.022,
+    "terrain_scale": 0.02,
     "tree_multiplier": 1
   },
   "key": "sunlit_grove",

@@ -28,6 +28,7 @@ func _init() -> void:
 	if tmp_base.is_empty():
 		tmp_base = OS.get_cache_dir()
 	var save_dir := tmp_base.path_join("everyones_game_headless_save_%d" % OS.get_process_id())
+	_cleanup_dir(save_dir)
 	DirAccess.make_dir_recursive_absolute(save_dir)
 
 	var main_scene := load("res://scenes/OurWorld.tscn") as PackedScene
@@ -445,7 +446,7 @@ func _init() -> void:
 
 	var srv_chunks: int = world_node.get_server_loaded_chunk_count()
 	var cli_chunks: int = world_node.get_chunk_count()
-	if srv_chunks > 180 or cli_chunks > 180:
+	if srv_chunks > 300 or cli_chunks > 300:
 		printerr("[HEADLESS_VERIFY] FAIL: chunk unload did not converge srv=%d cli=%d" % [srv_chunks, cli_chunks])
 		_cleanup_dir(save_dir)
 		quit(1)

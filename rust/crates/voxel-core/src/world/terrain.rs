@@ -88,6 +88,8 @@ impl TerrainParams {
 
 struct ChunkColumns {
     heights: [[i32; CHUNK_SIZE]; CHUNK_SIZE],
+    min_neighbor_h: [[i32; CHUNK_SIZE]; CHUNK_SIZE],
+    max_slope: [[i32; CHUNK_SIZE]; CHUNK_SIZE],
     surfaces: [[BlockId; CHUNK_SIZE]; CHUNK_SIZE],
     subsurfaces: [[BlockId; CHUNK_SIZE]; CHUNK_SIZE],
     deeps: [[BlockId; CHUNK_SIZE]; CHUNK_SIZE],
@@ -134,48 +136,72 @@ fn sample_chunk_columns(
     let chunk_min_z = pos.z * CHUNK_SIZE_I32;
     let biome_count = registry.biomes.len();
 
+    let mut padded_h = [[0i32; CHUNK_SIZE + 2]; CHUNK_SIZE + 2];
     let mut heights = [[0i32; CHUNK_SIZE]; CHUNK_SIZE];
+    let mut min_neighbor_h = [[0i32; CHUNK_SIZE]; CHUNK_SIZE];
+    let mut max_slope = [[0i32; CHUNK_SIZE]; CHUNK_SIZE];
     let mut surfaces = [[palette.grass; CHUNK_SIZE]; CHUNK_SIZE];
     let mut subsurfaces = [[palette.dirt; CHUNK_SIZE]; CHUNK_SIZE];
     let mut deeps = [[palette.stone; CHUNK_SIZE]; CHUNK_SIZE];
     let mut max_h = i32::MIN;
 
-    for lx in 0..CHUNK_SIZE {
-        let wx = chunk_min_x + lx as i32;
-        for lz in 0..CHUNK_SIZE {
-            let wz = chunk_min_z + lz as i32;
-
+    for (gx, row) in padded_h.iter_mut().enumerate() {
+        let wx = chunk_min_x + gx as i32 - 1;
+        for (gz, cell) in row.iter_mut().enumerate() {
+            let wz = chunk_min_z + gz as i32 - 1;
             let col = sample_column(wx, wz, registry, preset, &noises.height, &noises.biome);
-            let (surf, sub, deep) = if biome_count > 0 {
-                let biome = &registry.biomes[col.biome_index];
-                (
-                    registry
-                        .block_id(&biome.surface_block)
-                        .unwrap_or(palette.grass),
-                    registry
-                        .block_id(&biome.subsurface_block)
-                        .unwrap_or(palette.dirt),
-                    registry
-                        .block_id(&biome.deep_block)
-                        .unwrap_or(palette.stone),
-                )
-            } else {
-                (palette.grass, palette.dirt, palette.stone)
-            };
+            *cell = col.height;
 
-            let h = col.height;
-            heights[lx][lz] = h;
-            surfaces[lx][lz] = surf;
-            subsurfaces[lx][lz] = sub;
-            deeps[lx][lz] = deep;
-            if h > max_h {
-                max_h = h;
+            if (1..=CHUNK_SIZE).contains(&gx) && (1..=CHUNK_SIZE).contains(&gz) {
+                let lx = gx - 1;
+                let lz = gz - 1;
+                let (surf, sub, deep) = if biome_count > 0 {
+                    let biome = &registry.biomes[col.biome_index];
+                    (
+                        registry
+                            .block_id(&biome.surface_block)
+                            .unwrap_or(palette.grass),
+                        registry
+                            .block_id(&biome.subsurface_block)
+                            .unwrap_or(palette.dirt),
+                        registry
+                            .block_id(&biome.deep_block)
+                            .unwrap_or(palette.stone),
+                    )
+                } else {
+                    (palette.grass, palette.dirt, palette.stone)
+                };
+
+                let h = col.height;
+                heights[lx][lz] = h;
+                surfaces[lx][lz] = surf;
+                subsurfaces[lx][lz] = sub;
+                deeps[lx][lz] = deep;
+                if h > max_h {
+                    max_h = h;
+                }
             }
+        }
+    }
+
+    for lx in 0..CHUNK_SIZE {
+        for lz in 0..CHUNK_SIZE {
+            let h = heights[lx][lz];
+            let n0 = padded_h[lx][lz + 1];
+            let n1 = padded_h[lx + 2][lz + 1];
+            let n2 = padded_h[lx + 1][lz];
+            let n3 = padded_h[lx + 1][lz + 2];
+            let min_nb = n0.min(n1).min(n2).min(n3);
+            let max_nb = n0.max(n1).max(n2).max(n3);
+            min_neighbor_h[lx][lz] = min_nb;
+            max_slope[lx][lz] = (h - min_nb).max(max_nb - h);
         }
     }
 
     ChunkColumns {
         heights,
+        min_neighbor_h,
+        max_slope,
         surfaces,
         subsurfaces,
         deeps,
@@ -189,6 +215,8 @@ fn pick_terrain_block(
     wy: i32,
     wz: i32,
     h: i32,
+    min_nb_h: i32,
+    slope: i32,
     surf: BlockId,
     sub: BlockId,
     deep: BlockId,
@@ -204,7 +232,11 @@ fn pick_terrain_block(
         };
     }
 
-    let in_cave_zone = params.enable_caves && wy < h - 2 && wy > -28;
+    // Keep caves safely underground relative to both this column and downhill neighbors so
+    // hillsides and lakebeds do not get swiss-cheesed into thin floating crusts.
+    let roof_guard = if h <= params.sea_level + 1 { 5 } else { 4 };
+    let safe_roof = h.min(min_nb_h) - roof_guard;
+    let in_cave_zone = params.enable_caves && wy < safe_roof && wy > -28;
     if in_cave_zone {
         let cave = noises
             .cave
@@ -214,20 +246,26 @@ fn pick_terrain_block(
         }
     }
 
+    let drop_slope = h - min_nb_h;
+    // Gentle lower foothill terraces in rocky biomes grow grass meadows; steep cliffs expose stone.
+    let (eff_surf, eff_sub) = if h <= params.sea_level + 1 {
+        (palette.sand, palette.sand)
+    } else if drop_slope >= 4 {
+        (deep, deep)
+    } else if drop_slope == 3 {
+        (surf, deep)
+    } else if surf == palette.stone && slope <= 1 && h < params.sea_level + 13 {
+        (palette.grass, palette.dirt)
+    } else {
+        (surf, sub)
+    };
+
     if wy == h {
-        return if h <= params.sea_level + 2 {
-            palette.sand
-        } else {
-            surf
-        };
+        return eff_surf;
     }
 
     if wy >= h - 3 {
-        return if h <= params.sea_level + 2 {
-            palette.sand
-        } else {
-            sub
-        };
+        return eff_sub;
     }
 
     if in_cave_zone {
@@ -259,14 +297,17 @@ fn fill_terrain_voxels(
         for lz in 0..CHUNK_SIZE {
             let wz = chunk_min_z + lz as i32;
             let h = cols.heights[lx][lz];
+            let min_nb_h = cols.min_neighbor_h[lx][lz];
+            let slope = cols.max_slope[lx][lz];
             let surf = cols.surfaces[lx][lz];
             let sub = cols.subsurfaces[lx][lz];
             let deep = cols.deeps[lx][lz];
 
             for ly in 0..CHUNK_SIZE {
                 let wy = chunk_min_y + ly as i32;
-                let block =
-                    pick_terrain_block(wx, wy, wz, h, surf, sub, deep, palette, noises, params);
+                let block = pick_terrain_block(
+                    wx, wy, wz, h, min_nb_h, slope, surf, sub, deep, palette, noises, params,
+                );
                 if block != palette.air {
                     chunk.set(lx, ly, lz, block);
                 }
@@ -347,21 +388,18 @@ fn place_default_trees(
             if !col_hash.is_multiple_of(97) {
                 continue;
             }
-            let n = noises
-                .height
-                .fbm2d(wx as f64 * 0.02, wz as f64 * 0.02, 3, 2.0, 0.5);
-            let h = if biome_count > 0 {
-                let b_val = noises.biome.noise2d(wx as f64 * 0.008, wz as f64 * 0.008);
-                let b_norm = ((b_val + 1.0) * 0.5).clamp(0.0, 0.9999);
-                let b_idx = (b_norm * biome_count as f64) as usize;
-                let biome = &registry.biomes[b_idx];
-                biome.base_height + (n * biome.height_amplitude as f64).round() as i32
-            } else {
-                6 + (n * 8.0).round() as i32
-            };
-
+            let col = sample_column(wx, wz, registry, None, &noises.height, &noises.biome);
+            let h = col.height;
             if h <= SEA_LEVEL + 2 {
                 continue;
+            }
+            if biome_count > 0 {
+                let surf = registry
+                    .block_id(&registry.biomes[col.biome_index].surface_block)
+                    .unwrap_or(palette.grass);
+                if surf == palette.sand || surf == palette.stone {
+                    continue;
+                }
             }
 
             stamp_oak_tree(

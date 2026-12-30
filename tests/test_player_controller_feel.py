@@ -53,3 +53,21 @@ def test_third_person_camera_avoids_terrain() -> None:
     assert "func _desired_camera_distance" in src
     assert "raycast_voxel" in src.split("func _desired_camera_distance", 1)[1].split("\nfunc ", 1)[0]
     assert "_update_camera_collision(delta)" in src
+
+
+def test_third_person_uses_free_mouse_cursor_and_clickable_hotbar() -> None:
+    pc_src = CONTROLLERS[0].read_text(encoding="utf-8")
+    hud_src = (GODOT / "scripts" / "ui" / "hud_controller.gd").read_text(encoding="utf-8")
+
+    # 3rd-person defaults to free cursor; only 1st-person captures the mouse.
+    assert "func wants_captured_mouse() -> bool:\n\treturn is_first_person and not _ui_blocking" in pc_src
+    assert "project_ray_origin(mouse_pos)" in pc_src
+    assert "project_ray_normal(mouse_pos)" in pc_src
+    assert "ORBIT_DRAG_THRESHOLD_PX" in pc_src
+    assert "MOUSE_BUTTON_WHEEL_UP" in pc_src and "MOUSE_BUTTON_WHEEL_DOWN" in pc_src
+    assert "func select_hotbar_slot(" in pc_src
+
+    # HUD hotbar slots are clickable and closing modals restores free cursor in 3rd-person.
+    assert "_on_hotbar_slot_gui_input" in hud_src
+    assert "wants_captured_mouse" in hud_src
+

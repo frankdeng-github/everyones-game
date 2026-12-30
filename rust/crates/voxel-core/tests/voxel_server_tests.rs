@@ -598,3 +598,41 @@ fn twenty_four_entities_tick_under_five_ms() {
         "24-entity tick average {avg_ms:.3} ms/tick exceeded 5.0 ms/tick"
     );
 }
+
+#[test]
+fn player_at_sea_level_keeps_mountain_peak_and_lake_chunks_loaded() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, reg, Box::new(server_tx));
+    srv.set_unload_grace_ticks(1);
+
+    // Move player down to shore/water elevation (cy == 0, y = 14.0).
+    client_tx.send(ClientPacket::Command(SimCommand::SetPlayerPos {
+        x: 0.5,
+        y: 14.0,
+        z: 0.5,
+    }));
+    for _ in 0..40 {
+        srv.tick(0.05);
+    }
+
+    let mut loaded_ys = std::collections::HashSet::new();
+    while let Some(pkt) = client_tx.try_recv() {
+        match pkt {
+            ServerPacket::ChunkLoaded { pos, .. } if pos.pos.x == 0 && pos.pos.z == 0 => {
+                loaded_ys.insert(pos.pos.y);
+            }
+            ServerPacket::ChunkUnloaded { pos } if pos.pos.x == 0 && pos.pos.z == 0 => {
+                loaded_ys.remove(&pos.pos.y);
+            }
+            _ => {}
+        }
+    }
+
+    for expected_cy in -1..=3 {
+        assert!(
+            loaded_ys.contains(&expected_cy),
+            "expected vertical chunk cy={expected_cy} to remain loaded at sea level, got {loaded_ys:?}"
+        );
+    }
+}

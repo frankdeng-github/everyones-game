@@ -1,12 +1,12 @@
 {
-  "base_height": 28,
+  "base_height": 26,
   "deep_block": "stone",
-  "height_amplitude": 9,
+  "height_amplitude": 8,
   "key": "highlands",
   "map_color": "#747C84",
   "name": "Highlands",
   "structure_chance": 0.035,
-  "subsurface_block": "cobblestone",
+  "subsurface_block": "stone",
   "surface_block": "stone",
   "tree_density": 0.15,
   "weight": 1.8

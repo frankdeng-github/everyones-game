@@ -52,13 +52,25 @@ func _build_ui() -> void:
 	root.add_child(_hotbar_container)
 
 	for i in range(9):
+		var slot_idx := i
 		var slot := PanelContainer.new()
 		slot.custom_minimum_size = Vector2(48, 48)
+		slot.mouse_filter = Control.MOUSE_FILTER_STOP
+		slot.gui_input.connect(func(ev: InputEvent):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+				var p := get_node_or_null("../RuntimePlayerController")
+				if p != null and p.has_method("select_hotbar_slot"):
+					p.select_hotbar_slot(slot_idx)
+				else:
+					set_selected_slot(slot_idx)
+				slot.accept_event()
+		)
 		var lbl := Label.new()
 		lbl.name = "SlotLabel"
 		lbl.text = str(i + 1)
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		slot.add_child(lbl)
 		_hotbar_container.add_child(slot)
 		_hotbar_slots.append(slot)

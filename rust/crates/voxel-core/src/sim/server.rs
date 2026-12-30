@@ -31,8 +31,18 @@ use crate::tickets::{chunk_priority, ChunkTicketManager, TicketKind};
 const HOTBAR_SIZE: usize = 9;
 const MAX_COMPANIONS: usize = 2;
 const DEFAULT_PLAYER_RADIUS_XZ: i32 = 3;
-const DEFAULT_PLAYER_RADIUS_Y: i32 = 1;
+const DEFAULT_PLAYER_RADIUS_Y: i32 = 2;
 const DEFAULT_UNLOAD_GRACE_TICKS: u32 = 40;
+
+fn player_ticket_chunk_pos(player_pos: [f32; 3]) -> ChunkPos {
+    let mut c = voxel_to_chunk_pos(player_pos);
+    // Keep surface ticket centered at cy >= 1 when near sea/ground level so radius_y = 2
+    // spans cy = -1..=3 (y = -16..63), keeping full mountain peaks and water basins loaded.
+    if c.y == 0 {
+        c.y = 1;
+    }
+    c
+}
 
 #[derive(Default)]
 struct DimensionWorld {
@@ -235,7 +245,7 @@ impl IntegratedServer {
 
         dimensions.entry(active_dimension.clone()).or_default();
 
-        let pchunk = voxel_to_chunk_pos(player_pos);
+        let pchunk = player_ticket_chunk_pos(player_pos);
         let player_ticket_id = tickets.add_ticket(
             TicketKind::Player,
             DimChunkPos::new(active_dimension.clone(), pchunk),
@@ -437,7 +447,7 @@ impl IntegratedServer {
         let dim = self.active_dimension.clone();
         let dim_world = self.dimensions.entry(dim.clone()).or_default();
 
-        for cy in (-1..=2).rev() {
+        for cy in (-1..=3).rev() {
             let pos = ChunkPos::new(cpos.x, cy, cpos.z);
             let mut newly_created = false;
             let chunk = dim_world
@@ -638,7 +648,7 @@ impl IntegratedServer {
                 let cz = z.div_euclid(CHUNK_SIZE_I32);
                 let lx = x.rem_euclid(CHUNK_SIZE_I32) as usize;
                 let lz = z.rem_euclid(CHUNK_SIZE_I32) as usize;
-                for cy in (-1..=2).rev() {
+                for cy in (-1..=3).rev() {
                     let Some(chunk) = dw.chunks.get(&ChunkPos::new(cx, cy, cz)) else {
                         continue;
                     };
@@ -1384,7 +1394,7 @@ impl IntegratedServer {
 
     fn set_player_pos_internal(&mut self, pos: [f32; 3]) {
         self.player_pos = pos;
-        let pchunk = voxel_to_chunk_pos(pos);
+        let pchunk = player_ticket_chunk_pos(pos);
         self.tickets.update_ticket_center(
             self.player_ticket_id,
             DimChunkPos::new(self.active_dimension.clone(), pchunk),
@@ -1395,7 +1405,7 @@ impl IntegratedServer {
     fn switch_dimension(&mut self, dim: DimensionId) {
         self.active_dimension = dim.clone();
         self.dimensions.entry(dim.clone()).or_default();
-        let pchunk = voxel_to_chunk_pos(self.player_pos);
+        let pchunk = player_ticket_chunk_pos(self.player_pos);
         self.tickets
             .update_ticket_center(self.player_ticket_id, DimChunkPos::new(dim, pchunk));
         self.snapshot_dirty = true;
