@@ -1273,3 +1273,24 @@ func TestWorkbenchArtPromptEndpointsProjectAndRepoGate(t *testing.T) {
 		t.Fatalf("Repo Mode PUT prompt spec = %d, want 403", respRepoPut.StatusCode)
 	}
 }
+
+func TestWorkbenchWebProjectInitAndErrorFormatting(t *testing.T) {
+	appJS, err := fs.ReadFile(workbenchFS, "web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(appJS), `opts.unshift({ id: "sample_project"`) {
+		t.Fatalf("web/app.js must not inject phantom sample_project option")
+	}
+
+	aiJS, err := fs.ReadFile(workbenchFS, "web/js/ai.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(aiJS), "formatApiError") {
+		t.Fatalf("web/js/ai.js must use formatApiError")
+	}
+	if strings.Contains(string(aiJS), "${errBody.error ||") {
+		t.Fatalf("web/js/ai.js must not interpolate raw errBody.error object")
+	}
+}

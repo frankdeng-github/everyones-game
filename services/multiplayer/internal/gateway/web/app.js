@@ -109,7 +109,6 @@ async function loadProjects() {
       const label = p?.name ? `${p.name} (${id})` : id;
       opts.push({ id, label });
     }
-    if (!seen.has("sample_project")) opts.unshift({ id: "sample_project", label: "sample_project" });
     if (state.repoModeEnabled && !seen.has("__repo__")) {
       opts.push({ id: "__repo__", label: "__repo__ (全局仓库)" });
     }
@@ -120,6 +119,12 @@ async function loadProjects() {
       opt.textContent = o.label;
       sel.appendChild(opt);
     }
+    if (!state.repoModeEnabled && state.activeProjectId === "__repo__") {
+      state.activeProjectId = "";
+    }
+    if (!state.activeProjectId || !opts.some((o) => o.id === state.activeProjectId)) {
+      state.activeProjectId = opts[0]?.id || "";
+    }
   } catch {
     if (!state.repoModeEnabled) {
       const repoOpt = sel.querySelector('option[value="__repo__"]');
@@ -127,12 +132,13 @@ async function loadProjects() {
     }
   }
   if (!state.repoModeEnabled && state.activeProjectId === "__repo__") {
-    state.activeProjectId = "sample_project";
+    state.activeProjectId = "";
   }
-  sel.value = state.activeProjectId || "sample_project";
+  sel.value = state.activeProjectId || "";
+  hooks.onActiveProjectChanged?.();
   hooks.renderSelectedEntity3D?.();
   sel.addEventListener("change", async () => {
-    state.activeProjectId = sel.value || "sample_project";
+    state.activeProjectId = sel.value || "";
     hooks.onActiveProjectChanged?.();
     await hooks.renderSelectedEntity3D?.();
     await loadWorkspaceCards(state.activeProjectId);
@@ -185,8 +191,14 @@ initArt();
 initCards();
 initActivity();
 
-loadHealthz().then(() => loadProjects()).then(() => applyDeepLink());
-loadRuntimes().then(() => loadSessions(true));
+Promise.all([
+  loadHealthz().then(() => loadProjects()).then(() => applyDeepLink()),
+  loadRuntimes(),
+]).then(() => {
+  loadSessions(true);
+  if (state.activeProjectId) {
+    loadFileActivity(state.activeProjectId, state.sessionId);
+  }
+});
 loadCatalog();
 refreshLobby();
-loadFileActivity(state.activeProjectId, state.sessionId);
