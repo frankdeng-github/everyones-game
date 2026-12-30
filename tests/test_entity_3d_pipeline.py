@@ -533,3 +533,127 @@ def test_normalize_cli_preserve_rig_flag(tmp_path: Path, monkeypatch: pytest.Mon
     ])
     assert rc == 0
     assert seen_modes == ["never"]
+
+
+def test_normalize_real_blender_rigged_glb(tmp_path: Path) -> None:
+    import shutil
+    import struct
+    import subprocess
+
+    if shutil.which("blender") is None:
+        pytest.skip("blender not installed")
+
+    repo = _copy_repo_skeleton(tmp_path)
+    synth_glb = tmp_path / "synth_rigged.glb"
+    make_script = tmp_path / "make_rig.py"
+    make_script.write_text(
+        """
+import bpy, sys
+from pathlib import Path
+out = Path(sys.argv[sys.argv.index("--") + 1])
+bpy.ops.wm.read_factory_settings(use_empty=True)
+
+arm_data = bpy.data.armatures.new("HeroArmature")
+arm_obj = bpy.data.objects.new("HeroArmature", arm_data)
+bpy.context.collection.objects.link(arm_obj)
+bpy.context.view_layer.objects.active = arm_obj
+bpy.ops.object.mode_set(mode="EDIT")
+b0 = arm_data.edit_bones.new("Root")
+b0.head = (0, 0, 0)
+b0.tail = (0, 0, 1.0)
+b1 = arm_data.edit_bones.new("Spine")
+b1.head = (0, 0, 1.0)
+b1.tail = (0, 0, 2.0)
+b1.parent = b0
+bpy.ops.object.mode_set(mode="OBJECT")
+
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 1.0))
+mesh_obj = bpy.context.active_object
+mesh_obj.name = "HeroMesh"
+mesh_obj.scale = (0.5, 0.3, 1.0)
+bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+mesh_obj.parent = arm_obj
+mod = mesh_obj.modifiers.new(name="Armature", type="ARMATURE")
+mod.object = arm_obj
+vg0 = mesh_obj.vertex_groups.new(name="Root")
+vg1 = mesh_obj.vertex_groups.new(name="Spine")
+for v in mesh_obj.data.vertices:
+    (vg0 if v.co.z < 1.0 else vg1).add([v.index], 1.0, "REPLACE")
+
+arm_obj.animation_data_create()
+for act_name, rot_z in (("Standing", 0.05), ("Sprint", 0.4), ("Sword_Slash", 1.1)):
+    act = bpy.data.actions.new(name=act_name)
+    arm_obj.animation_data.action = act
+    pb = arm_obj.pose.bones["Spine"]
+    pb.rotation_mode = "XYZ"
+    pb.rotation_euler = (0.0, 0.0, 0.0)
+    pb.keyframe_insert(data_path="rotation_euler", frame=1)
+    pb.rotation_euler = (rot_z, 0.0, 0.0)
+    pb.keyframe_insert(data_path="rotation_euler", frame=15)
+    track = arm_obj.animation_data.nla_tracks.new()
+    track.name = act_name
+    track.strips.new(act_name, 1, act)
+arm_obj.animation_data.action = None
+
+bpy.ops.export_scene.gltf(
+    filepath=str(out),
+    export_format="GLB",
+    export_animations=True,
+    export_skins=True,
+    export_apply=False,
+    export_yup=True,
+)
+""",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        ["blender", "--background", "--python", str(make_script), "--", str(synth_glb)],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    def _read_glb_json(glb_path: Path) -> dict[str, object]:
+        data = glb_path.read_bytes()
+        clen = struct.unpack_from("<I", data, 12)[0]
+        return json.loads(data[20 : 20 + clen])
+
+    res_auto = entity_3d_pipeline.normalize_model_for_entity(
+        repo,
+        "player",
+        synth_glb,
+        target_height=1.8,
+        preserve_rig="auto",
+        inspect=False,
+    )
+    assert res_auto["ok"] is True
+    assert "Icosphere" not in res_auto["parts"]
+    assert "HeroMesh" in res_auto["parts"]
+    assert res_auto["triangles"] == 12
+    assert abs(float(res_auto["height_m"]) - 1.8) < 0.02
+    assert res_auto["has_armature"] is True
+    assert res_auto["bone_count"] == 2
+    assert res_auto["animation_count"] == 3
+    assert res_auto["rig_preserved"] is True
+
+    gltf_auto = _read_glb_json(repo / "assets" / "models" / "entities" / f"{res_auto['model_slug']}.glb")
+    assert len(gltf_auto.get("skins", [])) == 1
+    assert {a["name"] for a in gltf_auto.get("animations", [])} >= {"Standing", "Sprint", "Sword_Slash"}
+
+    res_never = entity_3d_pipeline.normalize_model_for_entity(
+        repo,
+        "player",
+        synth_glb,
+        target_height=1.8,
+        preserve_rig="never",
+        inspect=False,
+    )
+    assert res_never["ok"] is True
+    assert res_never["rig_preserved"] is False
+    assert "Icosphere" not in res_never["parts"]
+    assert res_never["triangles"] == 12
+    assert abs(float(res_never["height_m"]) - 1.8) < 0.02
+
+    gltf_never = _read_glb_json(repo / "assets" / "models" / "entities" / f"{res_never['model_slug']}.glb")
+    assert len(gltf_never.get("skins", [])) == 0
+    assert len(gltf_never.get("animations", [])) == 0

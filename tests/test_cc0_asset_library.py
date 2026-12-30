@@ -252,3 +252,105 @@ def test_import_cc0_asset_forwards_preserve_rig(tmp_path: Path, monkeypatch: pyt
             preserve_rig="invalid_mode",
             local_catalog_dir=loc,
         )
+
+
+def test_local_catalog_preserves_rigged_and_asset_type_filters(tmp_path: Path) -> None:
+    loc = tmp_path / "local_cc0"
+    loc.mkdir()
+    (loc / "hero.glb").write_bytes(b"glTF-hero")
+    (loc / "crate.glb").write_bytes(b"glTF-crate")
+    (loc / "catalog.json").write_text(
+        json.dumps([
+            {
+                "asset_id": "local_rigged_hero",
+                "name": "Local Rigged Hero",
+                "kind": "model",
+                "rigged": True,
+                "asset_type": "character",
+                "file_path": str(loc / "hero.glb"),
+            },
+            {
+                "asset_id": "local_crate",
+                "name": "Local Crate",
+                "kind": "model",
+                "rigged": False,
+                "asset_type": "prop",
+                "file_path": str(loc / "crate.glb"),
+            },
+        ]),
+        encoding="utf-8",
+    )
+    res = cc0_asset_library.search_cc0_assets(
+        "",
+        source="local_catalog",
+        asset_type="character",
+        rigged_only=True,
+        local_catalog_dir=loc,
+    )
+    assert res["ok"] is True
+    assert res["count"] == 1
+    assert res["items"][0]["asset_id"] == "local_rigged_hero"
+
+
+def test_rigged_catalog_import_guidance_and_local_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="manual download") as exc_q:
+        cc0_asset_library.import_cc0_asset(
+            tmp_path,
+            source="quaternius",
+            asset_id="quaternius-universal-character",
+            local_catalog_dir=tmp_path / "empty_loc",
+        )
+    assert "quaternius.com" in str(exc_q.value)
+
+    with pytest.raises(ValueError, match="manual download") as exc_k:
+        cc0_asset_library.import_cc0_asset(
+            tmp_path,
+            source="kenney",
+            asset_id="kenney-animated-characters",
+            local_catalog_dir=tmp_path / "empty_loc",
+        )
+    assert "kenney.nl" in str(exc_k.value)
+
+    loc = tmp_path / "loc_rig"
+    loc.mkdir()
+    glb = loc / "uni.glb"
+    glb.write_bytes(b"glTF-uni")
+    (loc / "catalog.json").write_text(
+        json.dumps([{"asset_id": "quaternius-universal-character", "kind": "model", "file_path": str(glb)}]),
+        encoding="utf-8",
+    )
+    captured: dict[str, object] = {}
+
+    def fake_normalize(root: Path, **kwargs: object) -> dict[str, object]:
+        captured["kwargs"] = kwargs
+        return {"ok": True, "model_slug": "hero", "asset": str(root / "assets" / "models" / "entities" / "hero.glb")}
+
+    monkeypatch.setattr(cc0_asset_library.entity_3d_pipeline, "normalize_model_for_entity", fake_normalize)
+    out = cc0_asset_library.import_cc0_asset(
+        tmp_path,
+        source="rigged_catalog",
+        asset_id="quaternius-universal-character",
+        entity_key="hero",
+        preserve_rig="always",
+        inspect=False,
+        local_catalog_dir=loc,
+    )
+    assert out["ok"] is True
+    assert captured["kwargs"]["preserve_rig"] == "always"
+
+
+def test_search_cli_rigged_only_and_asset_type(capsys: pytest.CaptureFixture[str]) -> None:
+    rc = cc0_asset_library.main([
+        "search",
+        "--query",
+        "hero",
+        "--source",
+        "rigged_catalog",
+        "--asset-type",
+        "character",
+        "--rigged-only",
+    ])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["count"] >= 1

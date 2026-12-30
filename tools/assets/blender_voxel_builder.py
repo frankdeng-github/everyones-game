@@ -169,6 +169,14 @@ def _get_or_create_material(
     return mat
 
 
+def _is_exported_scene_obj(obj: Any) -> bool:
+    """Exclude Blender glTF importer helper objects (e.g. custom bone Icosphere in glTF_not_exported)."""
+    for col in getattr(obj, "users_collection", ()):
+        if col.name == "glTF_not_exported":
+            return False
+    return True
+
+
 def _scene_mesh_stats() -> tuple[int, int, list[float], list[str]]:
     tris = 0
     verts = 0
@@ -179,7 +187,7 @@ def _scene_mesh_stats() -> tuple[int, int, list[float], list[str]]:
 
     depsgraph = bpy.context.evaluated_depsgraph_get()
     for obj in bpy.context.scene.objects:
-        if obj.type != "MESH":
+        if obj.type != "MESH" or not _is_exported_scene_obj(obj):
             continue
         part_names.append(obj.name)
         eval_obj = obj.evaluated_get(depsgraph)
@@ -222,6 +230,8 @@ def _export_glb(output_path: Path, preserve_rig: bool = False) -> None:
         export_kwargs["export_skins"] = True
         export_kwargs["export_apply"] = False
     else:
+        export_kwargs["export_animations"] = False
+        export_kwargs["export_skins"] = False
         export_kwargs["export_apply"] = True
     bpy.ops.export_scene.gltf(**export_kwargs)
 
@@ -353,19 +363,20 @@ def cmd_normalize(
     else:
         raise ValueError(f"Unsupported 3D format: {ext}")
 
-    mesh_objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    mesh_objs = [o for o in bpy.context.scene.objects if o.type == "MESH" and _is_exported_scene_obj(o)]
     if not mesh_objs:
         raise RuntimeError("Imported 3D file contains no mesh objects")
 
-    armature_objs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
+    armature_objs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE" and _is_exported_scene_obj(o)]
     has_armature = len(armature_objs) > 0
     bone_count = sum(len(a.data.bones) for a in armature_objs)
-    animation_count = len(bpy.data.actions)
+    animation_names = sorted(a.name for a in bpy.data.actions)
+    animation_count = len(animation_names)
     rig_preserved = (preserve_rig == "always") or (
         preserve_rig == "auto" and (has_armature or animation_count > 0)
     )
 
-    root_objs = [o for o in bpy.context.scene.objects if o.parent is None]
+    root_objs = [o for o in bpy.context.scene.objects if o.parent is None and _is_exported_scene_obj(o)]
     if abs(yaw_deg) > 1e-4:
         rad = math.radians(yaw_deg)
         for o in root_objs:
@@ -440,6 +451,7 @@ def cmd_normalize(
                 "has_armature": has_armature,
                 "bone_count": bone_count,
                 "animation_count": animation_count,
+                "animations": animation_names if rig_preserved else [],
                 "rig_preserved": rig_preserved,
             }
         )
