@@ -17,7 +17,7 @@ from pathlib import Path
 from build_runtime_template import build_template, default_out_dir
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXCLUDED_PROJECT_DIRS = {".studio", ".forge", ".git", ".jj", "target", "__pycache__"}
+EXCLUDED_PROJECT_DIRS = {".studio", ".forge", ".git", ".jj", "target", "__pycache__", "workspace"}
 EXCLUDED_ASSET_DIRS = {"concepts", "__pycache__"}
 EXCLUDED_ASSET_SUFFIXES = (
     ".sheet.png",
