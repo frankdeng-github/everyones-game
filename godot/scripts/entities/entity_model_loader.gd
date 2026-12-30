@@ -219,48 +219,55 @@ static func animate_model(
 	var leg_r = parts["leg_r"]
 
 	if is_airborne or state_override.to_lower() == "jump":
-		var air_blend := clampf(vertical_velocity / 8.5, -1.0, 1.0) if is_airborne else cos(time * 8.2)
+		# Iconic Mario-style asymmetric fist-pump jump: right fist punches overhead,
+		# left arm sweeps back/out, opposite left leg tucks high forward, right leg trails back.
+		var air_blend := clampf(vertical_velocity / 8.5, -1.0, 1.0) if is_airborne else cos(time * 8.6)
 		if air_blend >= 0.0:
+			var lift := clampf(air_blend, 0.0, 1.0)
 			if torso is Node3D:
-				(torso as Node3D).rotation.x = -0.10 * air_blend
+				(torso as Node3D).rotation.x = -0.16 * lift
+				(torso as Node3D).rotation.y = 0.22 * lift
+				(torso as Node3D).rotation.z = 0.11 * lift
 			if head is Node3D:
-				(head as Node3D).rotation.x = -0.12 * air_blend
-				(head as Node3D).rotation.y = 0.0
-			if arm_l is Node3D:
-				(arm_l as Node3D).rotation.x = -0.35 - 1.15 * air_blend
-				(arm_l as Node3D).rotation.z = 0.25 + 0.15 * (1.0 - air_blend)
+				(head as Node3D).rotation.x = -0.22 * lift
+				(head as Node3D).rotation.y = -0.16 * lift
 			if arm_r is Node3D:
 				if is_attacking:
 					(arm_r as Node3D).rotation.x = -1.35 + sin(time * 18.0) * 0.45
 					(arm_r as Node3D).rotation.z = 0.0
 				else:
-					(arm_r as Node3D).rotation.x = -0.35 - 1.15 * air_blend
-					(arm_r as Node3D).rotation.z = -(0.25 + 0.15 * (1.0 - air_blend))
+					(arm_r as Node3D).rotation.x = -0.55 - 2.25 * lift
+					(arm_r as Node3D).rotation.z = -0.24 - 0.08 * (1.0 - lift)
+			if arm_l is Node3D:
+				(arm_l as Node3D).rotation.x = 0.25 + 0.56 * lift
+				(arm_l as Node3D).rotation.z = 0.52 + 0.16 * lift
 			if leg_l is Node3D:
-				(leg_l as Node3D).rotation.x = -0.15 - 0.58 * air_blend
+				(leg_l as Node3D).rotation.x = -0.24 - 0.92 * lift
 			if leg_r is Node3D:
-				(leg_r as Node3D).rotation.x = 0.12 + 0.38 * air_blend
+				(leg_r as Node3D).rotation.x = 0.20 + 0.56 * lift
 		else:
 			var fall_t := clampf(-air_blend, 0.0, 1.0)
 			if torso is Node3D:
-				(torso as Node3D).rotation.x = 0.12 * fall_t
+				(torso as Node3D).rotation.x = 0.14 * fall_t
+				(torso as Node3D).rotation.y = 0.08 * (1.0 - fall_t)
+				(torso as Node3D).rotation.z = 0.04 * (1.0 - fall_t)
 			if head is Node3D:
-				(head as Node3D).rotation.x = 0.08 * fall_t
-				(head as Node3D).rotation.y = 0.0
-			if arm_l is Node3D:
-				(arm_l as Node3D).rotation.x = -0.45 - 0.20 * fall_t
-				(arm_l as Node3D).rotation.z = 0.35 + 0.22 * fall_t
+				(head as Node3D).rotation.x = 0.12 * fall_t
+				(head as Node3D).rotation.y = -0.05 * (1.0 - fall_t)
 			if arm_r is Node3D:
 				if is_attacking:
 					(arm_r as Node3D).rotation.x = -1.35 + sin(time * 18.0) * 0.45
 					(arm_r as Node3D).rotation.z = 0.0
 				else:
-					(arm_r as Node3D).rotation.x = -0.45 - 0.20 * fall_t
-					(arm_r as Node3D).rotation.z = -(0.35 + 0.22 * fall_t)
+					(arm_r as Node3D).rotation.x = -1.40 + 0.85 * fall_t
+					(arm_r as Node3D).rotation.z = -0.35 - 0.22 * fall_t
+			if arm_l is Node3D:
+				(arm_l as Node3D).rotation.x = 0.15 - 0.55 * fall_t
+				(arm_l as Node3D).rotation.z = 0.56 + 0.18 * fall_t
 			if leg_l is Node3D:
-				(leg_l as Node3D).rotation.x = -0.20 + 0.10 * fall_t
+				(leg_l as Node3D).rotation.x = -0.42 + 0.24 * fall_t
 			if leg_r is Node3D:
-				(leg_r as Node3D).rotation.x = 0.24 - 0.08 * fall_t
+				(leg_r as Node3D).rotation.x = 0.34 - 0.16 * fall_t
 		root.position.y = 0.0
 		return
 
@@ -277,6 +284,8 @@ static func animate_model(
 
 	if torso is Node3D:
 		(torso as Node3D).rotation.x = 0.06 * weight
+		(torso as Node3D).rotation.y = 0.0
+		(torso as Node3D).rotation.z = 0.0
 
 	if head is Node3D:
 		(head as Node3D).rotation.x = 0.0

@@ -3,26 +3,30 @@
   "chipsets": [
     {
       "id": "sunlit-cedar-voxel",
-      "title": "Sunlit Cedar Voxel",
-      "summary": "Warm cedar wood, terracotta clay, sunlit sage foliage, matte painted voxel surfaces, 1:2.5 chunky proportions.",
+      "title": "暖阳雪松体素",
+      "title_en": "Sunlit Cedar Voxel",
+      "summary": "暖调雪松木、陶土与阳光草木，哑光手绘体素表面，1:2.5 敦实比例。",
       "file": "sunlit-cedar-voxel.md"
     },
     {
       "id": "crisp-minecraft-voxel",
-      "title": "Crisp Minecraft Voxel",
-      "summary": "Sharp orthogonal 16 px/m pixel-faced cuboid blocks, clean zero-bevel silhouettes, vivid readable colors.",
+      "title": "经典像素方块（MC风）",
+      "title_en": "Crisp Minecraft Voxel",
+      "summary": "锐利正交 16 px/m 像素面方块、零倒角干净剪影、明快高辨识配色。",
       "file": "crisp-minecraft-voxel.md"
     },
     {
       "id": "cozy-storybook-lowpoly",
-      "title": "Cozy Storybook Low-Poly",
-      "summary": "Hand-painted warm storybook low-poly shapes with soft bevels, pastel-warm daylight palette, charming proportions.",
+      "title": "温馨绘本低模",
+      "title_en": "Cozy Storybook Low-Poly",
+      "summary": "手绘暖调童话绘本低多边形，柔和倒角与明媚日光粉彩配色。",
       "file": "cozy-storybook-lowpoly.md"
     },
     {
       "id": "dark-dungeon-voxel",
-      "title": "Dark Dungeon Voxel",
-      "summary": "Weathered slate, wrought iron, obsidian voxel surfaces with high-contrast silhouettes and restrained amber/crimson rune glows.",
+      "title": "暗黑地牢体素",
+      "title_en": "Dark Dungeon Voxel",
+      "summary": "风化青石、锻铁与黑曜石体素表面，高对比剪影配克制的琥珀/猩红符文微光。",
       "file": "dark-dungeon-voxel.md"
     }
   ]
