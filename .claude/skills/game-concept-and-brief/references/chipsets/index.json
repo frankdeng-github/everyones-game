@@ -1,0 +1,41 @@
+{
+  "version": "1.0",
+  "chipsets": [
+    {
+      "id": "survival-craft",
+      "title": "Survival Craft",
+      "summary": "Gather voxel resources, craft tools/stations, manage hunger or hazards, and build shelter.",
+      "file": "survival-craft.md"
+    },
+    {
+      "id": "voxel-roguelite",
+      "title": "Voxel Roguelite",
+      "summary": "Run-based voxel combat, procedural rooms/biomes, loot upgrades, and permadeath or hub meta-progression.",
+      "file": "voxel-roguelite.md"
+    },
+    {
+      "id": "cozy-homestead",
+      "title": "Cozy Homestead",
+      "summary": "Low-stress voxel building, farming/crafting, NPC/animal companionship, and gentle progression.",
+      "file": "cozy-homestead.md"
+    },
+    {
+      "id": "base-defense",
+      "title": "Base Defense",
+      "summary": "Build voxel fortifications and turrets/traps, gather resources, and survive escalating waves.",
+      "file": "base-defense.md"
+    },
+    {
+      "id": "voxel-puzzle-adventure",
+      "title": "Voxel Puzzle Adventure",
+      "summary": "Spatial voxel puzzles, switches/trigger graphs, environmental storytelling, and traversal unlocks.",
+      "file": "voxel-puzzle-adventure.md"
+    },
+    {
+      "id": "co-op-sandbox",
+      "title": "Co-op Sandbox",
+      "summary": "Shared voxel world with multiplayer roles, collaborative building, and emergent group goals.",
+      "file": "co-op-sandbox.md"
+    }
+  ]
+}
