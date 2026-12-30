@@ -327,6 +327,75 @@ impl WorldBridgeCore {
         all_signals
     }
 
+    fn apply_single_world_action(
+        &mut self,
+        action: WorldAction,
+        signals: &mut Vec<(&'static str, Vec<Variant>)>,
+    ) -> serde_json::Value {
+        match action {
+            WorldAction::OpenContainer { pos, layout_id } => {
+                let snapshot = if let Some(srv) = self.server.as_mut() {
+                    srv.open_container_at(WorldVoxelPos::new(pos[0], pos[1], pos[2]), &layout_id)
+                        .unwrap_or_else(|_| serde_json::json!({}))
+                } else {
+                    serde_json::json!({})
+                };
+                let event = serde_json::json!({
+                    "type": "open_container",
+                    "pos": pos,
+                    "layout_id": layout_id,
+                    "snapshot": snapshot,
+                });
+                signals.push((
+                    "ui_event",
+                    vec![GString::from(event.to_string().as_str()).to_variant()],
+                ));
+                event
+            }
+            WorldAction::EmitToast { message } => {
+                let event = serde_json::json!({
+                    "type": "toast",
+                    "message": message,
+                });
+                signals.push((
+                    "ui_event",
+                    vec![GString::from(event.to_string().as_str()).to_variant()],
+                ));
+                event
+            }
+            WorldAction::SetBlock { pos, block_key } => {
+                if let Some(cli) = self.client.as_mut() {
+                    cli.send_command(SimCommand::PlaceBlock {
+                        x: pos[0],
+                        y: pos[1],
+                        z: pos[2],
+                        item_key: block_key.clone(),
+                    });
+                }
+                serde_json::json!({
+                    "type": "set_block",
+                    "pos": pos,
+                    "block_key": block_key,
+                })
+            }
+            WorldAction::GiveItem { item_key, count } => serde_json::json!({
+                "type": "give_item",
+                "item_key": item_key,
+                "count": count,
+            }),
+            WorldAction::SpawnEntity { entity_key, pos } => serde_json::json!({
+                "type": "spawn_entity",
+                "entity_key": entity_key,
+                "pos": pos,
+            }),
+            WorldAction::SetMeta { key, value } => serde_json::json!({
+                "type": "set_meta",
+                "key": key,
+                "value": value,
+            }),
+        }
+    }
+
     fn apply_world_actions(
         &mut self,
         actions: Vec<WorldAction>,
@@ -334,77 +403,7 @@ impl WorldBridgeCore {
         let mut summary = Vec::new();
         let mut signals = Vec::new();
         for action in actions {
-            match action {
-                WorldAction::OpenContainer { pos, layout_id } => {
-                    let snapshot = if let Some(srv) = self.server.as_mut() {
-                        srv.open_container_at(
-                            WorldVoxelPos::new(pos[0], pos[1], pos[2]),
-                            &layout_id,
-                        )
-                        .unwrap_or_else(|_| serde_json::json!({}))
-                    } else {
-                        serde_json::json!({})
-                    };
-                    let event = serde_json::json!({
-                        "type": "open_container",
-                        "pos": pos,
-                        "layout_id": layout_id,
-                        "snapshot": snapshot,
-                    });
-                    signals.push((
-                        "ui_event",
-                        vec![GString::from(event.to_string().as_str()).to_variant()],
-                    ));
-                    summary.push(event);
-                }
-                WorldAction::EmitToast { message } => {
-                    let event = serde_json::json!({
-                        "type": "toast",
-                        "message": message,
-                    });
-                    signals.push((
-                        "ui_event",
-                        vec![GString::from(event.to_string().as_str()).to_variant()],
-                    ));
-                    summary.push(event);
-                }
-                WorldAction::SetBlock { pos, block_key } => {
-                    if let Some(cli) = self.client.as_mut() {
-                        cli.send_command(SimCommand::PlaceBlock {
-                            x: pos[0],
-                            y: pos[1],
-                            z: pos[2],
-                            item_key: block_key.clone(),
-                        });
-                    }
-                    summary.push(serde_json::json!({
-                        "type": "set_block",
-                        "pos": pos,
-                        "block_key": block_key,
-                    }));
-                }
-                WorldAction::GiveItem { item_key, count } => {
-                    summary.push(serde_json::json!({
-                        "type": "give_item",
-                        "item_key": item_key,
-                        "count": count,
-                    }));
-                }
-                WorldAction::SpawnEntity { entity_key, pos } => {
-                    summary.push(serde_json::json!({
-                        "type": "spawn_entity",
-                        "entity_key": entity_key,
-                        "pos": pos,
-                    }));
-                }
-                WorldAction::SetMeta { key, value } => {
-                    summary.push(serde_json::json!({
-                        "type": "set_meta",
-                        "key": key,
-                        "value": value,
-                    }));
-                }
-            }
+            summary.push(self.apply_single_world_action(action, &mut signals));
         }
         (summary, signals)
     }

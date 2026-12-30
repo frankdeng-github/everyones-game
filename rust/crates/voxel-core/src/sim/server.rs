@@ -881,6 +881,174 @@ impl IntegratedServer {
         }
     }
 
+    fn cmd_break_block(&mut self, x: i32, y: i32, z: i32) {
+        let dim = self.active_dimension.clone();
+        let dw = self.dimensions.entry(dim.clone()).or_default();
+        if let Some((drop_item, delta)) = break_voxel(&self.registry, &dim, dw, x, y, z) {
+            self.transport.send(delta);
+            if let Some(item) = drop_item {
+                add_item_stack(&mut self.inventory, &item, 1);
+            }
+            if let Some(ticket_id) = dw.beacons.remove(&[x, y, z]) {
+                self.tickets.remove_ticket(ticket_id);
+            }
+            self.block_ticker
+                .unregister_block(WorldVoxelPos::new(x, y, z));
+            self.snapshot_dirty = true;
+        }
+    }
+
+    fn cmd_place_block(&mut self, x: i32, y: i32, z: i32, item_key: &str) {
+        let Some(item_def) = self.registry.item_by_id(item_key).cloned() else {
+            self.transport.send(ServerPacket::Error {
+                message: format!("Unknown item: {item_key}"),
+            });
+            return;
+        };
+        let Some(block_key) = item_def.place_block else {
+            self.transport.send(ServerPacket::Error {
+                message: format!("Item {item_key} is not placeable"),
+            });
+            return;
+        };
+        let Some(block_id) = self.registry.block_id(&block_key) else {
+            self.transport.send(ServerPacket::Error {
+                message: format!("Unknown block: {block_key}"),
+            });
+            return;
+        };
+        let dim = self.active_dimension.clone();
+        let (bchunk, _) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+        self.ensure_chunk_loaded(&dim, bchunk);
+        if !consume_item_stack(&mut self.inventory, &item_def.key, 1) {
+            self.transport.send(ServerPacket::Error {
+                message: format!("Insufficient {item_key}"),
+            });
+            return;
+        }
+
+        let dw = self.dimensions.entry(dim.clone()).or_default();
+        let delta = set_voxel(dw, &dim, x, y, z, block_id);
+        self.transport.send(delta);
+        if let Some(block_def) = self.registry.blocks.get(block_id as usize) {
+            self.block_ticker
+                .register_block(WorldVoxelPos::new(x, y, z), block_def);
+        }
+
+        if ResourceId::parse(&block_key)
+            .map(|r| r.short_key() == "camp_beacon")
+            .unwrap_or(false)
+        {
+            if let std::collections::hash_map::Entry::Vacant(e) = dw.beacons.entry([x, y, z]) {
+                let ticket_id = self.tickets.add_ticket(
+                    TicketKind::CampBeacon,
+                    DimChunkPos::new(dim, bchunk),
+                    1,
+                    1,
+                );
+                e.insert(ticket_id);
+                self.spawn_companions_at([x, y, z]);
+            }
+        }
+
+        self.snapshot_dirty = true;
+    }
+
+    fn cmd_craft(&mut self, recipe_key: &str) {
+        let Some(recipe) = self.registry.recipe_by_id(recipe_key).cloned() else {
+            self.transport.send(ServerPacket::Error {
+                message: format!("Unknown recipe: {recipe_key}"),
+            });
+            return;
+        };
+        for ing in &recipe.inputs {
+            let have = count_matching(&self.inventory, &self.registry, ing);
+            if have < ing.count {
+                self.transport.send(ServerPacket::Error {
+                    message: format!("Missing ingredient: {}", ing.item),
+                });
+                return;
+            }
+        }
+        for ing in &recipe.inputs {
+            consume_matching(&mut self.inventory, &self.registry, ing, ing.count);
+        }
+        add_item_stack(
+            &mut self.inventory,
+            &recipe.output.item,
+            recipe.output.count,
+        );
+        self.snapshot_dirty = true;
+    }
+
+    fn cmd_player_attack(&mut self, origin: [f32; 3], dir: [f32; 3], max_dist: f32) {
+        let base_dmg = self
+            .registry
+            .entity_by_id("player")
+            .map(|d| d.attack_damage)
+            .filter(|&d| d > 0.0)
+            .unwrap_or(6.0);
+        let weapon_dmg = self
+            .inventory
+            .get(self.selected_hotbar)
+            .and_then(|stack| self.registry.item_by_id(stack.item.as_str()))
+            .map(|item| item.attack_damage)
+            .unwrap_or(0.0);
+        let total_dmg = base_dmg + weapon_dmg;
+        if let Some(hit) = self.entities.handle_player_attack(
+            self.active_dimension.clone(),
+            origin,
+            dir,
+            max_dist,
+            total_dmg,
+            &self.registry,
+            self.active_preset.as_deref(),
+        ) {
+            for (item_key, count) in hit.drops {
+                if let Ok(rid) = ResourceId::parse(&item_key) {
+                    if let Some(existing) = self.inventory.iter_mut().find(|s| s.item == rid) {
+                        existing.count = existing.count.saturating_add(count);
+                    } else {
+                        self.inventory.push(ItemStack::new(rid, count));
+                    }
+                }
+            }
+            self.recent_combat_events.extend(hit.events);
+            self.snapshot_dirty = true;
+        }
+    }
+
+    fn cmd_interact_entity(&mut self, entity_id: u32) {
+        let Some(ent) = self.entities.get(entity_id) else {
+            return;
+        };
+        let dx = ent.pos[0] - self.player_pos[0];
+        let dy = ent.pos[1] - self.player_pos[1];
+        let dz = ent.pos[2] - self.player_pos[2];
+        if (dx * dx + dy * dy + dz * dz) <= 5.5 * 5.5 {
+            if let Some(def) = self.registry.entity_by_id(&ent.entity_key) {
+                self.active_dialogue = Some(DialogueSnapshot {
+                    entity_id: ent.id,
+                    speaker: def.name.clone(),
+                    lines: def.dialogue.clone(),
+                });
+                self.snapshot_dirty = true;
+            }
+        }
+    }
+
+    fn cmd_respawn_player(&mut self) {
+        self.player_hp = self.player_max_hp;
+        if self.active_dimension != DimensionId::overworld() {
+            self.active_dimension = DimensionId::overworld();
+            self.dimensions
+                .entry(self.active_dimension.clone())
+                .or_default();
+        }
+        self.set_player_pos_internal(self.spawn_pos);
+        self.snapshot_dirty = true;
+    }
+
     fn handle_sim_command(&mut self, cmd: SimCommand) {
         match cmd {
             SimCommand::MovePlayer { dx, dy, dz } => {
@@ -903,105 +1071,11 @@ impl IntegratedServer {
                     self.snapshot_dirty = true;
                 }
             }
-            SimCommand::BreakBlock { x, y, z } => {
-                let dim = self.active_dimension.clone();
-                let dw = self.dimensions.entry(dim.clone()).or_default();
-                if let Some((drop_item, delta)) = break_voxel(&self.registry, &dim, dw, x, y, z) {
-                    self.transport.send(delta);
-                    if let Some(item) = drop_item {
-                        add_item_stack(&mut self.inventory, &item, 1);
-                    }
-                    if let Some(ticket_id) = dw.beacons.remove(&[x, y, z]) {
-                        self.tickets.remove_ticket(ticket_id);
-                    }
-                    self.block_ticker
-                        .unregister_block(WorldVoxelPos::new(x, y, z));
-                    self.snapshot_dirty = true;
-                }
-            }
+            SimCommand::BreakBlock { x, y, z } => self.cmd_break_block(x, y, z),
             SimCommand::PlaceBlock { x, y, z, item_key } => {
-                let Some(item_def) = self.registry.item_by_id(&item_key).cloned() else {
-                    self.transport.send(ServerPacket::Error {
-                        message: format!("Unknown item: {item_key}"),
-                    });
-                    return;
-                };
-                let Some(block_key) = item_def.place_block else {
-                    self.transport.send(ServerPacket::Error {
-                        message: format!("Item {item_key} is not placeable"),
-                    });
-                    return;
-                };
-                let Some(block_id) = self.registry.block_id(&block_key) else {
-                    self.transport.send(ServerPacket::Error {
-                        message: format!("Unknown block: {block_key}"),
-                    });
-                    return;
-                };
-                let dim = self.active_dimension.clone();
-                let (bchunk, _) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
-                self.ensure_chunk_loaded(&dim, bchunk);
-                if !consume_item_stack(&mut self.inventory, &item_def.key, 1) {
-                    self.transport.send(ServerPacket::Error {
-                        message: format!("Insufficient {item_key}"),
-                    });
-                    return;
-                }
-
-                let dw = self.dimensions.entry(dim.clone()).or_default();
-                let delta = set_voxel(dw, &dim, x, y, z, block_id);
-                self.transport.send(delta);
-                if let Some(block_def) = self.registry.blocks.get(block_id as usize) {
-                    self.block_ticker
-                        .register_block(WorldVoxelPos::new(x, y, z), block_def);
-                }
-
-                if ResourceId::parse(&block_key)
-                    .map(|r| r.short_key() == "camp_beacon")
-                    .unwrap_or(false)
-                {
-                    if let std::collections::hash_map::Entry::Vacant(e) =
-                        dw.beacons.entry([x, y, z])
-                    {
-                        let ticket_id = self.tickets.add_ticket(
-                            TicketKind::CampBeacon,
-                            DimChunkPos::new(dim, bchunk),
-                            1,
-                            1,
-                        );
-                        e.insert(ticket_id);
-                        self.spawn_companions_at([x, y, z]);
-                    }
-                }
-
-                self.snapshot_dirty = true;
+                self.cmd_place_block(x, y, z, &item_key);
             }
-            SimCommand::Craft { recipe_key } => {
-                let Some(recipe) = self.registry.recipe_by_id(&recipe_key).cloned() else {
-                    self.transport.send(ServerPacket::Error {
-                        message: format!("Unknown recipe: {recipe_key}"),
-                    });
-                    return;
-                };
-                for ing in &recipe.inputs {
-                    let have = count_matching(&self.inventory, &self.registry, ing);
-                    if have < ing.count {
-                        self.transport.send(ServerPacket::Error {
-                            message: format!("Missing ingredient: {}", ing.item),
-                        });
-                        return;
-                    }
-                }
-                for ing in &recipe.inputs {
-                    consume_matching(&mut self.inventory, &self.registry, ing, ing.count);
-                }
-                add_item_stack(
-                    &mut self.inventory,
-                    &recipe.output.item,
-                    recipe.output.count,
-                );
-                self.snapshot_dirty = true;
-            }
+            SimCommand::Craft { recipe_key } => self.cmd_craft(&recipe_key),
             SimCommand::SetCompanionMode { mode } => {
                 for comp in &mut self.companions {
                     comp.set_mode(&mode);
@@ -1016,11 +1090,9 @@ impl IntegratedServer {
                 });
             }
             SimCommand::SwitchDimension { dimension } => match DimensionId::parse(&dimension) {
-                Ok(dim) => {
-                    self.switch_dimension(dim);
-                }
+                Ok(dim) => self.switch_dimension(dim),
                 Err(e) => {
-                    self.transport.send(ServerPacket::Error {
+                    let _ = self.transport.send(ServerPacket::Error {
                         message: e.to_string(),
                     });
                 }
@@ -1057,72 +1129,9 @@ impl IntegratedServer {
                 origin,
                 dir,
                 max_dist,
-            } => {
-                let base_dmg = self
-                    .registry
-                    .entity_by_id("player")
-                    .map(|d| d.attack_damage)
-                    .filter(|&d| d > 0.0)
-                    .unwrap_or(6.0);
-                let weapon_dmg = self
-                    .inventory
-                    .get(self.selected_hotbar)
-                    .and_then(|stack| self.registry.item_by_id(stack.item.as_str()))
-                    .map(|item| item.attack_damage)
-                    .unwrap_or(0.0);
-                let total_dmg = base_dmg + weapon_dmg;
-                if let Some(hit) = self.entities.handle_player_attack(
-                    self.active_dimension.clone(),
-                    origin,
-                    dir,
-                    max_dist,
-                    total_dmg,
-                    &self.registry,
-                    self.active_preset.as_deref(),
-                ) {
-                    for (item_key, count) in hit.drops {
-                        if let Ok(rid) = ResourceId::parse(&item_key) {
-                            if let Some(existing) =
-                                self.inventory.iter_mut().find(|s| s.item == rid)
-                            {
-                                existing.count = existing.count.saturating_add(count);
-                            } else {
-                                self.inventory.push(ItemStack::new(rid, count));
-                            }
-                        }
-                    }
-                    self.recent_combat_events.extend(hit.events);
-                    self.snapshot_dirty = true;
-                }
-            }
-            SimCommand::InteractEntity { entity_id } => {
-                if let Some(ent) = self.entities.get(entity_id) {
-                    let dx = ent.pos[0] - self.player_pos[0];
-                    let dy = ent.pos[1] - self.player_pos[1];
-                    let dz = ent.pos[2] - self.player_pos[2];
-                    if (dx * dx + dy * dy + dz * dz) <= 5.5 * 5.5 {
-                        if let Some(def) = self.registry.entity_by_id(&ent.entity_key) {
-                            self.active_dialogue = Some(DialogueSnapshot {
-                                entity_id: ent.id,
-                                speaker: def.name.clone(),
-                                lines: def.dialogue.clone(),
-                            });
-                            self.snapshot_dirty = true;
-                        }
-                    }
-                }
-            }
-            SimCommand::RespawnPlayer => {
-                self.player_hp = self.player_max_hp;
-                if self.active_dimension != DimensionId::overworld() {
-                    self.active_dimension = DimensionId::overworld();
-                    self.dimensions
-                        .entry(self.active_dimension.clone())
-                        .or_default();
-                }
-                self.set_player_pos_internal(self.spawn_pos);
-                self.snapshot_dirty = true;
-            }
+            } => self.cmd_player_attack(origin, dir, max_dist),
+            SimCommand::InteractEntity { entity_id } => self.cmd_interact_entity(entity_id),
+            SimCommand::RespawnPlayer => self.cmd_respawn_player(),
             SimCommand::SummonEntity {
                 entity_key,
                 x,

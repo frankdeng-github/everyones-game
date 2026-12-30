@@ -118,71 +118,94 @@ impl ClientWorld {
         }
     }
 
-    pub fn poll(&mut self) {
-        while let Some(pkt) = self.transport.try_recv() {
-            match pkt {
-                ServerPacket::HandshakeAck {
-                    default_dimension, ..
-                } => {
-                    self.active_dimension = default_dimension;
-                }
-                ServerPacket::ChunkLoaded { pos, chunk } => {
-                    self.chunks.insert(pos.clone(), chunk);
-                    self.dirty_chunks.insert(pos);
-                }
-                ServerPacket::ChunkUnloaded { pos } => {
-                    self.chunks.remove(&pos);
-                    self.dirty_chunks.remove(&pos);
-                    self.pending_mesh.remove(&pos);
-                    self.ready_meshes.retain(|(p, _)| p != &pos);
-                    self.unloaded_chunks.push_back(pos);
-                }
-                ServerPacket::BlockDelta {
-                    pos,
-                    local,
-                    block_id,
-                } => {
-                    if let Some(arc_chunk) = self.chunks.get_mut(&pos) {
-                        let chunk_mut = Arc::make_mut(arc_chunk);
-                        chunk_mut.set(
-                            local.x as usize,
-                            local.y as usize,
-                            local.z as usize,
-                            block_id,
-                        );
-                        self.mark_dirty_with_neighbors(
-                            &pos,
-                            local.x as usize,
-                            local.y as usize,
-                            local.z as usize,
-                        );
-                    }
-                }
-                ServerPacket::WorldSnapshot(mut snap) => {
-                    if let Ok(dim) = DimensionId::parse(&snap.dimension) {
-                        self.active_dimension = dim;
-                    }
-                    snap.perf.pending_meshes = self.pending_mesh.len();
-                    snap.perf.ready_meshes = self.ready_meshes.len();
-                    self.latest_snapshot = Some(snap);
-                    self.snapshot_dirty = true;
-                }
-                ServerPacket::CommandOutput { ok, message } => {
-                    self.command_outputs.push_back((ok, message));
-                }
-                ServerPacket::Error { message } => {
-                    self.errors.push_back(message);
+    fn handle_server_packet(&mut self, pkt: ServerPacket) {
+        match pkt {
+            ServerPacket::HandshakeAck {
+                default_dimension, ..
+            } => {
+                self.active_dimension = default_dimension;
+            }
+            ServerPacket::ChunkLoaded { pos, chunk } => {
+                self.chunks.insert(pos.clone(), chunk);
+                self.dirty_chunks.insert(pos);
+            }
+            ServerPacket::ChunkUnloaded { pos } => {
+                self.chunks.remove(&pos);
+                self.dirty_chunks.remove(&pos);
+                self.pending_mesh.remove(&pos);
+                self.ready_meshes.retain(|(p, _)| p != &pos);
+                self.unloaded_chunks.push_back(pos);
+            }
+            ServerPacket::BlockDelta {
+                pos,
+                local,
+                block_id,
+            } => {
+                if let Some(arc_chunk) = self.chunks.get_mut(&pos) {
+                    let chunk_mut = Arc::make_mut(arc_chunk);
+                    chunk_mut.set(
+                        local.x as usize,
+                        local.y as usize,
+                        local.z as usize,
+                        block_id,
+                    );
+                    self.mark_dirty_with_neighbors(
+                        &pos,
+                        local.x as usize,
+                        local.y as usize,
+                        local.z as usize,
+                    );
                 }
             }
+            ServerPacket::WorldSnapshot(mut snap) => {
+                if let Ok(dim) = DimensionId::parse(&snap.dimension) {
+                    self.active_dimension = dim;
+                }
+                snap.perf.pending_meshes = self.pending_mesh.len();
+                snap.perf.ready_meshes = self.ready_meshes.len();
+                self.latest_snapshot = Some(snap);
+                self.snapshot_dirty = true;
+            }
+            ServerPacket::CommandOutput { ok, message } => {
+                self.command_outputs.push_back((ok, message));
+            }
+            ServerPacket::Error { message } => {
+                self.errors.push_back(message);
+            }
         }
+    }
 
+    fn drain_completed_meshes(&mut self) {
         while let Some(res) = self.mesh_pool.try_recv() {
             self.pending_mesh.remove(&res.pos);
             if self.chunks.contains_key(&res.pos) {
                 self.ready_meshes.push_back((res.pos, res.mesh));
             }
         }
+    }
 
+    fn collect_owned_neighbors(&self, pos: &DimChunkPos) -> Box<OwnedNeighbors> {
+        let dim = &pos.dim;
+        let cp = pos.pos;
+        let get = |dx: i32, dy: i32, dz: i32| {
+            self.chunks
+                .get(&DimChunkPos::new(
+                    dim.clone(),
+                    ChunkPos::new(cp.x + dx, cp.y + dy, cp.z + dz),
+                ))
+                .cloned()
+        };
+        Box::new(OwnedNeighbors {
+            pos_x: get(1, 0, 0),
+            neg_x: get(-1, 0, 0),
+            pos_y: get(0, 1, 0),
+            neg_y: get(0, -1, 0),
+            pos_z: get(0, 0, 1),
+            neg_z: get(0, 0, -1),
+        })
+    }
+
+    fn schedule_dirty_meshes(&mut self) {
         let pchunk = self
             .latest_snapshot
             .as_ref()
@@ -207,59 +230,24 @@ impl ClientWorld {
                     self.dirty_chunks.insert(pos);
                     continue;
                 }
-                {
-                    let dim = pos.dim.clone();
-                    let cp = pos.pos;
-                    let neighbors = Box::new(OwnedNeighbors {
-                        pos_x: self
-                            .chunks
-                            .get(&DimChunkPos::new(
-                                dim.clone(),
-                                ChunkPos::new(cp.x + 1, cp.y, cp.z),
-                            ))
-                            .cloned(),
-                        neg_x: self
-                            .chunks
-                            .get(&DimChunkPos::new(
-                                dim.clone(),
-                                ChunkPos::new(cp.x - 1, cp.y, cp.z),
-                            ))
-                            .cloned(),
-                        pos_y: self
-                            .chunks
-                            .get(&DimChunkPos::new(
-                                dim.clone(),
-                                ChunkPos::new(cp.x, cp.y + 1, cp.z),
-                            ))
-                            .cloned(),
-                        neg_y: self
-                            .chunks
-                            .get(&DimChunkPos::new(
-                                dim.clone(),
-                                ChunkPos::new(cp.x, cp.y - 1, cp.z),
-                            ))
-                            .cloned(),
-                        pos_z: self
-                            .chunks
-                            .get(&DimChunkPos::new(
-                                dim.clone(),
-                                ChunkPos::new(cp.x, cp.y, cp.z + 1),
-                            ))
-                            .cloned(),
-                        neg_z: self
-                            .chunks
-                            .get(&DimChunkPos::new(dim, ChunkPos::new(cp.x, cp.y, cp.z - 1)))
-                            .cloned(),
-                    });
-                    self.mesh_pool.submit(MeshTask {
-                        pos,
-                        chunk,
-                        neighbors,
-                        priority: mesh_priority(pchunk, cp),
-                    });
-                }
+                let neighbors = self.collect_owned_neighbors(&pos);
+                let cp = pos.pos;
+                self.mesh_pool.submit(MeshTask {
+                    pos,
+                    chunk,
+                    neighbors,
+                    priority: mesh_priority(pchunk, cp),
+                });
             }
         }
+    }
+
+    pub fn poll(&mut self) {
+        while let Some(pkt) = self.transport.try_recv() {
+            self.handle_server_packet(pkt);
+        }
+        self.drain_completed_meshes();
+        self.schedule_dirty_meshes();
     }
 
     pub fn raycast_voxel(
