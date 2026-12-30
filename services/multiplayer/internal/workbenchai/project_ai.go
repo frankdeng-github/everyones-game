@@ -2,6 +2,7 @@ package workbenchai
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -302,6 +303,11 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "bad_request", "prompt is required")
 		return
 	}
+	if !tryAcquireProjectRun(proj.ID) {
+		writeError(w, http.StatusConflict, "conflict", "project AI run already in progress")
+		return
+	}
+	defer releaseProjectRun(proj.ID)
 	handoffThreshold := DefaultHandoffAfterTurns
 	if req.HandoffAfterTurns != nil {
 		handoffThreshold = *req.HandoffAfterTurns
@@ -332,16 +338,46 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 
+	var sseMu sync.Mutex
 	emitSSE := func(payload any) {
 		raw, err := json.Marshal(payload)
 		if err != nil {
 			return
 		}
+		sseMu.Lock()
+		defer sseMu.Unlock()
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
 		}
 	}
+
+	pingStop := make(chan struct{})
+	pingDone := make(chan struct{})
+	go func() {
+		defer close(pingDone)
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pingStop:
+				return
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
+				sseMu.Lock()
+				_, _ = fmt.Fprint(w, ": keep-alive\n\n")
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+				sseMu.Unlock()
+			}
+		}
+	}()
+	defer func() {
+		close(pingStop)
+		<-pingDone
+	}()
 
 	emitSSE(map[string]any{"type": "session", "session_id": sessID})
 
@@ -410,6 +446,9 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 		"EG_BASE_PACK="+filepath.Join(repoRoot, "data"),
 	)
 
+	var stderrBuf bytes.Buffer
+	cmd.Stderr = &stderrBuf
+
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		emitSSE(map[string]any{"type": "error", "error": err.Error()})
@@ -469,7 +508,13 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 			replyText.WriteByte('\n')
 			emitSSE(map[string]any{"type": "text_delta", "delta": line + "\n", "text": line + "\n"})
 		}
-		_ = cmd.Wait()
+		if err := cmd.Wait(); err != nil {
+			errMsg := strings.TrimSpace(stderrBuf.String())
+			if errMsg == "" {
+				errMsg = err.Error()
+			}
+			emitSSE(map[string]any{"type": "error", "error": errMsg})
+		}
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -522,4 +567,25 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 	}
 
 	emitSSE(map[string]any{"type": "done", "session_id": sessID, "snapshot_id": snapID})
+}
+
+var (
+	projRunMu   sync.Mutex
+	projRunning = map[string]bool{}
+)
+
+func tryAcquireProjectRun(projectID string) bool {
+	projRunMu.Lock()
+	defer projRunMu.Unlock()
+	if projRunning[projectID] {
+		return false
+	}
+	projRunning[projectID] = true
+	return true
+}
+
+func releaseProjectRun(projectID string) {
+	projRunMu.Lock()
+	defer projRunMu.Unlock()
+	delete(projRunning, projectID)
 }

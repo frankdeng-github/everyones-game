@@ -78,28 +78,29 @@ def validate_project(project_dir: Path, repo_root: Path = REPO_ROOT) -> dict:
     prebuilt_rel = repo_root / "rust" / "target" / "release" / "voxel-schema-cli"
     cli_bin = prebuilt if prebuilt.is_file() else (prebuilt_rel if prebuilt_rel.is_file() else None)
 
-    if not data.get("extends_base_pack", False):
-        if cli_bin is not None:
-            subprocess.run([str(cli_bin), "validate", "--project", str(project_dir)], check=True)
-        elif shutil.which("cargo") and (repo_root / "rust" / "Cargo.toml").is_file():
-            subprocess.run(
-                [
-                    "cargo",
-                    "run",
-                    "--quiet",
-                    "--manifest-path",
-                    str(repo_root / "rust" / "Cargo.toml"),
-                    "-p",
-                    "voxel-schema",
-                    "--bin",
-                    "voxel-schema-cli",
-                    "--",
-                    "validate",
-                    "--project",
-                    str(project_dir),
-                ],
-                check=True,
-            )
+    base_pack_args = ["--base-pack", str(repo_root / "data")] if data.get("extends_base_pack", False) else []
+    if cli_bin is not None:
+        subprocess.run([str(cli_bin), "validate", "--project", str(project_dir), *base_pack_args], check=True)
+    elif shutil.which("cargo") and (repo_root / "rust" / "Cargo.toml").is_file():
+        subprocess.run(
+            [
+                "cargo",
+                "run",
+                "--quiet",
+                "--manifest-path",
+                str(repo_root / "rust" / "Cargo.toml"),
+                "-p",
+                "voxel-schema",
+                "--bin",
+                "voxel-schema-cli",
+                "--",
+                "validate",
+                "--project",
+                str(project_dir),
+                *base_pack_args,
+            ],
+            check=True,
+        )
 
     return data
 

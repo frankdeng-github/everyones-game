@@ -118,6 +118,241 @@ fn vertex_ao(side1: bool, side2: bool, corner: bool) -> u8 {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FaceSpec {
+    d: usize,
+    u: usize,
+    v: usize,
+    normal: [i32; 3],
+    is_pos: bool,
+}
+
+fn compute_face_ao(
+    neighbors: &ChunkNeighborhood<'_>,
+    registry: &GameDataRegistry,
+    np: [i32; 3],
+    u: usize,
+    v: usize,
+) -> [u8; 4] {
+    let mut ao = [3u8; 4];
+    let corners = [(0i32, 0i32), (1, 0), (1, 1), (0, 1)];
+    for (ci, &(cu, cv)) in corners.iter().enumerate() {
+        let su = if cu == 0 { -1 } else { 1 };
+        let sv = if cv == 0 { -1 } else { 1 };
+
+        let mut s1p = np;
+        s1p[u] += su;
+        let mut s2p = np;
+        s2p[v] += sv;
+        let mut cp = np;
+        cp[u] += su;
+        cp[v] += sv;
+
+        let s1 = is_occluding(neighbors.get_block(s1p[0], s1p[1], s1p[2]), registry);
+        let s2 = is_occluding(neighbors.get_block(s2p[0], s2p[1], s2p[2]), registry);
+        let c = is_occluding(neighbors.get_block(cp[0], cp[1], cp[2]), registry);
+        ao[ci] = vertex_ao(s1, s2, c);
+    }
+    ao
+}
+
+fn build_slice_mask(
+    center: &ChunkData,
+    neighbors: &ChunkNeighborhood<'_>,
+    registry: &GameDataRegistry,
+    face: FaceSpec,
+    slice: i32,
+    mask: &mut [Option<FaceCell>; CHUNK_SIZE * CHUNK_SIZE],
+) {
+    for iv in 0..CHUNK_SIZE_I32 {
+        for iu in 0..CHUNK_SIZE_I32 {
+            let mut p = [0i32; 3];
+            p[face.d] = slice;
+            p[face.u] = iu;
+            p[face.v] = iv;
+
+            let block_id = center.get(p[0] as usize, p[1] as usize, p[2] as usize);
+            let cell_idx = (iv as usize) * CHUNK_SIZE + (iu as usize);
+            if block_id == 0 {
+                mask[cell_idx] = None;
+                continue;
+            }
+
+            let np = [
+                p[0] + face.normal[0],
+                p[1] + face.normal[1],
+                p[2] + face.normal[2],
+            ];
+            let neighbor_id = neighbors.get_block(np[0], np[1], np[2]);
+
+            let visible = if neighbor_id == 0 {
+                true
+            } else if neighbor_id == block_id {
+                false
+            } else {
+                registry
+                    .block(neighbor_id)
+                    .map(|b| b.transparent)
+                    .unwrap_or(false)
+            };
+
+            if !visible {
+                mask[cell_idx] = None;
+                continue;
+            }
+
+            let block_def = registry.block(block_id);
+            let tex_name = block_def.map(|b| match face.d {
+                1 if face.is_pos => b.textures.top.as_str(),
+                1 => b.textures.bottom.as_str(),
+                _ => b.textures.side.as_str(),
+            });
+            let tex_layer = tex_name
+                .and_then(|name| registry.texture_layer_by_name.get(name).copied())
+                .unwrap_or(0);
+            let emissive = block_def.map(|b| b.light_emission).unwrap_or(0);
+            let ao = compute_face_ao(neighbors, registry, np, face.u, face.v);
+
+            mask[cell_idx] = Some(FaceCell {
+                block_id,
+                tex_layer,
+                emissive,
+                ao,
+            });
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_quad(
+    mesh: &mut ChunkMeshData,
+    registry: &GameDataRegistry,
+    face: FaceSpec,
+    slice: i32,
+    iu: usize,
+    iv: usize,
+    w: usize,
+    h: usize,
+    cell: FaceCell,
+) {
+    let d_pos = (slice + if face.is_pos { 1 } else { 0 }) as f32;
+    let u0 = iu as f32;
+    let u1 = (iu + w) as f32;
+    let v0 = iv as f32;
+    let v1 = (iv + h) as f32;
+
+    let make_pos = |uu: f32, vv: f32| -> [f32; 3] {
+        let mut pos = [0.0f32; 3];
+        pos[face.d] = d_pos;
+        pos[face.u] = uu;
+        pos[face.v] = vv;
+        pos
+    };
+
+    let p00 = make_pos(u0, v0);
+    let p10 = make_pos(u1, v0);
+    let p11 = make_pos(u1, v1);
+    let p01 = make_pos(u0, v1);
+
+    let base_idx = mesh.positions.len() as u32;
+    mesh.positions.extend_from_slice(&[p00, p10, p11, p01]);
+
+    let n_f32 = [
+        face.normal[0] as f32,
+        face.normal[1] as f32,
+        face.normal[2] as f32,
+    ];
+    mesh.normals.extend_from_slice(&[n_f32; 4]);
+
+    let wf = w as f32;
+    let hf = h as f32;
+    mesh.uvs
+        .extend_from_slice(&[[0.0, 0.0], [wf, 0.0], [wf, hf], [0.0, hf]]);
+
+    let uv2 = [cell.tex_layer as f32, cell.emissive as f32];
+    mesh.uv2s.extend_from_slice(&[uv2; 4]);
+
+    for &a in &cell.ao {
+        let av = ao_value(a);
+        mesh.colors.push([av, av, av, 1.0]);
+    }
+
+    // Determine winding so (v1 - v0) x (v2 - v0) . normal > 0
+    let e1 = [p10[0] - p00[0], p10[1] - p00[1], p10[2] - p00[2]];
+    let e2 = [p11[0] - p00[0], p11[1] - p00[1], p11[2] - p00[2]];
+    let cross = [
+        e1[1] * e2[2] - e1[2] * e2[1],
+        e1[2] * e2[0] - e1[0] * e2[2],
+        e1[0] * e2[1] - e1[1] * e2[0],
+    ];
+    let ccw_forward = cross[0] * n_f32[0] + cross[1] * n_f32[1] + cross[2] * n_f32[2] > 0.0;
+
+    let flip_diag = cell.ao[0] + cell.ao[2] < cell.ao[1] + cell.ao[3];
+    let tri_indices: [u32; 6] = match (ccw_forward, flip_diag) {
+        (true, false) => [0, 1, 2, 0, 2, 3],
+        (true, true) => [1, 2, 3, 1, 3, 0],
+        (false, false) => [0, 2, 1, 0, 3, 2],
+        (false, true) => [1, 3, 2, 1, 0, 3],
+    };
+
+    let is_solid = registry
+        .block(cell.block_id)
+        .map(|b| b.solid)
+        .unwrap_or(false);
+
+    for &ti in &tri_indices {
+        let v_idx = base_idx + ti;
+        mesh.indices.push(v_idx);
+        if is_solid {
+            mesh.collision_triangles
+                .push(mesh.positions[v_idx as usize]);
+        }
+    }
+}
+
+fn greedy_merge_slice(
+    mesh: &mut ChunkMeshData,
+    registry: &GameDataRegistry,
+    face: FaceSpec,
+    slice: i32,
+    mask: &mut [Option<FaceCell>; CHUNK_SIZE * CHUNK_SIZE],
+) {
+    for iv in 0..CHUNK_SIZE {
+        let mut iu = 0;
+        while iu < CHUNK_SIZE {
+            let start_idx = iv * CHUNK_SIZE + iu;
+            let Some(cell) = mask[start_idx] else {
+                iu += 1;
+                continue;
+            };
+
+            let mut w = 1;
+            while iu + w < CHUNK_SIZE && mask[iv * CHUNK_SIZE + iu + w] == Some(cell) {
+                w += 1;
+            }
+
+            let mut h = 1;
+            'height: while iv + h < CHUNK_SIZE {
+                for k in 0..w {
+                    if mask[(iv + h) * CHUNK_SIZE + iu + k] != Some(cell) {
+                        break 'height;
+                    }
+                }
+                h += 1;
+            }
+
+            for dv in 0..h {
+                for du in 0..w {
+                    mask[(iv + dv) * CHUNK_SIZE + iu + du] = None;
+                }
+            }
+
+            emit_quad(mesh, registry, face, slice, iu, iv, w, h, cell);
+            iu += w;
+        }
+    }
+}
+
 pub fn build_chunk_mesh(
     center: &ChunkData,
     neighbors: &ChunkNeighborhood<'_>,
@@ -129,206 +364,57 @@ pub fn build_chunk_mesh(
     }
 
     // 6 faces: (+X, -X, +Y, -Y, +Z, -Z)
-    // For each face: (axis_d, axis_u, axis_v, normal, is_positive)
-    // Chosen so that (u_vec x v_vec) == outward_normal in right-handed coordinates.
-    let faces: [(usize, usize, usize, [i32; 3], bool); 6] = [
-        (0, 2, 1, [1, 0, 0], true), // +X: u=+Z, v=+Y -> Z x Y = -X? Wait: +Z x +Y = -X, so u=-Z or flip!
-        (0, 2, 1, [-1, 0, 0], false), // -X
-        (1, 0, 2, [0, 1, 0], true), // +Y
-        (1, 0, 2, [0, -1, 0], false), // -Y
-        (2, 0, 1, [0, 0, 1], true), // +Z
-        (2, 0, 1, [0, 0, -1], false), // -Z
+    let faces = [
+        FaceSpec {
+            d: 0,
+            u: 2,
+            v: 1,
+            normal: [1, 0, 0],
+            is_pos: true,
+        },
+        FaceSpec {
+            d: 0,
+            u: 2,
+            v: 1,
+            normal: [-1, 0, 0],
+            is_pos: false,
+        },
+        FaceSpec {
+            d: 1,
+            u: 0,
+            v: 2,
+            normal: [0, 1, 0],
+            is_pos: true,
+        },
+        FaceSpec {
+            d: 1,
+            u: 0,
+            v: 2,
+            normal: [0, -1, 0],
+            is_pos: false,
+        },
+        FaceSpec {
+            d: 2,
+            u: 0,
+            v: 1,
+            normal: [0, 0, 1],
+            is_pos: true,
+        },
+        FaceSpec {
+            d: 2,
+            u: 0,
+            v: 1,
+            normal: [0, 0, -1],
+            is_pos: false,
+        },
     ];
 
     let mut mask: [Option<FaceCell>; CHUNK_SIZE * CHUNK_SIZE] = [None; CHUNK_SIZE * CHUNK_SIZE];
 
-    for &(d, u, v, normal, is_pos) in &faces {
+    for &face in &faces {
         for slice in 0..CHUNK_SIZE_I32 {
-            // Build 16x16 mask for this slice
-            for iv in 0..CHUNK_SIZE_I32 {
-                for iu in 0..CHUNK_SIZE_I32 {
-                    let mut p = [0i32; 3];
-                    p[d] = slice;
-                    p[u] = iu;
-                    p[v] = iv;
-
-                    let block_id = center.get(p[0] as usize, p[1] as usize, p[2] as usize);
-                    let cell_idx = (iv as usize) * CHUNK_SIZE + (iu as usize);
-                    if block_id == 0 {
-                        mask[cell_idx] = None;
-                        continue;
-                    }
-
-                    let np = [p[0] + normal[0], p[1] + normal[1], p[2] + normal[2]];
-                    let neighbor_id = neighbors.get_block(np[0], np[1], np[2]);
-
-                    let visible = if neighbor_id == 0 {
-                        true
-                    } else if neighbor_id == block_id {
-                        false
-                    } else {
-                        let n_trans = registry
-                            .block(neighbor_id)
-                            .map(|b| b.transparent)
-                            .unwrap_or(false);
-                        n_trans
-                    };
-
-                    if !visible {
-                        mask[cell_idx] = None;
-                        continue;
-                    }
-
-                    let block_def = registry.block(block_id);
-                    let tex_name = block_def.map(|b| match d {
-                        1 if is_pos => b.textures.top.as_str(),
-                        1 => b.textures.bottom.as_str(),
-                        _ => b.textures.side.as_str(),
-                    });
-                    let tex_layer = tex_name
-                        .and_then(|name| registry.texture_layer_by_name.get(name).copied())
-                        .unwrap_or(0);
-                    let emissive = block_def.map(|b| b.light_emission).unwrap_or(0);
-
-                    // 4-neighbor AO at the 4 corners: (0,0), (1,0), (1,1), (0,1) in (u, v)
-                    let mut ao = [3u8; 4];
-                    let corners = [(0i32, 0i32), (1, 0), (1, 1), (0, 1)];
-                    for (ci, &(cu, cv)) in corners.iter().enumerate() {
-                        let su = if cu == 0 { -1 } else { 1 };
-                        let sv = if cv == 0 { -1 } else { 1 };
-
-                        let mut s1p = np;
-                        s1p[u] += su;
-                        let mut s2p = np;
-                        s2p[v] += sv;
-                        let mut cp = np;
-                        cp[u] += su;
-                        cp[v] += sv;
-
-                        let s1 =
-                            is_occluding(neighbors.get_block(s1p[0], s1p[1], s1p[2]), registry);
-                        let s2 =
-                            is_occluding(neighbors.get_block(s2p[0], s2p[1], s2p[2]), registry);
-                        let c = is_occluding(neighbors.get_block(cp[0], cp[1], cp[2]), registry);
-                        ao[ci] = vertex_ao(s1, s2, c);
-                    }
-
-                    mask[cell_idx] = Some(FaceCell {
-                        block_id,
-                        tex_layer,
-                        emissive,
-                        ao,
-                    });
-                }
-            }
-
-            // Greedy merge over the 16x16 mask
-            for iv in 0..CHUNK_SIZE {
-                let mut iu = 0;
-                while iu < CHUNK_SIZE {
-                    let start_idx = iv * CHUNK_SIZE + iu;
-                    let Some(cell) = mask[start_idx] else {
-                        iu += 1;
-                        continue;
-                    };
-
-                    let mut w = 1;
-                    while iu + w < CHUNK_SIZE && mask[iv * CHUNK_SIZE + iu + w] == Some(cell) {
-                        w += 1;
-                    }
-
-                    let mut h = 1;
-                    'height: while iv + h < CHUNK_SIZE {
-                        for k in 0..w {
-                            if mask[(iv + h) * CHUNK_SIZE + iu + k] != Some(cell) {
-                                break 'height;
-                            }
-                        }
-                        h += 1;
-                    }
-
-                    // Clear merged region
-                    for dv in 0..h {
-                        for du in 0..w {
-                            mask[(iv + dv) * CHUNK_SIZE + iu + du] = None;
-                        }
-                    }
-
-                    // Emit quad
-                    let d_pos = (slice + if is_pos { 1 } else { 0 }) as f32;
-                    let u0 = iu as f32;
-                    let u1 = (iu + w) as f32;
-                    let v0 = iv as f32;
-                    let v1 = (iv + h) as f32;
-
-                    let make_pos = |uu: f32, vv: f32| -> [f32; 3] {
-                        let mut pos = [0.0f32; 3];
-                        pos[d] = d_pos;
-                        pos[u] = uu;
-                        pos[v] = vv;
-                        pos
-                    };
-
-                    let p00 = make_pos(u0, v0);
-                    let p10 = make_pos(u1, v0);
-                    let p11 = make_pos(u1, v1);
-                    let p01 = make_pos(u0, v1);
-
-                    let base_idx = mesh.positions.len() as u32;
-                    mesh.positions.extend_from_slice(&[p00, p10, p11, p01]);
-
-                    let n_f32 = [normal[0] as f32, normal[1] as f32, normal[2] as f32];
-                    mesh.normals.extend_from_slice(&[n_f32; 4]);
-
-                    let wf = w as f32;
-                    let hf = h as f32;
-                    mesh.uvs
-                        .extend_from_slice(&[[0.0, 0.0], [wf, 0.0], [wf, hf], [0.0, hf]]);
-
-                    let uv2 = [cell.tex_layer as f32, cell.emissive as f32];
-                    mesh.uv2s.extend_from_slice(&[uv2; 4]);
-
-                    for &a in &cell.ao {
-                        let av = ao_value(a);
-                        mesh.colors.push([av, av, av, 1.0]);
-                    }
-
-                    // Determine winding so (v1 - v0) x (v2 - v0) . normal > 0
-                    let e1 = [p10[0] - p00[0], p10[1] - p00[1], p10[2] - p00[2]];
-                    let e2 = [p11[0] - p00[0], p11[1] - p00[1], p11[2] - p00[2]];
-                    let cross = [
-                        e1[1] * e2[2] - e1[2] * e2[1],
-                        e1[2] * e2[0] - e1[0] * e2[2],
-                        e1[0] * e2[1] - e1[1] * e2[0],
-                    ];
-                    let ccw_forward =
-                        cross[0] * n_f32[0] + cross[1] * n_f32[1] + cross[2] * n_f32[2] > 0.0;
-
-                    let flip_diag = cell.ao[0] + cell.ao[2] < cell.ao[1] + cell.ao[3];
-                    let tri_indices: [u32; 6] = match (ccw_forward, flip_diag) {
-                        (true, false) => [0, 1, 2, 0, 2, 3],
-                        (true, true) => [1, 2, 3, 1, 3, 0],
-                        (false, false) => [0, 2, 1, 0, 3, 2],
-                        (false, true) => [1, 3, 2, 1, 0, 3],
-                    };
-
-                    let is_solid = registry
-                        .block(cell.block_id)
-                        .map(|b| b.solid)
-                        .unwrap_or(false);
-
-                    for &ti in &tri_indices {
-                        let v_idx = base_idx + ti;
-                        mesh.indices.push(v_idx);
-                        if is_solid {
-                            mesh.collision_triangles
-                                .push(mesh.positions[v_idx as usize]);
-                        }
-                    }
-
-                    iu += w;
-                }
-            }
+            build_slice_mask(center, neighbors, registry, face, slice, &mut mask);
+            greedy_merge_slice(&mut mesh, registry, face, slice, &mut mask);
         }
     }
 

@@ -329,6 +329,12 @@ def test_dev_repo_mode_flag_and_ensure_backend_mismatch(monkeypatch, tmp_path):
         captured_envs.append(dict(env))
         return False, None
 
+    state1 = tmp_path / "state1"
+    monkeypatch.setattr(launcher, "STATE_DIR", state1)
+    monkeypatch.setattr(launcher, "LOCK_FILE", state1 / "startup.lock")
+    monkeypatch.setattr(launcher, "LAUNCHER_LOG", state1 / "launcher.log")
+    monkeypatch.setattr(launcher, "notify", lambda *_a, **_kw: None)
+    monkeypatch.setattr(launcher, "ensure_gdext_and_import", lambda *_a, **_kw: None)
     monkeypatch.setattr(launcher, "ensure_backend", fake_ensure_backend)
     monkeypatch.setattr(launcher, "open_browser", lambda *_a, **_kw: True)
     rc = launcher.main(["workbench", "--dev-repo-mode", "--no-build"])
@@ -339,10 +345,15 @@ def test_dev_repo_mode_flag_and_ensure_backend_mismatch(monkeypatch, tmp_path):
     monkeypatch.undo()
     backend_bin = tmp_path / "controlplane"
     backend_bin.write_bytes(b"bin")
+    state_dir = tmp_path / "state"
     monkeypatch.setattr(launcher, "ROOT", tmp_path)
     monkeypatch.setattr(launcher, "BACKEND_BIN", backend_bin)
-    monkeypatch.setattr(launcher, "STATE_DIR", tmp_path / "state")
-    monkeypatch.setattr(launcher, "LAUNCHER_LOG", tmp_path / "state" / "launcher.log")
+    monkeypatch.setattr(launcher, "STATE_DIR", state_dir)
+    monkeypatch.setattr(launcher, "LAUNCHER_LOG", state_dir / "launcher.log")
+    monkeypatch.setattr(launcher, "BACKEND_LOG", state_dir / "backend.log")
+    monkeypatch.setattr(launcher, "BACKEND_PID", state_dir / "backend.pid")
+    monkeypatch.setattr(launcher, "LOCK_FILE", state_dir / "startup.lock")
+    monkeypatch.setattr(launcher, "notify", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         launcher,
         "get_backend_health",
@@ -360,6 +371,9 @@ def test_dev_repo_mode_flag_and_ensure_backend_mismatch(monkeypatch, tmp_path):
 
     class DummyProc:
         pid = 43210
+
+        def poll(self):
+            return None
 
     monkeypatch.setattr(launcher.subprocess, "Popen", lambda *_a, **_kw: DummyProc())
 

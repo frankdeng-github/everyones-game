@@ -76,3 +76,18 @@ func TestParserFileOps(t *testing.T) {
 		t.Fatalf("unexpected antigravity write_file FileOps: %+v", aevs2)
 	}
 }
+
+func TestClaudeParserEmitsFileOpsOnToolEnd(t *testing.T) {
+	cp := &ClaudeParser{emittedTools: map[string]bool{}}
+	startEvs := cp.HandleLine(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Edit","input":{"file_path":"src/main.rs"}}]}}`)
+	if len(startEvs) != 1 || startEvs[0].Type != "tool_start" || len(startEvs[0].Tool.FileOps) != 1 {
+		t.Fatalf("expected tool_start with FileOps, got %+v", startEvs)
+	}
+	endEvs := cp.HandleLine(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}`)
+	if len(endEvs) != 1 || endEvs[0].Type != "tool_end" {
+		t.Fatalf("expected tool_end, got %+v", endEvs)
+	}
+	if len(endEvs[0].Tool.FileOps) != 1 || endEvs[0].Tool.FileOps[0] != (FileOp{Path: "src/main.rs", Mode: "write"}) {
+		t.Fatalf("expected FileOps on tool_end, got %+v", endEvs[0].Tool.FileOps)
+	}
+}

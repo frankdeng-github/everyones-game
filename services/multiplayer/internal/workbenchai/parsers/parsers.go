@@ -287,6 +287,7 @@ type ClaudeParser struct {
 	streamedText     bool
 	streamedThinking bool
 	emittedTools     map[string]bool
+	toolFileOps      map[string][]FileOp
 }
 
 func summarizeClaudeInput(input any) string {
@@ -386,7 +387,14 @@ func (p *ClaudeParser) HandleLine(line string) []StreamEvent {
 				name, _ := blk["name"].(string)
 				if id != "" && name != "" && !p.emittedTools[id] {
 					p.emittedTools[id] = true
-					out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: name, Summary: summarizeClaudeInput(blk["input"]), Status: "running", FileOps: extractClaudeFileOps(name, blk["input"])}})
+					fileOps := extractClaudeFileOps(name, blk["input"])
+					if len(fileOps) > 0 {
+						if p.toolFileOps == nil {
+							p.toolFileOps = map[string][]FileOp{}
+						}
+						p.toolFileOps[id] = fileOps
+					}
+					out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: name, Summary: summarizeClaudeInput(blk["input"]), Status: "running", FileOps: fileOps}})
 				}
 			}
 		}
@@ -423,7 +431,14 @@ func (p *ClaudeParser) HandleLine(line string) []StreamEvent {
 				summary := summarizeClaudeInput(blk["input"])
 				if id != "" && name != "" && (!p.emittedTools[id] || summary != "") {
 					p.emittedTools[id] = true
-					out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: name, Summary: summary, Status: "running", FileOps: extractClaudeFileOps(name, blk["input"])}})
+					fileOps := extractClaudeFileOps(name, blk["input"])
+					if len(fileOps) > 0 {
+						if p.toolFileOps == nil {
+							p.toolFileOps = map[string][]FileOp{}
+						}
+						p.toolFileOps[id] = fileOps
+					}
+					out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: name, Summary: summary, Status: "running", FileOps: fileOps}})
 				}
 			}
 		}
@@ -466,7 +481,12 @@ func (p *ClaudeParser) HandleLine(line string) []StreamEvent {
 			if len(rawText) > 200 {
 				rawText = TruncateRunes(rawText, 200)
 			}
-			out = append(out, StreamEvent{Type: "tool_end", Tool: &ToolRecord{ID: toolID, OutputSummary: rawText, Status: st}})
+			var fileOps []FileOp
+			if p.toolFileOps != nil {
+				fileOps = p.toolFileOps[toolID]
+				delete(p.toolFileOps, toolID)
+			}
+			out = append(out, StreamEvent{Type: "tool_end", Tool: &ToolRecord{ID: toolID, OutputSummary: rawText, Status: st, FileOps: fileOps}})
 		}
 	case "result":
 		if u, ok := payload["usage"].(map[string]any); ok {

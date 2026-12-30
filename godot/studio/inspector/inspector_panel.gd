@@ -48,15 +48,14 @@ func refresh_catalog() -> void:
 	var proj_dir: String = _project_dir()
 	if proj_dir.is_empty():
 		return
-	var data_dir: String = proj_dir.path_join("data")
-	var dir := DirAccess.open(data_dir)
+	var dir := DirAccess.open(proj_dir)
 	if dir == null:
 		return
 	dir.list_dir_begin()
 	var sector := dir.get_next()
 	while not sector.is_empty():
 		if dir.current_is_dir() and not sector.begins_with("."):
-			var sub := DirAccess.open(data_dir.path_join(sector))
+			var sub := DirAccess.open(proj_dir.path_join(sector))
 			if sub != null:
 				sub.list_dir_begin()
 				var fname := sub.get_next()
@@ -131,11 +130,11 @@ func _build_ui() -> void:
 	_ai_btn.text = "让 AI 协助"
 	_ai_btn.pressed.connect(func() -> void:
 		if _ctx != null:
-			_ctx.request_ai_help("inspector", {
-				"sector": _current_sector,
-				"entry_key": _current_entry_key,
-				"data": form_builder.collect_value(),
-			})
+			_ctx.request_ai_help(
+				"inspector",
+				_current_sector + "/" + _current_entry_key,
+				JSON.stringify(form_builder.collect_value())
+			)
 	)
 	toolbar.add_child(_ai_btn)
 	add_child(toolbar)

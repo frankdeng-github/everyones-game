@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,6 +22,7 @@ const maxContextBytes = 64 << 10 // 64 KiB
 
 // Service implements HTTP handlers for workspace cards, media, delivery, and context.
 type Service struct {
+	mu       sync.Mutex
 	provider ProjectProvider
 	logger   *slog.Logger
 }
@@ -142,6 +144,8 @@ func (s *Service) handleCreateCard(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	rawBody, err := readBodyLimited(r.Body, MaxCardBytes)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -236,6 +240,8 @@ func (s *Service) handlePatchStep(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	stepID := r.PathValue("step_id")
 	if !isSafeIdentifier(stepID) {
 		writeJSONError(w, http.StatusBadRequest, "invalid step_id")
@@ -365,6 +371,8 @@ func (s *Service) handlePutCard(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	stepPath := r.PathValue("step_path")
 	cardID := r.PathValue("card_id")
 	cardPath, err := s.resolveCardPath(proj, stepPath, cardID)
