@@ -37,3 +37,42 @@ func TestTruncateRunesUTF8(t *testing.T) {
 		t.Fatalf("expected 140 runes, got %d", len([]rune(got)))
 	}
 }
+
+func TestParserFileOps(t *testing.T) {
+	// Claude: Read -> read, Edit -> write
+	cp := &ClaudeParser{}
+	evs := cp.HandleLine(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"Read","input":{"file_path":"src/main.rs"}},{"type":"tool_use","id":"c2","name":"Edit","input":{"file_path":"src/lib.rs"}},{"type":"tool_use","id":"c3","name":"Bash","input":{"command":"ls"}}]}}`)
+	if len(evs) != 3 {
+		t.Fatalf("expected 3 claude events, got %d", len(evs))
+	}
+	if len(evs[0].Tool.FileOps) != 1 || evs[0].Tool.FileOps[0] != (FileOp{Path: "src/main.rs", Mode: "read"}) {
+		t.Fatalf("unexpected claude Read FileOps: %+v", evs[0].Tool.FileOps)
+	}
+	if len(evs[1].Tool.FileOps) != 1 || evs[1].Tool.FileOps[0] != (FileOp{Path: "src/lib.rs", Mode: "write"}) {
+		t.Fatalf("unexpected claude Edit FileOps: %+v", evs[1].Tool.FileOps)
+	}
+	if len(evs[2].Tool.FileOps) != 0 {
+		t.Fatalf("expected no FileOps for Bash, got %+v", evs[2].Tool.FileOps)
+	}
+
+	// Codex: file_change -> write
+	xp := &CodexParser{}
+	xevs := xp.HandleLine(`{"type":"item.completed","item":{"id":"fc1","type":"file_change","status":"completed","changes":[{"path":"a.go"},{"path":"b.go"}]}}`)
+	if len(xevs) != 2 {
+		t.Fatalf("expected 2 codex events, got %d", len(xevs))
+	}
+	if len(xevs[1].Tool.FileOps) != 2 || xevs[1].Tool.FileOps[0] != (FileOp{Path: "a.go", Mode: "write"}) || xevs[1].Tool.FileOps[1] != (FileOp{Path: "b.go", Mode: "write"}) {
+		t.Fatalf("unexpected codex FileOps: %+v", xevs[1].Tool.FileOps)
+	}
+
+	// Antigravity: read_file -> read, write_file -> write
+	ap := &AntigravityParser{}
+	aevs := ap.HandleLine(`{"event":"step_update","step_update":{"step_index":1,"step_type":"tool","tool_name":"read_file","state":"DONE","tool_info":{"parameters":{"Path":"docs/README.md"}}}}`)
+	if len(aevs) != 2 || len(aevs[0].Tool.FileOps) != 1 || aevs[0].Tool.FileOps[0] != (FileOp{Path: "docs/README.md", Mode: "read"}) {
+		t.Fatalf("unexpected antigravity read_file FileOps: %+v", aevs)
+	}
+	aevs2 := ap.HandleLine(`{"event":"step_update","step_update":{"step_index":2,"step_type":"tool","tool_name":"write_file","state":"DONE","args":{"TargetFile":"docs/OUT.md"}}}`)
+	if len(aevs2) != 2 || len(aevs2[1].Tool.FileOps) != 1 || aevs2[1].Tool.FileOps[0] != (FileOp{Path: "docs/OUT.md", Mode: "write"}) {
+		t.Fatalf("unexpected antigravity write_file FileOps: %+v", aevs2)
+	}
+}
