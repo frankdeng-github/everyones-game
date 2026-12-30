@@ -218,7 +218,7 @@ export function initSprite() {
   el("btn-sprite-ai").addEventListener("click", () => {
     const name = el("sprite-name-input").value.trim() || "new_creature";
     el("sprite-dialog").close();
-    sendPromptToAI(`请为角色/生物「${name}」生成一张 ${state.spriteEditor.width}x${state.spriteEditor.height} 像素风格的 PNG 精灵图并保存到 assets/sprites/${name}.png`);
+    sendPromptToAI(`请为角色/生物「${name}」生成一张 ${state.spriteEditor.width}x${state.spriteEditor.height} 像素风格的 PNG 精灵图并保存到 assets/sprites/${name}.png`, "sprites", name);
   });
 
   el("btn-sprite-cancel").addEventListener("click", () => el("sprite-dialog").close());

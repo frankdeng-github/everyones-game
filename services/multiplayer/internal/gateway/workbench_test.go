@@ -25,10 +25,11 @@ import (
 func newTestWorkbenchServer(t *testing.T, root string) *Server {
 	t.Helper()
 	cfg := config.Config{
-		ListenAddr:    "127.0.0.1:0",
-		SigningSecret: []byte("test-signing-secret-32-bytes-ok!"),
-		WorkbenchRoot: root,
-		HeartbeatTTL:  15 * time.Second,
+		ListenAddr:     "127.0.0.1:0",
+		SigningSecret:  []byte("test-signing-secret-32-bytes-ok!"),
+		WorkbenchRoot:  root,
+		EnableRepoMode: true,
+		HeartbeatTTL:   15 * time.Second,
 		SessionTTL:    time.Hour,
 		JoinTicketTTL: time.Minute,
 	}
@@ -381,7 +382,7 @@ func TestWorkbenchIconsAndManifestPreservation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := NewServer(config.Config{WorkbenchRoot: root}, nil, nil, nil)
+	srv := NewServer(config.Config{WorkbenchRoot: root, EnableRepoMode: true}, nil, nil, nil)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -468,7 +469,7 @@ func TestWorkbenchCatalogArtAndGodotProbe(t *testing.T) {
 	t.Setenv("EG_GODOT_BRIDGE_ADDR", ln.Addr().String())
 	t.Setenv("EG_CREATE_ART_URL", "http://127.0.0.1:1")
 
-	srv := NewServer(config.Config{WorkbenchRoot: root}, nil, nil, nil)
+	srv := NewServer(config.Config{WorkbenchRoot: root, EnableRepoMode: true}, nil, nil, nil)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -512,7 +513,7 @@ func TestWorkbenchRuntimeOverridesAndRefresh(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "data"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: stateDir}, nil, nil, nil)
+	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: stateDir, EnableRepoMode: true}, nil, nil, nil)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -566,7 +567,7 @@ func TestHandleMapPreviewInvalidMapKey(t *testing.T) {
 	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: t.TempDir()}, nil, nil, nil)
+	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: t.TempDir(), EnableRepoMode: true}, nil, nil, nil)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -591,7 +592,7 @@ func TestArtBridgeCLIArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: t.TempDir()}, nil, nil, nil)
+	srv := NewServer(config.Config{WorkbenchRoot: root, StateDir: t.TempDir(), EnableRepoMode: true}, nil, nil, nil)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -685,7 +686,7 @@ func TestWorkbenchGodotReimportTCPBridge(t *testing.T) {
 	}()
 	t.Setenv("EG_GODOT_BRIDGE_ADDR", ln.Addr().String())
 
-	srv := NewServer(config.Config{WorkbenchRoot: t.TempDir()}, nil, nil, nil)
+	srv := NewServer(config.Config{WorkbenchRoot: t.TempDir(), EnableRepoMode: true}, nil, nil, nil)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -889,7 +890,7 @@ func TestWorkbenchBridgeUnwrapsJSONError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := NewServer(config.Config{WorkbenchRoot: root}, nil, nil, nil)
+	srv := NewServer(config.Config{WorkbenchRoot: root, EnableRepoMode: true}, nil, nil, nil)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -1081,5 +1082,89 @@ os.replace(tmp, out)
 	}
 	if !strings.Contains(artStr, "map: state.catalog.active_map") || !strings.Contains(artStr, "formatErr(data, res.status)") {
 		t.Fatalf("web/js/art.js missing canonical map payload or formatErr")
+	}
+}
+
+func TestRepoModeDisabledGuardsLegacyWritesAndHealthz(t *testing.T) {
+	root, err := filepath.Abs("../../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		ListenAddr:     "127.0.0.1:0",
+		SigningSecret:  []byte("test-signing-secret-32-bytes-ok!"),
+		WorkbenchRoot:  root,
+		EnableRepoMode: false,
+		HeartbeatTTL:   15 * time.Second,
+		SessionTTL:     time.Hour,
+		JoinTicketTTL:  time.Minute,
+	}
+	srv := NewServer(cfg, registry.NewStore(nil), auth.NewTokenService(cfg.SigningSecret, nil), nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. /healthz reports repo_mode_enabled: false
+	resp, err := http.Get(ts.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var health map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on /healthz, got %d", resp.StatusCode)
+	}
+	if enabled, ok := health["repo_mode_enabled"].(bool); !ok || enabled {
+		t.Fatalf("expected repo_mode_enabled=false, got %v", health["repo_mode_enabled"])
+	}
+
+	// 2. GET /api/v1/workbench/catalog succeeds (200)
+	catResp, err := http.Get(ts.URL + "/api/v1/workbench/catalog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = catResp.Body.Close()
+	if catResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on GET /api/v1/workbench/catalog, got %d", catResp.StatusCode)
+	}
+
+	// 3. PUT /api/v1/workbench/blocks returns 403 repo_mode_disabled
+	putReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/workbench/blocks", strings.NewReader(`{"blocks":[]}`))
+	putReq.Header.Set("Content-Type", "application/json")
+	putResp, err := http.DefaultClient.Do(putReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var putErr map[string]map[string]any
+	_ = json.NewDecoder(putResp.Body).Decode(&putErr)
+	_ = putResp.Body.Close()
+	if putResp.StatusCode != http.StatusForbidden || putErr["error"]["code"] != "repo_mode_disabled" {
+		t.Fatalf("expected 403 repo_mode_disabled on PUT /blocks, got %d %v", putResp.StatusCode, putErr)
+	}
+
+	// 4. POST /api/v1/workbench/art/sync returns 403 repo_mode_disabled
+	syncResp, err := http.Post(ts.URL+"/api/v1/workbench/art/sync", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var syncErr map[string]map[string]any
+	_ = json.NewDecoder(syncResp.Body).Decode(&syncErr)
+	_ = syncResp.Body.Close()
+	if syncResp.StatusCode != http.StatusForbidden || syncErr["error"]["code"] != "repo_mode_disabled" {
+		t.Fatalf("expected 403 repo_mode_disabled on POST /art/sync, got %d %v", syncResp.StatusCode, syncErr)
+	}
+
+	// 5. POST /api/v1/workbench/chat/stream returns 403 repo_mode_disabled
+	chatResp, err := http.Post(ts.URL+"/api/v1/workbench/chat/stream", "application/json", strings.NewReader(`{"prompt":"hi","permission":"workspace-write"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chatErr map[string]map[string]any
+	_ = json.NewDecoder(chatResp.Body).Decode(&chatErr)
+	_ = chatResp.Body.Close()
+	if chatResp.StatusCode != http.StatusForbidden || chatErr["error"]["code"] != "repo_mode_disabled" {
+		t.Fatalf("expected 403 repo_mode_disabled on POST /chat/stream, got %d %v", chatResp.StatusCode, chatErr)
 	}
 }

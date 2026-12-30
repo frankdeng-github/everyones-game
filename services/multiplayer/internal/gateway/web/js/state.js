@@ -44,6 +44,9 @@ export const state = {
   abortController: null,
   projects: [],
   activeProjectId: "sample_project",
+  repoModeEnabled: false,
+  activeSector: "blocks",
+  activeTargetId: "",
   lastSnapshotId: "",
   userTurnCount: 0,
   handoffAfterTurns: 25,
@@ -118,7 +121,13 @@ function ensureEditablePermission() {
   return false;
 }
 
-export function sendPromptToAI(prompt) {
+export function setActiveSector(sector, targetId = "") {
+  if (sector) state.activeSector = String(sector);
+  state.activeTargetId = targetId ? String(targetId) : "";
+}
+
+export function sendPromptToAI(prompt, sector, targetId) {
+  if (sector) setActiveSector(sector, targetId);
   const switched = ensureEditablePermission();
   const input = el("chat-input");
   delete input.dataset.prefixTemplate;
@@ -127,7 +136,8 @@ export function sendPromptToAI(prompt) {
   el("chat-form").requestSubmit();
 }
 
-export function injectAIPrompt(prompt) {
+export function injectAIPrompt(prompt, sector, targetId) {
+  if (sector) setActiveSector(sector, targetId);
   const input = el("chat-input");
   if (!input) return;
   const switched = ensureEditablePermission();

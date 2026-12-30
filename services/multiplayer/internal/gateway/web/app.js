@@ -1,4 +1,4 @@
-import { el, state, hooks } from "./js/state.js";
+import { el, state, hooks, setActiveSector } from "./js/state.js";
 import { initCatalog, loadCatalog } from "./js/catalog.js";
 import { initSprite } from "./js/sprite.js";
 import { initEntity3D, setEntity3DVisible } from "./js/entity3d.js";
@@ -18,16 +18,22 @@ function initTabs() {
       panels.forEach((p) => {
         p.hidden = p.getAttribute("aria-labelledby") !== tab.id;
       });
+      if (tab.id === "tab-content") setActiveSector("blocks");
+      if (tab.id === "tab-entities") setActiveSector("entities");
       if (tab.id === "tab-maps") {
+        setActiveSector("maps");
         renderMapPreset();
         renderStructureEditor();
       }
       if (tab.id === "tab-art") {
+        setActiveSector("art");
         loadArtGaps();
       }
       if (tab.id === "tab-cards") {
+        setActiveSector("cards");
         loadWorkspaceCards(state.activeProjectId);
       }
+      if (tab.id === "tab-engine") setActiveSector("review");
       setEntity3DVisible(tab.id === "tab-entities");
     });
   });
@@ -39,8 +45,14 @@ function initTabs() {
       ["map-sub-params", "map-sub-canvas", "map-sub-structure"].forEach((id) => {
         el(id).hidden = id !== target;
       });
-      if (target === "map-sub-canvas") refreshMapPreview();
-      if (target === "map-sub-structure") renderStructureEditor();
+      if (target === "map-sub-canvas") {
+        setActiveSector("maps");
+        refreshMapPreview();
+      }
+      if (target === "map-sub-structure") {
+        setActiveSector("structures");
+        renderStructureEditor();
+      }
     });
   });
 }
@@ -62,6 +74,23 @@ function initDialogLightDismiss() {
   });
 }
 
+async function loadHealthz() {
+  try {
+    const res = await fetch("/healthz");
+    if (res.ok) {
+      const data = await res.json();
+      state.repoModeEnabled = Boolean(data?.repo_mode_enabled);
+    }
+  } catch {
+    state.repoModeEnabled = false;
+  }
+  const banner = el("repo-readonly-banner");
+  if (banner) banner.hidden = state.repoModeEnabled;
+  if (!state.repoModeEnabled && state.activeProjectId === "__repo__") {
+    state.activeProjectId = "sample_project";
+  }
+}
+
 async function loadProjects() {
   const sel = el("select-active-project");
   if (!sel) return;
@@ -81,7 +110,9 @@ async function loadProjects() {
       opts.push({ id, label });
     }
     if (!seen.has("sample_project")) opts.unshift({ id: "sample_project", label: "sample_project" });
-    if (!seen.has("__repo__")) opts.push({ id: "__repo__", label: "__repo__ (全局仓库)" });
+    if (state.repoModeEnabled && !seen.has("__repo__")) {
+      opts.push({ id: "__repo__", label: "__repo__ (全局仓库)" });
+    }
     sel.textContent = "";
     for (const o of opts) {
       const opt = document.createElement("option");
@@ -90,11 +121,18 @@ async function loadProjects() {
       sel.appendChild(opt);
     }
   } catch {
-    // Keep fallback options rendered in index.html
+    if (!state.repoModeEnabled) {
+      const repoOpt = sel.querySelector('option[value="__repo__"]');
+      if (repoOpt) repoOpt.remove();
+    }
+  }
+  if (!state.repoModeEnabled && state.activeProjectId === "__repo__") {
+    state.activeProjectId = "sample_project";
   }
   sel.value = state.activeProjectId || "sample_project";
   sel.addEventListener("change", async () => {
     state.activeProjectId = sel.value || "sample_project";
+    hooks.onActiveProjectChanged?.();
     await loadWorkspaceCards(state.activeProjectId);
     await loadFileActivity(state.activeProjectId, state.sessionId);
     await hooks.refreshProjectSessions();
@@ -145,7 +183,7 @@ initArt();
 initCards();
 initActivity();
 
-loadProjects().then(() => applyDeepLink());
+loadHealthz().then(() => loadProjects()).then(() => applyDeepLink());
 loadRuntimes().then(() => loadSessions(true));
 loadCatalog();
 refreshLobby();

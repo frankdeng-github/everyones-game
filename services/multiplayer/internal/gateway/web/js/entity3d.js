@@ -268,7 +268,7 @@ export function initEntity3D() {
     const ent = getSelectedEntity();
     if (!ent) return;
     const slug = getEntitySlug(ent);
-    injectAIPrompt(`请为角色「${ent.name}」(${ent.key}) 设计体素 3D 造型，编辑 assets/models/entities/${slug}.blueprint.json 并调用 entity_generate_3d_voxel 重新编译为 3D 模型：`);
+    injectAIPrompt(`请为角色「${ent.name}」(${ent.key}) 设计体素 3D 造型，编辑 assets/models/entities/${slug}.blueprint.json 并调用 entity_generate_3d_voxel 重新编译为 3D 模型：`, "entities_3d", ent.key);
   });
 
   // Step 2: 3D Generation & GLB Upload
