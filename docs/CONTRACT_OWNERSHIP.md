@@ -78,3 +78,34 @@
   - `atlas-projector` (`feat/phase-b-atlas-projector`): `tools/assets/voxel_texture_projector.py`, `tests/test_voxel_texture_projector.py`
 - **Wave 2 (Branched from Merged Wave 1)**:
   - `pipeline-mcp-b` (`feat/phase-b-pipeline-mcp`): `tools/assets/entity_3d_pipeline.py`, `tests/test_entity_3d_pipeline.py`, `tools/mcp/everyones_game_mcp.py`, `tests/test_mcp_server.py`, `tests/test_project_mcp_sandbox.py`, `docs/ART_SPEC.md`, `docs/ARCHITECTURE.md`
+
+
+## Phase C Parallel Ownership (CC0 Rigged Characters, Armature Normalization & Godot AnimationPlayer)
+
+### Frozen Read-Only Contracts (Do NOT edit in Phase 1)
+- `tools/assets/phase_c_contracts.py` (`PRESERVE_RIG_MODES`, `DEFAULT_PRESERVE_RIG`, `CANONICAL_ANIM_STATES`, `ANIM_CLIP_PATTERNS`, `CC0_RIGGED_PACK_IDS`, `RiggedNormalizeStats`)
+- `tools/assets/model_inspector.py`
+- `godot/scripts/entities/entity_visual.gd`
+- `godot/scripts/companions/companion_visual.gd`
+- `godot/scripts/player/player_controller.gd`
+- `scripts/arch_guard.py`
+
+### Wave 1
+- **`blender-rig`**:
+  - `tools/assets/blender_voxel_builder.py`
+  - `tools/assets/entity_3d_pipeline.py`
+  - `tests/test_entity_3d_pipeline.py`
+- **`godot-anim`**:
+  - `godot/scripts/entities/entity_model_loader.gd`
+  - `godot/scripts/verify_headless.gd`
+
+### Wave 2 (after Wave 1 merge)
+- **`cc0-mcp-docs`**:
+  - `tools/assets/cc0_asset_library.py`
+  - `tests/test_cc0_asset_library.py`
+  - `tools/mcp/everyones_game_mcp.py`
+  - `tests/test_mcp_server.py`
+  - `tests/test_project_mcp_sandbox.py`
+  - `docs/ART_SPEC.md`
+  - `docs/ARCHITECTURE.md`
+  - `assets/LICENSE-ASSETS.md`
