@@ -28,10 +28,10 @@
   {
     "key": "highlands",
     "name": "Highlands",
-    "base_height": 28,
-    "height_amplitude": 12,
+    "base_height": 26,
+    "height_amplitude": 8,
     "surface_block": "stone",
-    "subsurface_block": "cobblestone",
+    "subsurface_block": "stone",
     "deep_block": "stone",
     "map_color": "#8b8f98",
     "weight": 0.9,

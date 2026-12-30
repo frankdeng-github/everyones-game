@@ -366,3 +366,69 @@ fn terrain_generation_is_deterministic_for_default_and_preset() {
         assert_chunks_eq(&p1, &p2);
     }
 }
+
+#[test]
+fn biome_transitions_and_mountain_overrides_have_no_sheer_cliffs() {
+    use voxel_core::noise::GradientNoise;
+    use voxel_core::preview::sample_column;
+    use voxel_schema::ProjectLoader;
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let loaded =
+        ProjectLoader::load(Some(&root.join("data")), &root.join("sample_project")).unwrap();
+    let registry = &loaded.registry;
+    let sunlit = registry
+        .map_by_id("sunlit_grove")
+        .expect("sunlit_grove preset must exist");
+
+    let h_noise = GradientNoise::new(sunlit.seed);
+    let b_noise = GradientNoise::new(
+        sunlit
+            .seed
+            .wrapping_add(voxel_core::BIOME_NOISE_SEED_OFFSET),
+    );
+
+    let min_c = -80i32;
+    let max_c = 80i32;
+    let span = (max_c - min_c + 1) as usize;
+    let mut grid = vec![0i32; span * span];
+    for ix in 0..span {
+        let wx = min_c + ix as i32;
+        for iz in 0..span {
+            let wz = min_c + iz as i32;
+            grid[ix * span + iz] =
+                sample_column(wx, wz, registry, Some(sunlit), &h_noise, &b_noise).height;
+        }
+    }
+
+    let mut max_step = 0i32;
+    for ix in 0..span {
+        for iz in 0..span {
+            let h = grid[ix * span + iz];
+            if ix + 1 < span {
+                max_step = max_step.max((h - grid[(ix + 1) * span + iz]).abs());
+            }
+            if iz + 1 < span {
+                max_step = max_step.max((h - grid[ix * span + iz + 1]).abs());
+            }
+        }
+    }
+    assert!(
+        max_step <= 4,
+        "terrain should slope naturally across biome and region borders, got 1-block jump of {max_step}"
+    );
+
+    let camp_h = sample_column(0, 0, registry, Some(sunlit), &h_noise, &b_noise).height;
+    let ridge_h = sample_column(38, -30, registry, Some(sunlit), &h_noise, &b_noise).height;
+    let pool_h = sample_column(-22, 18, registry, Some(sunlit), &h_noise, &b_noise).height;
+    assert_eq!(camp_h, 18);
+    assert!(
+        ridge_h >= camp_h + 12,
+        "cedar_mountain_ridge peak ({ridge_h}) should rise well above camp ({camp_h})"
+    );
+    assert!(
+        pool_h < sunlit.gen.sea_level,
+        "sunlit_spring_pool ({pool_h}) should dip below sea_level ({})",
+        sunlit.gen.sea_level
+    );
+}

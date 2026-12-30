@@ -35,66 +35,144 @@ fn smoothstep01(x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn select_biome_index(
-    b_norm: f64,
+#[derive(Clone, Copy)]
+struct BiomeBand {
+    biome_index: usize,
+    end: f64,
+    mid: f64,
+}
+
+/// Collect candidate biomes sorted from lowest `base_height` to highest so adjacent noise bands
+/// form natural geographic transitions (water/springs -> shore -> plains -> forest -> highlands -> peaks)
+/// rather than placing high peaks next to deep water pits.
+fn build_sorted_biome_bands(
     registry: &GameDataRegistry,
     preset: Option<&WorldPresetDef>,
-) -> usize {
+) -> Vec<BiomeBand> {
     let biome_count = registry.biomes.len();
     if biome_count == 0 {
-        return 0;
+        return Vec::new();
     }
 
-    let Some(preset) = preset else {
-        return (b_norm * biome_count as f64) as usize;
-    };
-
-    let use_filter = !preset.enabled_biomes.is_empty();
-    let mut total_weight = 0.0f64;
-    let mut candidate_count = 0usize;
-    let mut last_idx = 0usize;
-
+    let use_filter = preset.is_some_and(|p| !p.enabled_biomes.is_empty());
+    let mut candidates: Vec<(usize, f64)> = Vec::with_capacity(biome_count);
     for (idx, biome) in registry.biomes.iter().enumerate() {
-        if use_filter && !preset.enabled_biomes.iter().any(|k| k == &biome.key) {
-            continue;
-        }
-        total_weight += (biome.weight as f64).max(0.0);
-        candidate_count += 1;
-        last_idx = idx;
-    }
-
-    if candidate_count == 0 {
-        return (b_norm * biome_count as f64) as usize;
-    }
-
-    if total_weight <= 0.0 {
-        let pick = ((b_norm * candidate_count as f64) as usize).min(candidate_count - 1);
-        let mut seen = 0usize;
-        for (idx, biome) in registry.biomes.iter().enumerate() {
-            if use_filter && !preset.enabled_biomes.iter().any(|k| k == &biome.key) {
+        if let Some(p) = preset {
+            if use_filter && !p.enabled_biomes.iter().any(|k| k == &biome.key) {
                 continue;
             }
-            if seen == pick {
-                return idx;
-            }
-            seen += 1;
         }
-        return last_idx;
+        let w = if preset.is_some() {
+            (biome.weight as f64).max(0.0)
+        } else {
+            1.0
+        };
+        candidates.push((idx, w));
     }
 
-    let mut target = b_norm * total_weight;
-    for (idx, biome) in registry.biomes.iter().enumerate() {
-        if use_filter && !preset.enabled_biomes.iter().any(|k| k == &biome.key) {
-            continue;
+    if candidates.is_empty() {
+        for idx in 0..biome_count {
+            candidates.push((idx, 1.0));
         }
-        let w = (biome.weight as f64).max(0.0);
-        if target < w {
-            return idx;
-        }
-        target -= w;
     }
 
-    last_idx
+    candidates.sort_by_key(|&(idx, _)| (registry.biomes[idx].base_height, idx));
+
+    let total_weight: f64 = candidates.iter().map(|&(_, w)| w).sum();
+    let uniform = total_weight <= 0.0;
+    let denom = if uniform {
+        candidates.len() as f64
+    } else {
+        total_weight
+    };
+
+    let mut bands = Vec::with_capacity(candidates.len());
+    let mut cursor = 0.0f64;
+    for (i, &(biome_index, w)) in candidates.iter().enumerate() {
+        let span = if uniform { 1.0 } else { w } / denom;
+        let start = cursor;
+        let end = if i + 1 == candidates.len() {
+            1.0
+        } else {
+            (cursor + span).min(1.0)
+        };
+        if end > start {
+            bands.push(BiomeBand {
+                biome_index,
+                end,
+                mid: 0.5 * (start + end),
+            });
+        }
+        cursor = end;
+    }
+
+    if bands.is_empty() {
+        bands.push(BiomeBand {
+            biome_index: candidates[0].0,
+            end: 1.0,
+            mid: 0.5,
+        });
+    }
+    bands
+}
+
+fn sample_biome_elevation(
+    b_norm: f64,
+    bands: &[BiomeBand],
+    registry: &GameDataRegistry,
+) -> (usize, f64, f64) {
+    if bands.is_empty() || registry.biomes.is_empty() {
+        return (0, 6.0, 8.0);
+    }
+
+    let mut chosen_biome = bands.last().unwrap().biome_index;
+    for band in bands {
+        if b_norm < band.end {
+            chosen_biome = band.biome_index;
+            break;
+        }
+    }
+
+    // Smoothly interpolate (base_height, height_amplitude) between neighboring biome centers
+    // so biome borders form walkable foothills instead of sheer 20-block vertical walls.
+    if bands.len() == 1 || b_norm <= bands[0].mid {
+        let b = &registry.biomes[bands[0].biome_index];
+        return (
+            chosen_biome,
+            b.base_height as f64,
+            b.height_amplitude as f64,
+        );
+    }
+    let last = &bands[bands.len() - 1];
+    if b_norm >= last.mid {
+        let b = &registry.biomes[last.biome_index];
+        return (
+            chosen_biome,
+            b.base_height as f64,
+            b.height_amplitude as f64,
+        );
+    }
+
+    for pair in bands.windows(2) {
+        let a = &pair[0];
+        let b = &pair[1];
+        if b_norm <= b.mid {
+            let span = (b.mid - a.mid).max(1e-6);
+            let t = smoothstep01((b_norm - a.mid) / span);
+            let ba = &registry.biomes[a.biome_index];
+            let bb = &registry.biomes[b.biome_index];
+            let base_h = ba.base_height as f64 * (1.0 - t) + bb.base_height as f64 * t;
+            let amp = ba.height_amplitude as f64 * (1.0 - t) + bb.height_amplitude as f64 * t;
+            return (chosen_biome, base_h, amp);
+        }
+    }
+
+    let b = &registry.biomes[chosen_biome];
+    (
+        chosen_biome,
+        b.base_height as f64,
+        b.height_amplitude as f64,
+    )
 }
 
 pub fn sample_column(
@@ -105,20 +183,40 @@ pub fn sample_column(
     height_noise: &GradientNoise,
     biome_noise: &GradientNoise,
 ) -> ColumnSample {
+    let bands = build_sorted_biome_bands(registry, preset);
+    sample_column_with_bands(wx, wz, registry, preset, &bands, height_noise, biome_noise)
+}
+
+fn sample_column_with_bands(
+    wx: i32,
+    wz: i32,
+    registry: &GameDataRegistry,
+    preset: Option<&WorldPresetDef>,
+    bands: &[BiomeBand],
+    height_noise: &GradientNoise,
+    biome_noise: &GradientNoise,
+) -> ColumnSample {
     let biome_scale = preset.map(|p| p.gen.biome_scale).unwrap_or(0.008);
     let terrain_scale = preset.map(|p| p.gen.terrain_scale).unwrap_or(0.02);
 
-    let biome_count = registry.biomes.len();
-    let mut biome_index = if biome_count > 0 {
-        let b_val = biome_noise.noise2d(wx as f64 * biome_scale, wz as f64 * biome_scale);
-        let b_norm = ((b_val + 1.0) * 0.5).clamp(0.0, 0.9999);
-        select_biome_index(b_norm, registry, preset)
-    } else {
-        0
-    };
+    // 2-octave FBM scaled by 1.45 so Perlin's ~[-0.7, 0.7] range spans the full [0, 1) biome spectrum.
+    let b_val = biome_noise.fbm2d(
+        wx as f64 * biome_scale,
+        wz as f64 * biome_scale,
+        2,
+        2.0,
+        0.5,
+    ) * 1.45;
+    let b_norm = ((b_val + 1.0) * 0.5).clamp(0.0, 0.9999);
+    let (mut biome_index, mut base_h, mut amp) = sample_biome_elevation(b_norm, bands, registry);
 
+    // Blend region overrides into (base_h, amp) smoothly from the outer rim so non-flattened
+    // mountain/pool overrides shape natural slopes rather than sheer cylindrical pillars.
     if let Some(preset) = preset {
         for ov in &preset.region_overrides {
+            if ov.flatten_height.is_some() {
+                continue;
+            }
             let rx = ov.radius_x.max(1) as f64;
             let rz = ov.radius_z.max(1) as f64;
             let dx = (wx - ov.center_x) as f64 / rx;
@@ -128,33 +226,40 @@ pub fn sample_column(
                 MapRegionShape::Rect => dx.abs().max(dz.abs()),
             };
             if d <= 1.0 {
+                let w = smoothstep01(((1.0 - d) / 0.80).clamp(0.0, 1.0));
                 if let Some(ref b_key) = ov.biome {
                     if let Some(idx) = registry.biomes.iter().position(|b| &b.key == b_key) {
-                        biome_index = idx;
+                        let ov_b = &registry.biomes[idx];
+                        base_h = base_h * (1.0 - w) + (ov_b.base_height as f64) * w;
+                        amp = amp * (1.0 - w) + (ov_b.height_amplitude as f64) * w;
+                        if w >= 0.45 {
+                            biome_index = idx;
+                        }
                     }
+                }
+                if ov.height_offset != 0 {
+                    base_h += ov.height_offset as f64 * w;
                 }
             }
         }
     }
 
-    let (base_h, amp) = if biome_count > 0 {
-        let biome = &registry.biomes[biome_index];
-        (biome.base_height, biome.height_amplitude)
-    } else {
-        (6, 8)
-    };
+    let tx = wx as f64 * terrain_scale;
+    let tz = wz as f64 * terrain_scale;
+    let rolling = height_noise.fbm2d(tx * 0.65, tz * 0.65, 3, 2.0, 0.5) * 1.35;
+    let ridge_raw = 1.0 - height_noise.noise2d(tx * 0.9 + 31.7, tz * 0.9 - 19.3).abs() * 1.45;
+    let ridge = ridge_raw.clamp(0.0, 1.0).powi(2);
+    let mountain_factor = ((amp - 5.0) / 8.0).clamp(0.0, 1.0);
+    let shaped =
+        rolling * (1.0 - 0.35 * mountain_factor) + (ridge - 0.35) * (0.85 * mountain_factor);
+    let mut h_f64 = base_h + shaped * amp;
 
-    let n = height_noise.fbm2d(
-        wx as f64 * terrain_scale,
-        wz as f64 * terrain_scale,
-        3,
-        2.0,
-        0.5,
-    );
-    let mut h_f64 = base_h as f64 + (n * amp as f64).round();
-
+    // Apply explicit flattened buildable plateaus (e.g., starter camp) last so the inner core stays level.
     if let Some(preset) = preset {
         for ov in &preset.region_overrides {
+            let Some(fh) = ov.flatten_height else {
+                continue;
+            };
             let rx = ov.radius_x.max(1) as f64;
             let rz = ov.radius_z.max(1) as f64;
             let dx = (wx - ov.center_x) as f64 / rx;
@@ -164,17 +269,20 @@ pub fn sample_column(
                 MapRegionShape::Rect => dx.abs().max(dz.abs()),
             };
             if d <= 1.0 {
-                let t = if d <= 0.75 {
+                let t = if d <= 0.65 {
                     1.0
                 } else {
-                    smoothstep01((1.0 - d) / 0.25)
+                    smoothstep01((1.0 - d) / 0.35)
                 };
-                if ov.height_offset != 0 {
-                    h_f64 += ov.height_offset as f64 * t;
+                if let Some(ref b_key) = ov.biome {
+                    if let Some(idx) = registry.biomes.iter().position(|b| &b.key == b_key) {
+                        if t >= 0.5 {
+                            biome_index = idx;
+                        }
+                    }
                 }
-                if let Some(fh) = ov.flatten_height {
-                    h_f64 = h_f64 * (1.0 - t) + (fh as f64) * t;
-                }
+                let target_h = fh as f64 + ov.height_offset as f64;
+                h_f64 = h_f64 * (1.0 - t) + target_h * t;
             }
         }
     }
@@ -204,6 +312,7 @@ pub fn generate_map_preview(
 
     let height_noise = GradientNoise::new(seed);
     let biome_noise = GradientNoise::new(seed.wrapping_add(crate::BIOME_NOISE_SEED_OFFSET));
+    let bands = build_sorted_biome_bands(registry, preset);
 
     let total_cells = (size as usize) * (size as usize);
     let mut cells = Vec::with_capacity(total_cells);
@@ -214,7 +323,15 @@ pub fn generate_map_preview(
         let wz = origin_z + (gz as i32) * (step as i32);
         for gx in 0..size {
             let wx = origin_x + (gx as i32) * (step as i32);
-            let col = sample_column(wx, wz, registry, preset, &height_noise, &biome_noise);
+            let col = sample_column_with_bands(
+                wx,
+                wz,
+                registry,
+                preset,
+                &bands,
+                &height_noise,
+                &biome_noise,
+            );
             cells.push(col.biome_index as u16);
             heights.push(col.height.clamp(i16::MIN as i32, i16::MAX as i32) as i16);
             water_mask.push(if col.height <= sea_level { 1 } else { 0 });

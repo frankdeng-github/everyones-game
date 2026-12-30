@@ -49,6 +49,13 @@ func _snap_to_surface() -> void:
 		global_position.y = float(sy) + 1.5
 	_sync_player_pos(true)
 
+func select_hotbar_slot(slot_idx: int) -> void:
+	var clamped := clampi(slot_idx, 0, 8)
+	selected_hotbar_index = clamped
+	emit_signal("hotbar_selected", selected_hotbar_index)
+	if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+		_audio_manager.play_sfx("ui_click", -4.0)
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_yaw -= event.relative.x * MOUSE_SENSITIVITY
@@ -58,14 +65,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			_camera.rotation.x = _pitch
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode >= KEY_1 and event.keycode <= KEY_9:
-			selected_hotbar_index = event.keycode - KEY_1
-			emit_signal("hotbar_selected", selected_hotbar_index)
-			if _audio_manager != null and _audio_manager.has_method("play_sfx"):
-				_audio_manager.play_sfx("ui_click", -4.0)
+			select_hotbar_slot(event.keycode - KEY_1)
 		elif event.keycode == KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_LEFT:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			select_hotbar_slot((selected_hotbar_index + 8) % 9)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			select_hotbar_slot((selected_hotbar_index + 1) % 9)
+		elif event.button_index == MOUSE_BUTTON_LEFT:
 			_dig_target()
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			_place_target()

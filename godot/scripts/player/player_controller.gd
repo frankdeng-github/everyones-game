@@ -24,7 +24,8 @@ const THIRD_PERSON_DISTANCE: float = 7.5
 const CAMERA_COLLISION_MARGIN: float = 0.3
 const CAMERA_HIDE_BODY_DISTANCE: float = 0.9
 const MODEL_TURN_SPEED: float = 14.0
-const REACH_DISTANCE: float = 5.5
+const REACH_DISTANCE: float = 6.5
+const ORBIT_DRAG_THRESHOLD_PX: float = 5.0
 
 var is_first_person: bool = false
 var selected_hotbar_index: int = 0
@@ -61,6 +62,10 @@ var _camera_distance: float = THIRD_PERSON_DISTANCE
 var _camera_too_close: bool = false
 var _model_world_yaw: float = PI
 var _model_target_yaw: float = PI
+var _rmb_down: bool = false
+var _rmb_dragging: bool = false
+var _rmb_drag_accum: float = 0.0
+var _mmb_down: bool = false
 
 func _ready() -> void:
 	_load_player_config()
@@ -79,7 +84,6 @@ func _ready() -> void:
 			hud.connect("command_bar_toggled", Callable(self, "_on_command_bar_toggled"))
 		if hud.has_signal("ui_blocking_changed"):
 			hud.connect("ui_blocking_changed", Callable(self, "_on_command_bar_toggled"))
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_apply_camera_mode()
 	call_deferred("_snap_to_surface")
 
@@ -240,15 +244,30 @@ func _build_cursor_wireframe() -> void:
 		return
 	if _voxel_cursor.get_child_count() > 0:
 		return
+	var box_mi := MeshInstance3D.new()
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = Vector3(1.008, 1.008, 1.008)
+	var box_mat := StandardMaterial3D.new()
+	box_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	box_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	box_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	box_mat.albedo_color = Color(1.0, 0.93, 0.45, 0.14)
+	box_mesh.material = box_mat
+	box_mi.mesh = box_mesh
+	box_mi.position = Vector3(0.5, 0.5, 0.5)
+	_voxel_cursor.add_child(box_mi)
+
 	var mi := MeshInstance3D.new()
 	var im := ImmediateMesh.new()
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.95, 0.4, 0.95)
+	mat.albedo_color = Color(1.0, 0.95, 0.42, 0.98)
 	im.surface_begin(Mesh.PRIMITIVE_LINES, mat)
+	var lo := -0.006
+	var hi := 1.006
 	var corners := [
-		Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 1), Vector3(0, 0, 1),
-		Vector3(0, 1, 0), Vector3(1, 1, 0), Vector3(1, 1, 1), Vector3(0, 1, 1)
+		Vector3(lo, lo, lo), Vector3(hi, lo, lo), Vector3(hi, lo, hi), Vector3(lo, lo, hi),
+		Vector3(lo, hi, lo), Vector3(hi, hi, lo), Vector3(hi, hi, hi), Vector3(lo, hi, hi)
 	]
 	var edges := [
 		[0, 1], [1, 2], [2, 3], [3, 0],
@@ -263,8 +282,38 @@ func _build_cursor_wireframe() -> void:
 	_voxel_cursor.add_child(mi)
 	_voxel_cursor.visible = false
 
+func wants_captured_mouse() -> bool:
+	return is_first_person and not _ui_blocking
+
+func _sync_mouse_mode() -> void:
+	if DisplayServer.get_name().to_lower().contains("headless"):
+		return
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if wants_captured_mouse() else Input.MOUSE_MODE_VISIBLE
+
+func select_hotbar_slot(slot_idx: int) -> void:
+	var clamped := clampi(slot_idx, 0, 8)
+	selected_hotbar_index = clamped
+	hotbar_selected.emit(clamped)
+	if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+		_audio_manager.play_sfx("ui_click", -4.0)
+	if _world_node != null and _world_node.has_method("send_command_json"):
+		_world_node.send_command_json(JSON.stringify({"type": "select_hotbar", "slot": clamped}))
+
+func _apply_orbit_delta(rel: Vector2) -> void:
+	_yaw -= rel.x * MOUSE_SENSITIVITY
+	_pitch = clamp(_pitch - rel.y * MOUSE_SENSITIVITY, deg_to_rad(-85.0), deg_to_rad(75.0))
+	rotation.y = _yaw
+	if _spring_arm != null:
+		_spring_arm.rotation.x = _pitch
+
 func _on_command_bar_toggled(is_open: bool) -> void:
 	_ui_blocking = is_open
+	if is_open:
+		_rmb_down = false
+		_rmb_dragging = false
+		_rmb_drag_accum = 0.0
+		_mmb_down = false
+	_sync_mouse_mode()
 
 func teleport_to(target: Vector3) -> void:
 	global_position = target
@@ -274,17 +323,40 @@ func teleport_to(target: Vector3) -> void:
 	_footstep_dist = 0.0
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and not event.pressed:
+		if event.button_index == MOUSE_BUTTON_MIDDLE:
+			_mmb_down = false
+		elif event.button_index == MOUSE_BUTTON_RIGHT and not is_first_person:
+			var should_place := _rmb_down and not _rmb_dragging and not _ui_blocking
+			_rmb_down = false
+			_rmb_dragging = false
+			_rmb_drag_accum = 0.0
+			if should_place:
+				_send_voxel_action(false)
+			return
+
 	if _ui_blocking:
 		return
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_yaw -= event.relative.x * MOUSE_SENSITIVITY
-		_pitch = clamp(_pitch - event.relative.y * MOUSE_SENSITIVITY, deg_to_rad(-85.0), deg_to_rad(75.0))
-		rotation.y = _yaw
-		if _spring_arm != null:
-			_spring_arm.rotation.x = _pitch
+
+	if event is InputEventMouseMotion:
+		if is_first_person and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			_apply_orbit_delta(event.relative)
+		elif not is_first_person:
+			if _mmb_down:
+				_apply_orbit_delta(event.relative)
+			elif _rmb_down:
+				_rmb_drag_accum += event.relative.length()
+				if _rmb_drag_accum >= ORBIT_DRAG_THRESHOLD_PX:
+					_rmb_dragging = true
+				if _rmb_dragging:
+					_apply_orbit_delta(event.relative)
 
 	if event.is_action_pressed("toggle_camera"):
 		is_first_person = not is_first_person
+		_rmb_down = false
+		_rmb_dragging = false
+		_rmb_drag_accum = 0.0
+		_mmb_down = false
 		_apply_camera_mode()
 		camera_mode_changed.emit(is_first_person)
 
@@ -298,14 +370,27 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	for i in range(9):
 		if event.is_action_pressed("hotbar_%d" % (i + 1)):
-			selected_hotbar_index = i
-			hotbar_selected.emit(i)
-			if _audio_manager != null and _audio_manager.has_method("play_sfx"):
-				_audio_manager.play_sfx("ui_click", -4.0)
-			if _world_node != null and _world_node.has_method("send_command_json"):
-				_world_node.send_command_json(JSON.stringify({"type": "select_hotbar", "slot": i}))
+			select_hotbar_slot(i)
 
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			select_hotbar_slot((selected_hotbar_index + 8) % 9)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			select_hotbar_slot((selected_hotbar_index + 1) % 9)
+		elif event.button_index == MOUSE_BUTTON_MIDDLE:
+			_mmb_down = true
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			if not is_first_person or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+				_handle_left_click()
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			if is_first_person:
+				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+					_send_voxel_action(false)
+			else:
+				_rmb_down = true
+				_rmb_dragging = false
+				_rmb_drag_accum = 0.0
+	elif not (event is InputEventMouseButton):
 		if event.is_action_pressed("dig"):
 			_handle_left_click()
 		elif event.is_action_pressed("place"):
@@ -330,10 +415,12 @@ func _apply_camera_mode() -> void:
 		_model_world_yaw = _yaw + PI
 		_model_target_yaw = _model_world_yaw
 		_apply_player_visual(_current_player_visual_type, _current_player_model)
+	_sync_mouse_mode()
 
 func _process(delta: float) -> void:
 	_update_camera_collision(delta)
 	_update_model_facing(delta)
+	_update_voxel_cursor()
 
 # Pull the third-person camera in front of any voxel between it and the player,
 # otherwise it ends up inside terrain and back-face culling makes hills look see-through.
@@ -382,6 +469,17 @@ func _update_model_facing(delta: float) -> void:
 
 func _face_camera_forward() -> void:
 	_model_target_yaw = _yaw + PI
+
+func _face_world_point(world_pos: Vector3) -> void:
+	if is_first_person:
+		_face_camera_forward()
+		return
+	var dx := world_pos.x - global_position.x
+	var dz := world_pos.z - global_position.z
+	if dx * dx + dz * dz > 0.0004:
+		_model_target_yaw = atan2(dx, dz)
+	else:
+		_face_camera_forward()
 
 func _physics_process(delta: float) -> void:
 	var use_rust_aabb := _world_node != null and _world_node.has_method("move_player_aabb")
@@ -502,13 +600,42 @@ func _sync_player_pos_to_sim(force: bool) -> void:
 			"z": global_position.z
 		}))
 
+func _get_aim_ray() -> Dictionary:
+	if _camera == null:
+		return {}
+	if is_first_person or DisplayServer.get_name().to_lower().contains("headless"):
+		return {
+			"origin": _camera.global_position,
+			"dir": -_camera.global_transform.basis.z.normalized()
+		}
+	var vp := get_viewport()
+	if vp == null:
+		return {
+			"origin": _camera.global_position,
+			"dir": -_camera.global_transform.basis.z.normalized()
+		}
+	var mouse_pos := vp.get_mouse_position()
+	return {
+		"origin": _camera.project_ray_origin(mouse_pos),
+		"dir": _camera.project_ray_normal(mouse_pos).normalized()
+	}
+
+func _is_mouse_over_hud() -> bool:
+	if is_first_person:
+		return false
+	var vp := get_viewport()
+	return vp != null and vp.gui_get_hovered_control() != null
+
 func _get_target_voxel() -> Dictionary:
 	if _camera == null or _world_node == null:
 		return {}
-	var origin := _camera.global_position
-	var dir := -_camera.global_transform.basis.z.normalized()
+	var ray := _get_aim_ray()
+	if ray.is_empty():
+		return {}
+	var origin: Vector3 = ray["origin"]
+	var dir: Vector3 = ray["dir"]
 	var eye_pos := _spring_arm.global_position if _spring_arm != null else global_position + Vector3(0, 1.35, 0)
-	var ray_dist := origin.distance_to(eye_pos) + REACH_DISTANCE
+	var ray_dist := origin.distance_to(eye_pos) + REACH_DISTANCE + 4.0
 	if _world_node.has_method("raycast_voxel"):
 		var hit: Dictionary = _world_node.raycast_voxel(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, ray_dist)
 		if hit.get("hit", false):
@@ -527,6 +654,9 @@ func _get_target_voxel() -> Dictionary:
 func _update_voxel_cursor() -> void:
 	if _voxel_cursor == null:
 		return
+	if _ui_blocking or _is_mouse_over_hud():
+		_voxel_cursor.visible = false
+		return
 	var hit := _get_target_voxel()
 	if hit.is_empty():
 		_voxel_cursor.visible = false
@@ -536,16 +666,17 @@ func _update_voxel_cursor() -> void:
 	_voxel_cursor.visible = true
 
 func _handle_left_click() -> void:
-	_attack_anim_timer = 0.28
-	_face_camera_forward()
 	if _world_node == null or not _world_node.has_method("send_command_json") or _camera == null:
 		return
-	var origin := _camera.global_position
-	var dir := -_camera.global_transform.basis.z.normalized()
+	var ray := _get_aim_ray()
+	if ray.is_empty():
+		return
+	var origin: Vector3 = ray["origin"]
+	var dir: Vector3 = ray["dir"]
 	var eye_pos := global_position + Vector3(0.0, 1.4, 0.0)
-	var max_reach := 4.5
-	var cam_max_dist := origin.distance_to(eye_pos) + max_reach
-	var entity_hit := _raycast_entity_hit(origin, dir, cam_max_dist, eye_pos, max_reach)
+	var max_reach := 5.5
+	var cam_max_dist := origin.distance_to(eye_pos) + max_reach + 3.0
+	var entity_hit := _raycast_entity_hit(origin, dir, cam_max_dist, eye_pos, max_reach, true)
 	var voxel_hit := _get_target_voxel()
 	var voxel_dist := INF
 	if not voxel_hit.is_empty():
@@ -553,6 +684,16 @@ func _handle_left_click() -> void:
 		voxel_dist = origin.distance_to(Vector3(float(vp.x) + 0.5, float(vp.y) + 0.5, float(vp.z) + 0.5))
 	if float(entity_hit["dist"]) < voxel_dist:
 		var target_pos: Vector3 = entity_hit["pos"]
+		_face_world_point(target_pos)
+		if str(entity_hit.get("category", "")) == "npc":
+			_world_node.send_command_json(JSON.stringify({
+				"type": "interact_entity",
+				"entity_id": int(entity_hit.get("id", -1))
+			}))
+			if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+				_audio_manager.play_sfx("interact_chime", -3.0)
+			return
+		_attack_anim_timer = 0.28
 		var attack_dir := (target_pos - eye_pos).normalized()
 		if attack_dir.length_squared() < 0.0001:
 			attack_dir = dir
@@ -565,16 +706,21 @@ func _handle_left_click() -> void:
 		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
 			_audio_manager.play_sfx_3d("combat_hit", target_pos)
 	else:
+		_attack_anim_timer = 0.28
 		_send_voxel_action(true)
 
-func _raycast_entity_hit(origin: Vector3, dir: Vector3, max_dist: float, eye_pos: Vector3, max_reach: float) -> Dictionary:
+func _raycast_entity_hit(origin: Vector3, dir: Vector3, max_dist: float, eye_pos: Vector3, max_reach: float, include_npcs: bool = false) -> Dictionary:
 	var best_t := INF
 	var best_pos := Vector3.ZERO
+	var best_id := -1
+	var best_cat := ""
 	for e in _latest_entities:
 		if typeof(e) != TYPE_DICTIONARY:
 			continue
 		var cat := str(e.get("category", ""))
-		if cat == "player" or cat == "companion" or cat == "npc":
+		if cat == "player" or cat == "companion":
+			continue
+		if cat == "npc" and not include_npcs:
 			continue
 		var h := float(e.get("height", 1.6))
 		var w := float(e.get("width", 0.6))
@@ -586,28 +732,43 @@ func _raycast_entity_hit(origin: Vector3, dir: Vector3, max_dist: float, eye_pos
 		if t < 0.0 or t > max_dist:
 			continue
 		var closest := origin + dir * t
-		var radius: float = maxf(w * 0.6, 0.5)
+		var radius: float = maxf(w * 0.65, 0.55)
 		if closest.distance_to(center) <= radius and t < best_t:
 			best_t = t
 			best_pos = center
-	return {"dist": best_t, "pos": best_pos}
+			best_id = int(e.get("id", -1))
+			best_cat = cat
+	return {"dist": best_t, "pos": best_pos, "id": best_id, "category": best_cat}
 
 func _handle_interact() -> void:
 	if _world_node == null or not _world_node.has_method("send_command_json"):
 		return
 	var best_id := -1
-	var best_dist := 4.5
-	for e in _latest_entities:
-		if typeof(e) != TYPE_DICTIONARY:
-			continue
-		if str(e.get("category", "")) != "npc":
-			continue
-		var pos := Vector3(float(e.get("x", 0.0)), float(e.get("y", 0.0)), float(e.get("z", 0.0)))
-		var d := global_position.distance_to(pos)
-		if d <= best_dist:
-			best_dist = d
-			best_id = int(e.get("id", -1))
+	var best_pos := Vector3.ZERO
+	var ray := _get_aim_ray()
+	if not ray.is_empty():
+		var origin: Vector3 = ray["origin"]
+		var dir: Vector3 = ray["dir"]
+		var eye_pos := global_position + Vector3(0.0, 1.4, 0.0)
+		var aimed := _raycast_entity_hit(origin, dir, origin.distance_to(eye_pos) + REACH_DISTANCE + 3.0, eye_pos, REACH_DISTANCE, true)
+		if str(aimed.get("category", "")) == "npc" and int(aimed.get("id", -1)) >= 0:
+			best_id = int(aimed["id"])
+			best_pos = aimed["pos"]
+	if best_id < 0:
+		var best_dist := 4.5
+		for e in _latest_entities:
+			if typeof(e) != TYPE_DICTIONARY:
+				continue
+			if str(e.get("category", "")) != "npc":
+				continue
+			var pos := Vector3(float(e.get("x", 0.0)), float(e.get("y", 0.0)), float(e.get("z", 0.0)))
+			var d := global_position.distance_to(pos)
+			if d <= best_dist:
+				best_dist = d
+				best_id = int(e.get("id", -1))
+				best_pos = pos
 	if best_id >= 0:
+		_face_world_point(best_pos)
 		_world_node.send_command_json(JSON.stringify({
 			"type": "interact_entity",
 			"entity_id": best_id
@@ -620,18 +781,23 @@ func _send_voxel_action(is_dig: bool) -> void:
 		return
 	var hit := _get_target_voxel()
 	if hit.is_empty():
+		if is_dig:
+			_face_camera_forward()
 		return
 	if is_dig:
 		var p: Vector3i = hit["pos"]
+		var target_center := Vector3(float(p.x) + 0.5, float(p.y) + 0.5, float(p.z) + 0.5)
+		_face_world_point(target_center)
 		_world_node.send_command_json(JSON.stringify({"type": "break_block", "x": p.x, "y": p.y, "z": p.z}))
 		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
-			_audio_manager.play_sfx_3d("block_break", Vector3(p.x + 0.5, p.y + 0.5, p.z + 0.5))
+			_audio_manager.play_sfx_3d("block_break", target_center)
 	else:
 		var p: Vector3i = hit["place_pos"]
 		var item_key := hotbar_items[clamp(selected_hotbar_index, 0, hotbar_items.size() - 1)]
 		if item_key.is_empty():
 			return
-		_face_camera_forward()
+		var target_center := Vector3(float(p.x) + 0.5, float(p.y) + 0.5, float(p.z) + 0.5)
+		_face_world_point(target_center)
 		_world_node.send_command_json(JSON.stringify({"type": "place_block", "x": p.x, "y": p.y, "z": p.z, "item_key": item_key}))
 		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
-			_audio_manager.play_sfx_3d("block_place", Vector3(p.x + 0.5, p.y + 0.5, p.z + 0.5))
+			_audio_manager.play_sfx_3d("block_place", target_center)

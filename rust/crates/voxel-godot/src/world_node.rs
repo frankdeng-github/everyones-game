@@ -176,7 +176,14 @@ impl WorldBridgeCore {
             GameDataRegistry::load_with_packs(Path::new(data_dir), pack_dirs)
         }
         .map_err(|e| e.to_string())?;
-        self.init_with_registry(Arc::new(reg), data_dir, pack_dirs, seed, save_dir, preset_key)
+        self.init_with_registry(
+            Arc::new(reg),
+            data_dir,
+            pack_dirs,
+            seed,
+            save_dir,
+            preset_key,
+        )
     }
 
     fn init_with_registry(
@@ -238,16 +245,14 @@ impl WorldBridgeCore {
         self.scripting = runtime;
         self.containers_defs = loaded.containers;
 
-        let effective_preset = preset_key
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| {
-                let m = loaded.manifest.active_map.trim();
-                if m.is_empty() {
-                    None
-                } else {
-                    Some(m.to_string())
-                }
-            });
+        let effective_preset = preset_key.filter(|s| !s.trim().is_empty()).or_else(|| {
+            let m = loaded.manifest.active_map.trim();
+            if m.is_empty() {
+                None
+            } else {
+                Some(m.to_string())
+            }
+        });
 
         let arc_reg = Arc::new(loaded.registry);
         self.registry = Some(Arc::clone(&arc_reg));
@@ -265,7 +270,14 @@ impl WorldBridgeCore {
 
         self.base_pack_dir = base_opt;
         self.project_dir = Some(proj_path.clone());
-        self.init_with_registry(arc_reg, &data_dir, &[proj_path], 42, save_opt, effective_preset)
+        self.init_with_registry(
+            arc_reg,
+            &data_dir,
+            &[proj_path],
+            42,
+            save_opt,
+            effective_preset,
+        )
     }
 
     pub(crate) fn reload_project_hot(&mut self) -> Result<PackedStringArray, String> {

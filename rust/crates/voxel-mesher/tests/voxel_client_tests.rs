@@ -282,10 +282,16 @@ fn vertical_side_face_uvs_place_texture_top_at_higher_y() {
             let y = mesh.positions[i][1];
             let v = mesh.uvs[i][1];
             if (y - 9.0).abs() < 1e-5 {
-                assert!((v - 0.0).abs() < 1e-5, "top edge of side face must map to v=0.0, got {v}");
+                assert!(
+                    (v - 0.0).abs() < 1e-5,
+                    "top edge of side face must map to v=0.0, got {v}"
+                );
                 checked += 1;
             } else if (y - 8.0).abs() < 1e-5 {
-                assert!((v - 1.0).abs() < 1e-5, "bottom edge of side face must map to v=1.0, got {v}");
+                assert!(
+                    (v - 1.0).abs() < 1e-5,
+                    "bottom edge of side face must map to v=1.0, got {v}"
+                );
                 checked += 1;
             }
         }
