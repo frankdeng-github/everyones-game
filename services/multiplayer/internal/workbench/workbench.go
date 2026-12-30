@@ -142,7 +142,7 @@ func (s *Service) handleWorkbenchStatic(w http.ResponseWriter, r *http.Request) 
 	}
 	var contentType string
 	switch {
-	case name == "styles.css":
+	case strings.HasSuffix(name, ".css"):
 		contentType = "text/css; charset=utf-8"
 	case strings.HasSuffix(name, ".js"):
 		contentType = "application/javascript; charset=utf-8"

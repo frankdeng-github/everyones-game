@@ -12,9 +12,20 @@ var _send_btn: Button = null
 var _abort_btn: Button = null
 var _transcript: RichTextLabel = null
 var _status_label: Label = null
+var _card_count_label: Label = null
+var _open_board_btn: Button = null
+var _handoff_btn: Button = null
+var _activity_label: Label = null
+var _handoff_banner: HBoxContainer = null
+var _handoff_banner_label: Label = null
+var _handoff_now_btn: Button = null
+var _handoff_dismiss_btn: Button = null
 
 var _current_session_id: String = ""
 var _last_snapshot_id: String = ""
+var _recent_file_activity: Array = []
+var _handoff_recommended: bool = false
+var _card_count: int = -1
 
 
 func _ready() -> void:
@@ -24,9 +35,53 @@ func _ready() -> void:
 func _build_ui() -> void:
 	add_theme_constant_override("separation", 8)
 
+	var header_row := HBoxContainer.new()
+	header_row.add_theme_constant_override("separation", 6)
+	add_child(header_row)
+
 	var header := Label.new()
 	header.text = "AI Dock"
-	add_child(header)
+	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_row.add_child(header)
+
+	_card_count_label = Label.new()
+	_card_count_label.text = "评审卡: --"
+	header_row.add_child(_card_count_label)
+
+	_open_board_btn = Button.new()
+	_open_board_btn.text = "打开评审板"
+	_open_board_btn.pressed.connect(_on_open_board_pressed)
+	header_row.add_child(_open_board_btn)
+
+	_handoff_btn = Button.new()
+	_handoff_btn.text = "交接新会话"
+	_handoff_btn.pressed.connect(_on_handoff_pressed)
+	header_row.add_child(_handoff_btn)
+
+	_activity_label = Label.new()
+	_activity_label.text = "最近文件: --"
+	_activity_label.visible = false
+	add_child(_activity_label)
+
+	_handoff_banner = HBoxContainer.new()
+	_handoff_banner.add_theme_constant_override("separation", 6)
+	_handoff_banner.visible = false
+	add_child(_handoff_banner)
+
+	_handoff_banner_label = Label.new()
+	_handoff_banner_label.text = "建议交接至新会话以保持上下文精简"
+	_handoff_banner_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_handoff_banner.add_child(_handoff_banner_label)
+
+	_handoff_now_btn = Button.new()
+	_handoff_now_btn.text = "立即交接"
+	_handoff_now_btn.pressed.connect(_on_handoff_pressed)
+	_handoff_banner.add_child(_handoff_now_btn)
+
+	_handoff_dismiss_btn = Button.new()
+	_handoff_dismiss_btn.text = "忽略"
+	_handoff_dismiss_btn.pressed.connect(_on_handoff_dismiss_pressed)
+	_handoff_banner.add_child(_handoff_dismiss_btn)
 
 	_transcript = RichTextLabel.new()
 	_transcript.bbcode_enabled = false
@@ -68,6 +123,7 @@ func setup(ctx: StudioContextScript, api: StudioApiClientScript) -> void:
 			_api.sse_event_received.connect(apply_sse_event)
 		if not _api.sse_finished.is_connected(_on_sse_finished):
 			_api.sse_finished.connect(_on_sse_finished)
+	refresh_card_count()
 
 
 func ask_ai_for_sector(sector: String, target_id: String, context_summary: String) -> void:
@@ -85,6 +141,43 @@ func get_last_snapshot_id() -> String:
 	return _last_snapshot_id
 
 
+func get_recent_file_activity() -> Array:
+	return _recent_file_activity.duplicate()
+
+
+func is_handoff_recommended() -> bool:
+	return _handoff_recommended
+
+
+func get_web_cards_url() -> String:
+	var base := _api.base_url.trim_suffix("/") if _api != null else "http://127.0.0.1:18080"
+	var pid := _ctx.active_project_id.uri_encode() if _ctx != null and not _ctx.active_project_id.is_empty() else ""
+	if pid.is_empty():
+		return base + "/#cards"
+	return base + "/?project=" + pid + "#cards"
+
+
+func get_card_count() -> int:
+	return _card_count
+
+
+func refresh_card_count() -> void:
+	if _api == null or _ctx == null or _ctx.active_project_id.is_empty():
+		return
+	_api.list_workspace_cards(_ctx.active_project_id, func(ok: bool, _status: int, data: Variant) -> void:
+		if not ok:
+			return
+		var count := 0
+		if data is Array:
+			count = (data as Array).size()
+		elif data is Dictionary and (data as Dictionary).has("cards") and (data as Dictionary)["cards"] is Array:
+			count = ((data as Dictionary)["cards"] as Array).size()
+		_card_count = count
+		if _card_count_label != null:
+			_card_count_label.text = "评审卡: %d" % count
+	)
+
+
 func apply_sse_event(ev: Dictionary) -> void:
 	var kind := str(ev.get("type", ev.get("event", "")))
 	match kind:
@@ -98,7 +191,13 @@ func apply_sse_event(ev: Dictionary) -> void:
 		"thinking_delta":
 			_append_text(str(ev.get("delta", "")))
 		"text_delta":
-			_append_text(str(ev.get("delta", "")))
+			_append_text(str(ev.get("delta", ev.get("text", ""))))
+		"file_activity":
+			_handle_file_activity(ev)
+		"handoff_recommended":
+			_handoff_recommended = true
+			if _handoff_banner != null:
+				_handoff_banner.visible = true
 		"tool_start":
 			_append_text("\n[tool_start] " + str(ev.get("tool", ev.get("name", ""))) + "\n")
 		"tool_end":
@@ -121,6 +220,7 @@ func _on_send_pressed() -> void:
 		return
 	_append_text("\n> " + msg + "\n")
 	var payload := {
+		"prompt": msg,
 		"message": msg,
 		"session_id": _current_session_id,
 	}
@@ -146,6 +246,50 @@ func _on_sse_finished(ok: bool, error: String) -> void:
 func _append_text(text: String) -> void:
 	if _transcript != null and not text.is_empty():
 		_transcript.append_text(text)
+
+
+func _handle_file_activity(ev: Dictionary) -> void:
+	var path := str(ev.get("path", ev.get("file", "")))
+	var op := str(ev.get("op", ev.get("action", "R"))).to_upper()
+	var tag := "[W]" if op.begins_with("W") or op == "EDIT" or op == "CREATE" else "[R]"
+	if not path.is_empty():
+		_recent_file_activity.append({"tag": tag, "path": path})
+		if _recent_file_activity.size() > 5:
+			_recent_file_activity.pop_front()
+	if _activity_label != null:
+		var parts: PackedStringArray = []
+		for item in _recent_file_activity:
+			if item is Dictionary:
+				parts.append("%s %s" % [str(item.get("tag", "[R]")), str(item.get("path", ""))])
+		_activity_label.text = "最近文件: " + (", ".join(parts) if not parts.is_empty() else "--")
+		_activity_label.visible = not parts.is_empty()
+
+
+func _on_open_board_pressed() -> void:
+	OS.shell_open(get_web_cards_url())
+
+
+func _on_handoff_pressed() -> void:
+	if _api == null or _ctx == null or _ctx.active_project_id.is_empty():
+		return
+	_api.create_handoff(_ctx.active_project_id, _current_session_id, "fresh_chat", func(ok: bool, _status: int, data: Variant) -> void:
+		if ok and data is Dictionary:
+			var new_sid := str((data as Dictionary).get("session_id", (data as Dictionary).get("new_session_id", "")))
+			if not new_sid.is_empty():
+				_current_session_id = new_sid
+			_handoff_recommended = false
+			if _handoff_banner != null:
+				_handoff_banner.visible = false
+			_set_status("Handed off to: " + _current_session_id)
+		else:
+			_set_status("Handoff failed")
+	)
+
+
+func _on_handoff_dismiss_pressed() -> void:
+	_handoff_recommended = false
+	if _handoff_banner != null:
+		_handoff_banner.visible = false
 
 
 func _set_status(msg: String) -> void:

@@ -1,4 +1,4 @@
-import { el } from "./js/state.js";
+import { el, state, api } from "./js/state.js";
 import { initCatalog, loadCatalog } from "./js/catalog.js";
 import { initSprite } from "./js/sprite.js";
 import { initEntity3D, setEntity3DVisible } from "./js/entity3d.js";
@@ -6,6 +6,8 @@ import { initMap, renderMapPreset, refreshMapPreview } from "./js/map.js";
 import { initStructure, renderStructureEditor, refreshLobby } from "./js/structure.js";
 import { initAI, loadRuntimes, loadSessions } from "./js/ai.js";
 import { initArt, loadArtGaps } from "./js/art.js";
+import { initCards, loadWorkspaceCards, openWorkspaceCard } from "./js/cards.js";
+import { initActivity, loadFileActivity } from "./js/activity.js";
 
 function initTabs() {
   const tabs = Array.from(document.querySelectorAll('.studio-pane > .tablist > [role="tab"]'));
@@ -22,6 +24,9 @@ function initTabs() {
       }
       if (tab.id === "tab-art") {
         loadArtGaps();
+      }
+      if (tab.id === "tab-cards") {
+        loadWorkspaceCards(state.activeProjectId);
       }
       setEntity3DVisible(tab.id === "tab-entities");
     });
@@ -57,6 +62,70 @@ function initDialogLightDismiss() {
   });
 }
 
+async function loadProjects() {
+  const sel = el("select-active-project");
+  if (!sel) return;
+  try {
+    const data = await api("/api/v1/projects");
+    const list = Array.isArray(data?.projects) ? data.projects : [];
+    state.projects = list;
+    const seen = new Set();
+    const opts = [];
+    for (const p of list) {
+      const id = String(p?.id || p || "").trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const label = p?.name ? `${p.name} (${id})` : id;
+      opts.push({ id, label });
+    }
+    if (!seen.has("sample_project")) opts.unshift({ id: "sample_project", label: "sample_project" });
+    if (!seen.has("__repo__")) opts.push({ id: "__repo__", label: "__repo__ (全局仓库)" });
+    sel.innerHTML = opts
+      .map((o) => `<option value="${o.id}">${o.label}</option>`)
+      .join("");
+  } catch {
+    // Keep fallback options rendered in index.html
+  }
+  sel.value = state.activeProjectId || "sample_project";
+  sel.addEventListener("change", () => {
+    state.activeProjectId = sel.value || "sample_project";
+    loadWorkspaceCards(state.activeProjectId);
+    loadFileActivity(state.activeProjectId, state.sessionId);
+  });
+}
+
+async function applyDeepLink() {
+  const params = new URLSearchParams(window.location.search);
+  const project = params.get("project");
+  if (project) {
+    state.activeProjectId = project;
+    const sel = el("select-active-project");
+    if (sel) {
+      if (!Array.from(sel.options).some((o) => o.value === project)) {
+        const opt = document.createElement("option");
+        opt.value = project;
+        opt.textContent = project;
+        sel.appendChild(opt);
+      }
+      sel.value = project;
+    }
+  }
+  const tab = params.get("tab");
+  if (tab === "cards") {
+    el("tab-cards")?.click();
+  }
+  const cardParam = params.get("card");
+  if (cardParam) {
+    const slash = cardParam.lastIndexOf("/");
+    if (slash > 0) {
+      const stepPath = cardParam.slice(0, slash);
+      const cardId = cardParam.slice(slash + 1);
+      await loadWorkspaceCards(state.activeProjectId);
+      await openWorkspaceCard(stepPath, cardId);
+    }
+  }
+}
+
 initTabs();
 initDialogLightDismiss();
 initCatalog();
@@ -66,7 +135,11 @@ initMap();
 initStructure();
 initAI();
 initArt();
+initCards();
+initActivity();
 
+loadProjects().then(() => applyDeepLink());
 loadRuntimes().then(() => loadSessions(true));
 loadCatalog();
 refreshLobby();
+loadFileActivity(state.activeProjectId, state.sessionId);

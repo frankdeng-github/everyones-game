@@ -3,10 +3,12 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,6 +195,58 @@ func TestGatewayWorkbenchRoutesIntegration(t *testing.T) {
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s status = %d, want 200", p, resp.StatusCode)
+		}
+	}
+}
+
+func TestWebShellSmoke(t *testing.T) {
+	cfg := config.Config{
+		ListenAddr:    "127.0.0.1:0",
+		SigningSecret: []byte("test-signing-secret-32-bytes-ok!"),
+		NodeAuthToken: "node-secret-xyz",
+		HeartbeatTTL:  15 * time.Second,
+		SessionTTL:    time.Hour,
+		JoinTicketTTL: time.Minute,
+	}
+	store := registry.NewStore(nil)
+	tokens := auth.NewTokenService(cfg.SigningSecret, nil)
+	srv := NewServer(cfg, store, tokens, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatalf("GET /: %v", err)
+	}
+	bodyBytes, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200", resp.StatusCode)
+	}
+	html := string(bodyBytes)
+	for _, needle := range []string{`id="tab-cards"`, `id="select-active-project"`, `id="file-diff-dialog"`} {
+		if !strings.Contains(html, needle) {
+			t.Fatalf("GET / missing %s", needle)
+		}
+	}
+
+	assets := []string{
+		"/static/js/cards.js",
+		"/static/js/activity.js",
+		"/static/cards.css",
+		"/static/activity.css",
+	}
+	for _, asset := range assets {
+		r, err := http.Get(ts.URL + asset)
+		if err != nil {
+			t.Fatalf("GET %s: %v", asset, err)
+		}
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", asset, r.StatusCode)
 		}
 	}
 }

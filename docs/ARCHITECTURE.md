@@ -78,6 +78,15 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 
 ## 6. M4 Trigger Graph, Rhai Scripting & Dynamic Container HUD
 - **Graph & Rhai Editor (`godot/studio/graph_editor/graph_editor_panel.gd`)**: Docks in `main_window.tscn` (`CenterTabs`: `3D 视口` | `触发器与脚本`), providing native `GraphEdit`/`GraphNode` editing for `TriggerGraphDef` JSON, split `CodeEdit` for Rhai scripts, and live validation via `VoxelWorldBridge.validate_trigger_graph_json` / `validate_rhai_script`.
+
+---
+
+## 7. Wave 1–3 Studio AI Workbench, Workspace Cards & Handoff
+- **Wave 1–3 Skills (`.agents/skills/`)**: Production routing (`3d-production-routing`), character voxel & rig (`character-voxel-and-rig`), audio/UI/VFX/level/visual review workflows, `workspace-authoring` (ETag optimistic locking, candidate/accepted separation), and `feature-handoff`.
+- **Workspace Cards & Delivery Manifest (`<project>/workspace/`)**: File-backed review cards and delivery manifests stored under `<project>/workspace/` with candidate vs. accepted separation.
+- **Go Backend (`workspacecards`, Dual-Mode Diff & Fresh-Chat Handoff)**: Exposes `/api/v1/projects/{id}/workspace/cards`, `/api/v1/projects/{id}/ai/sessions/{session_id}/activity`, `/api/v1/projects/{id}/ai/sessions/{session_id}/handoff`, `/api/v1/projects/{id}/ai/chat/abort`, and `/api/v1/projects/export/templates`, plus dual-mode diff and Fresh-Chat Handoff.
+- **Web Review Board (`/#cards`)**: Browser-based review board for inspecting workspace cards, diffs, and delivery manifests.
+- **Godot Studio `AiDockPanel` Integration (`godot/studio/ai_dock/ai_dock_panel.gd` & `studio_api_client.gd`)**: Top utility bar with card count badge (`评审卡: --` via `list_workspace_cards`), `打开评审板` (`OS.shell_open(get_web_cards_url())`), `交接新会话` (`create_handoff`), `[R]/[W]` recent file activity bar (`file_activity` SSE), and hidden-by-default `handoff_recommended` banner (`立即交接` / `忽略`).
 - **Dynamic Runtime Container HUD (`godot/runtime/hud_and_menus.gd`)**: `RuntimeHudAndMenus.open_container_from_schema(container_json)` dynamically builds `cols × rows` container slots from `ContainerManager.snapshot_json` / `ContainerLayoutDef` and handles `world_bridge.ui_event` (`toast`, `open_container`) without any `res://studio/` imports.
 
 
