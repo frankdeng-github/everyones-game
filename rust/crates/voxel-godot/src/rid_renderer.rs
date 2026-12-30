@@ -6,20 +6,27 @@ use godot::prelude::*;
 use voxel_core::{DimChunkPos, DimensionId, CHUNK_SIZE_I32};
 use voxel_mesher::ChunkMeshData;
 
-use crate::mesh_upload::build_surface_arrays;
+use crate::mesh_upload::{build_surface_arrays, build_translucent_surface_arrays};
 
 struct ChunkRidEntry {
     mesh_rid: Rid,
     instance_rid: Rid,
     vertex_count: i32,
+    opaque_surface: Option<i32>,
+    translucent_surface: Option<i32>,
 }
 
 /// Manages chunk mesh/instance RIDs directly via `RenderingServer::singleton()`,
 /// avoiding per-chunk `MeshInstance3D` / `StaticBody3D` scene tree nodes.
+///
+/// Each chunk mesh has up to two surfaces: opaque/cutout terrain and translucent
+/// liquids. They use separate materials so water is always blended after every
+/// opaque face instead of in mesh index order.
 pub struct RidChunkRenderer {
     chunks: HashMap<DimChunkPos, ChunkRidEntry>,
     total_vertices: i32,
     material_rid: Option<Rid>,
+    water_material_rid: Option<Rid>,
 }
 
 impl Default for RidChunkRenderer {
@@ -34,30 +41,63 @@ impl RidChunkRenderer {
             chunks: HashMap::new(),
             total_vertices: 0,
             material_rid: None,
+            water_material_rid: None,
+        }
+    }
+
+    /// Water falls back to the terrain material until a dedicated one is set.
+    fn effective_water_material(&self) -> Option<Rid> {
+        self.water_material_rid.or(self.material_rid)
+    }
+
+    fn apply_entry_materials(&self, entry: &ChunkRidEntry) {
+        let mut rs = RenderingServer::singleton();
+        if let (Some(idx), Some(mat)) = (entry.opaque_surface, self.material_rid) {
+            rs.mesh_surface_set_material(entry.mesh_rid, idx, mat);
+        }
+        if let (Some(idx), Some(mat)) = (entry.translucent_surface, self.effective_water_material())
+        {
+            rs.mesh_surface_set_material(entry.mesh_rid, idx, mat);
         }
     }
 
     pub fn set_material(&mut self, material: Option<&Gd<ShaderMaterial>>) {
-        let mat_rid = material.map(|m| m.get_rid());
-        self.material_rid = mat_rid;
-        if let Some(rid) = mat_rid {
-            let mut rs = RenderingServer::singleton();
-            for entry in self.chunks.values() {
-                rs.instance_geometry_set_material_override(entry.instance_rid, rid);
-            }
+        self.material_rid = material.map(|m| m.get_rid());
+        for entry in self.chunks.values() {
+            self.apply_entry_materials(entry);
+        }
+    }
+
+    pub fn set_water_material(&mut self, material: Option<&Gd<ShaderMaterial>>) {
+        self.water_material_rid = material.map(|m| m.get_rid());
+        for entry in self.chunks.values() {
+            self.apply_entry_materials(entry);
         }
     }
 
     pub fn upload_chunk(&mut self, dpos: DimChunkPos, data: &ChunkMeshData, scenario: Option<Rid>) {
         self.remove_chunk(&dpos);
 
-        let Some(arrays) = build_surface_arrays(data) else {
+        let opaque = build_surface_arrays(data);
+        let translucent = build_translucent_surface_arrays(data);
+        if opaque.is_none() && translucent.is_none() {
             return;
-        };
+        }
 
         let mut rs = RenderingServer::singleton();
         let mesh_rid = rs.mesh_create();
-        rs.mesh_add_surface_from_arrays(mesh_rid, PrimitiveType::TRIANGLES, &arrays);
+        let mut next_surface = 0i32;
+        let mut opaque_surface = None;
+        let mut translucent_surface = None;
+        if let Some(arrays) = opaque {
+            rs.mesh_add_surface_from_arrays(mesh_rid, PrimitiveType::TRIANGLES, &arrays);
+            opaque_surface = Some(next_surface);
+            next_surface += 1;
+        }
+        if let Some(arrays) = translucent {
+            rs.mesh_add_surface_from_arrays(mesh_rid, PrimitiveType::TRIANGLES, &arrays);
+            translucent_surface = Some(next_surface);
+        }
 
         let instance_rid = rs.instance_create();
         rs.instance_set_base(instance_rid, mesh_rid);
@@ -72,20 +112,17 @@ impl RidChunkRenderer {
         );
         rs.instance_set_transform(instance_rid, Transform3D::new(Basis::IDENTITY, origin));
 
-        if let Some(mat_rid) = self.material_rid {
-            rs.instance_geometry_set_material_override(instance_rid, mat_rid);
-        }
-
         let vertex_count = data.positions.len() as i32;
+        let entry = ChunkRidEntry {
+            mesh_rid,
+            instance_rid,
+            vertex_count,
+            opaque_surface,
+            translucent_surface,
+        };
+        self.apply_entry_materials(&entry);
         self.total_vertices += vertex_count;
-        self.chunks.insert(
-            dpos,
-            ChunkRidEntry {
-                mesh_rid,
-                instance_rid,
-                vertex_count,
-            },
-        );
+        self.chunks.insert(dpos, entry);
     }
 
     pub fn remove_chunk(&mut self, dpos: &DimChunkPos) {
@@ -124,6 +161,13 @@ impl RidChunkRenderer {
 
     pub fn chunk_count(&self) -> i32 {
         self.chunks.len() as i32
+    }
+
+    pub fn translucent_chunk_count(&self) -> i32 {
+        self.chunks
+            .values()
+            .filter(|e| e.translucent_surface.is_some())
+            .count() as i32
     }
 
     pub fn total_vertices(&self) -> i32 {

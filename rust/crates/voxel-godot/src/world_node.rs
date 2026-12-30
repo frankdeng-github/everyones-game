@@ -26,6 +26,7 @@ pub(crate) struct WorldBridgeCore {
     pub(crate) accumulator: f64,
     pub(crate) upload_budget: usize,
     pub(crate) chunk_material: Option<Gd<ShaderMaterial>>,
+    pub(crate) water_material: Option<Gd<ShaderMaterial>>,
     pub(crate) renderer: RidChunkRenderer,
     pub(crate) edit_history: EditHistory,
     pub(crate) data_dir: Option<String>,
@@ -45,6 +46,7 @@ impl Default for WorldBridgeCore {
             accumulator: 0.0,
             upload_budget: DEFAULT_UPLOAD_BUDGET,
             chunk_material: None,
+            water_material: None,
             renderer: RidChunkRenderer::new(),
             edit_history: EditHistory::default(),
             data_dir: None,
@@ -666,6 +668,11 @@ impl WorldBridgeCore {
         self.chunk_material = Some(material);
     }
 
+    pub(crate) fn set_water_material(&mut self, material: Gd<ShaderMaterial>) {
+        self.renderer.set_water_material(Some(&material));
+        self.water_material = Some(material);
+    }
+
     pub(crate) fn set_upload_budget(&mut self, max_chunks: i32) {
         self.upload_budget = max_chunks.clamp(1, 16) as usize;
     }
@@ -1124,6 +1131,12 @@ macro_rules! define_world_bridge_class {
                 self.core.set_chunk_material(material);
             }
 
+            /// Translucent liquid (water) surfaces; falls back to the chunk material if unset.
+            #[func]
+            pub fn set_water_material(&mut self, material: Gd<ShaderMaterial>) {
+                self.core.set_water_material(material);
+            }
+
             #[func]
             pub fn step(&mut self, dt: f64) {
                 let scenario = scenario_from_node(&self.base());
@@ -1177,6 +1190,12 @@ macro_rules! define_world_bridge_class {
             #[func]
             pub fn get_total_vertices(&self) -> i32 {
                 self.core.renderer.total_vertices()
+            }
+
+            /// Number of uploaded chunks that carry a separate translucent (water) surface.
+            #[func]
+            pub fn get_translucent_chunk_count(&self) -> i32 {
+                self.core.renderer.translucent_chunk_count()
             }
 
             #[func]

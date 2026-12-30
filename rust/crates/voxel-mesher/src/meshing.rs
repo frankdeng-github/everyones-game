@@ -9,8 +9,21 @@ pub struct ChunkMeshData {
     pub uvs: Vec<[f32; 2]>,
     pub uv2s: Vec<[f32; 2]>,
     pub colors: Vec<[f32; 4]>,
+    /// Opaque / alpha-cutout faces (solid blocks, leaves).
     pub indices: Vec<u32>,
+    /// Translucent liquid faces (non-solid transparent blocks such as water).
+    /// Rendered as a separate surface so they sort after all opaque geometry.
+    pub translucent_indices: Vec<u32>,
     pub collision_triangles: Vec<[f32; 3]>,
+}
+
+/// Liquids (non-solid + transparent) are rendered in the translucent pass.
+#[inline]
+pub fn is_translucent_liquid(block_id: BlockId, registry: &GameDataRegistry) -> bool {
+    registry
+        .block(block_id)
+        .map(|b| !b.solid && b.transparent)
+        .unwrap_or(false)
 }
 
 /// Backward-compatible alias for `ARCHITECTURE.md`
@@ -36,6 +49,12 @@ impl<'a> ChunkNeighborhood<'a> {
 
     #[inline]
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> BlockId {
+        self.lookup(x, y, z).unwrap_or(0)
+    }
+
+    /// `None` when the chunk holding (x, y, z) is not loaded/provided.
+    #[inline]
+    pub fn lookup(&self, x: i32, y: i32, z: i32) -> Option<BlockId> {
         let dx = if x < 0 {
             -1
         } else if x >= CHUNK_SIZE_I32 {
@@ -59,15 +78,12 @@ impl<'a> ChunkNeighborhood<'a> {
         };
 
         let idx = ((dy + 1) * 3 + (dz + 1)) * 3 + (dx + 1);
-        match self.chunks[idx as usize] {
-            Some(c) => {
-                let lx = (x - dx * CHUNK_SIZE_I32) as usize;
-                let ly = (y - dy * CHUNK_SIZE_I32) as usize;
-                let lz = (z - dz * CHUNK_SIZE_I32) as usize;
-                c.get(lx, ly, lz)
-            }
-            None => 0,
-        }
+        self.chunks[idx as usize].map(|c| {
+            let lx = (x - dx * CHUNK_SIZE_I32) as usize;
+            let ly = (y - dy * CHUNK_SIZE_I32) as usize;
+            let lz = (z - dz * CHUNK_SIZE_I32) as usize;
+            c.get(lx, ly, lz)
+        })
     }
 }
 
@@ -183,18 +199,24 @@ fn build_slice_mask(
                 p[1] + face.normal[1],
                 p[2] + face.normal[2],
             ];
-            let neighbor_id = neighbors.get_block(np[0], np[1], np[2]);
+            let neighbor = neighbors.lookup(np[0], np[1], np[2]);
+            let neighbor_id = neighbor.unwrap_or(0);
 
-            let visible = if neighbor_id == 0 {
-                true
-            } else if neighbor_id == block_id {
-                false
-            } else {
-                registry
-                    .block(neighbor_id)
-                    .map(|b| b.transparent)
-                    .unwrap_or(false)
-            };
+            let visible =
+                if neighbor.is_none() && face.d != 1 && is_translucent_liquid(block_id, registry) {
+                    // Unknown horizontal neighbour (chunk not loaded yet): don't build a
+                    // water wall at the chunk border; it is remeshed once the neighbour loads.
+                    false
+                } else if neighbor_id == 0 {
+                    true
+                } else if neighbor_id == block_id {
+                    false
+                } else {
+                    registry
+                        .block(neighbor_id)
+                        .map(|b| b.transparent)
+                        .unwrap_or(false)
+                };
 
             if !visible {
                 mask[cell_idx] = None;
@@ -303,10 +325,15 @@ fn emit_quad(
         .block(cell.block_id)
         .map(|b| b.solid)
         .unwrap_or(false);
+    let translucent = is_translucent_liquid(cell.block_id, registry);
 
     for &ti in &tri_indices {
         let v_idx = base_idx + ti;
-        mesh.indices.push(v_idx);
+        if translucent {
+            mesh.translucent_indices.push(v_idx);
+        } else {
+            mesh.indices.push(v_idx);
+        }
         if is_solid {
             mesh.collision_triangles
                 .push(mesh.positions[v_idx as usize]);
@@ -317,7 +344,7 @@ fn emit_quad(
 /// Convert right-handed CCW triangle indices to CW front-face winding (e.g. Godot 4 ArrayMesh).
 pub fn to_cw_indices(ccw_indices: &[u32]) -> Vec<u32> {
     let mut out = Vec::with_capacity(ccw_indices.len());
-    for tri in ccw_indices.chunks_exact(3) {
+    for tri in ccw_indices.as_chunks::<3>().0 {
         out.push(tri[0]);
         out.push(tri[2]);
         out.push(tri[1]);

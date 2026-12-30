@@ -45,6 +45,174 @@ fn outward_ccw_normal_dot_product_positive_all_6_faces() {
 }
 
 #[test]
+fn water_faces_go_to_translucent_surface_after_opaque_seabed() {
+    // Regression: water and seabed shared one surface/material, so seabed side faces
+    // emitted after the water top face (+Z/-Z order) were drawn un-tinted over the water.
+    let reg = load_registry();
+    let sand = reg.block_id("sand").unwrap();
+    let water = reg.block_id("water").unwrap();
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    // 4x4 pool: stepped sand floor (y=4 everywhere, y=5 on half), water filling up to y=6.
+    for x in 4..8 {
+        for z in 4..8 {
+            chunk.set(x, 4, z, sand);
+            if z < 6 {
+                chunk.set(x, 5, z, sand);
+            } else {
+                chunk.set(x, 5, z, water);
+            }
+            chunk.set(x, 6, z, water);
+        }
+    }
+
+    let neighbors = ChunkNeighborhood::new(&chunk);
+    let mesh = build_chunk_mesh(&chunk, &neighbors, &reg);
+    assert!(!mesh.indices.is_empty());
+    assert!(!mesh.translucent_indices.is_empty());
+    assert_eq!(mesh.translucent_indices.len() % 3, 0);
+
+    // Every translucent vertex must lie on a water cell boundary; every opaque one on sand.
+    let opaque: std::collections::HashSet<u32> = mesh.indices.iter().copied().collect();
+    let translucent: std::collections::HashSet<u32> =
+        mesh.translucent_indices.iter().copied().collect();
+    assert!(opaque.is_disjoint(&translucent));
+
+    // The water top face sits at y=7; no opaque face may reach that height.
+    let max_opaque_y = mesh
+        .indices
+        .iter()
+        .map(|&i| mesh.positions[i as usize][1])
+        .fold(f32::MIN, f32::max);
+    let max_water_y = mesh
+        .translucent_indices
+        .iter()
+        .map(|&i| mesh.positions[i as usize][1])
+        .fold(f32::MIN, f32::max);
+    assert!(max_opaque_y <= 6.0, "opaque max y {max_opaque_y}");
+    assert!(
+        (max_water_y - 7.0).abs() < 1e-5,
+        "water max y {max_water_y}"
+    );
+    // Water is non-solid: it must never contribute collision triangles above the sand.
+    assert!(mesh.collision_triangles.iter().all(|p| p[1] <= 6.0));
+    assert!(voxel_mesher::is_translucent_liquid(water, &reg));
+    assert!(!voxel_mesher::is_translucent_liquid(sand, &reg));
+}
+
+#[test]
+fn water_does_not_build_walls_at_unloaded_or_water_chunk_borders() {
+    // Regression: water side faces were emitted against not-yet-loaded neighbour chunks
+    // (treated as air), showing as a translucent "water wall" while swimming.
+    let reg = load_registry();
+    let water = reg.block_id("water").unwrap();
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let mut east = ChunkData::new(ChunkPos::new(1, 0, 0));
+    for x in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
+            for y in 0..8 {
+                chunk.set(x, y, z, water);
+                east.set(x, y, z, water);
+            }
+        }
+    }
+
+    let face_count = |mesh: &voxel_mesher::ChunkMeshData, normal: [f32; 3]| {
+        mesh.translucent_indices
+            .chunks(6)
+            .filter(|q| mesh.normals[q[0] as usize] == normal)
+            .count()
+    };
+
+    // No neighbours at all: only the top surface (and bottom against missing below is allowed).
+    let alone = build_chunk_mesh(&chunk, &ChunkNeighborhood::new(&chunk), &reg);
+    for n in [
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+    ] {
+        assert_eq!(
+            face_count(&alone, n),
+            0,
+            "unexpected water wall facing {n:?}"
+        );
+    }
+    assert!(
+        face_count(&alone, [0.0, 1.0, 0.0]) > 0,
+        "water surface must remain"
+    );
+
+    // Loaded water neighbour: still no faces on the shared border.
+    let mut with_east = ChunkNeighborhood::new(&chunk);
+    with_east.set_neighbor(1, 0, 0, &east);
+    let joined = build_chunk_mesh(&chunk, &with_east, &reg);
+    assert_eq!(face_count(&joined, [1.0, 0.0, 0.0]), 0);
+}
+
+#[test]
+fn client_world_remeshes_existing_chunk_when_neighbor_loads() {
+    let reg = Arc::new(load_registry());
+    let stone = reg.block_id("stone").unwrap();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut cw = ClientWorld::new(Arc::clone(&reg), Box::new(client_tx));
+
+    let dim = DimensionId::overworld();
+    let a = DimChunkPos::new(dim.clone(), ChunkPos::new(0, 0, 0));
+    let b = DimChunkPos::new(dim, ChunkPos::new(1, 0, 0));
+    let mut ca = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let mut cb = ChunkData::new(ChunkPos::new(1, 0, 0));
+    for y in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
+            ca.set(15, y, z, stone);
+            cb.set(0, y, z, stone);
+        }
+    }
+
+    let wait_mesh_for = |cw: &mut ClientWorld, pos: &DimChunkPos| {
+        for _ in 0..400 {
+            cw.poll();
+            if let Some((_, m)) = cw
+                .drain_ready_meshes(16)
+                .into_iter()
+                .rev()
+                .find(|(p, _)| p == pos)
+            {
+                return Some(m);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    };
+    let east_faces = |m: &voxel_mesher::ChunkMeshData| {
+        m.indices
+            .chunks(6)
+            .filter(|q| m.normals[q[0] as usize] == [1.0, 0.0, 0.0])
+            .count()
+    };
+
+    server_tx.send(ServerPacket::ChunkLoaded {
+        pos: a.clone(),
+        chunk: Arc::new(ca),
+    });
+    let first = wait_mesh_for(&mut cw, &a).expect("initial mesh for chunk A");
+    assert!(
+        east_faces(&first) > 0,
+        "A's border faces exist before B loads"
+    );
+
+    server_tx.send(ServerPacket::ChunkLoaded {
+        pos: b,
+        chunk: Arc::new(cb),
+    });
+    let rebuilt = wait_mesh_for(&mut cw, &a).expect("chunk A must be remeshed after B loads");
+    assert_eq!(
+        east_faces(&rebuilt),
+        0,
+        "border faces culled once neighbour is known"
+    );
+}
+
+#[test]
 fn greedy_meshing_vertex_reduction_ge_50_percent() {
     let reg = load_registry();
     let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
