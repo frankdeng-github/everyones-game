@@ -77,6 +77,23 @@ NEW_WORKSPACE_MCP_TOOLS: tuple[str, ...] = (
     "workspace_verify_delivery",
 )
 
+ENGINE_ONLY_MCP_TOOLS: tuple[str, ...] = (
+    "godot_add_node",
+    "godot_update_node_properties",
+    "godot_delete_node",
+    "godot_save_scene",
+    "godot_reimport_assets",
+    "eg_run_verify",
+)
+
+PROJECT_SAFE_GODOT_TOOLS: tuple[str, ...] = (
+    "godot_get_status",
+    "godot_get_scene_tree",
+    "godot_get_runtime_errors",
+    "godot_capture_screenshot",
+    "godot_reload_project",
+)
+
 
 class CardItem(TypedDict, total=False):
     id: str

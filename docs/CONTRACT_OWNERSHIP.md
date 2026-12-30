@@ -158,3 +158,15 @@
   - `services/multiplayer/internal/gateway/web/js/activity.js`, `services/multiplayer/internal/gateway/web/activity.css`, `services/multiplayer/internal/gateway/web/js/ai.js`
 - **`w3-godot` (`feat/w3-godot`)**:
   - `godot/studio/studio_api_client.gd`, `godot/studio/ai_dock/ai_dock_panel.gd`, `godot/scripts/verify_studio_headless.gd`, `docs/ARCHITECTURE.md`, `docs/FEATURE_MAP.md`
+
+## Project Sandbox & Skill Routing Ownership
+- **Frozen Phase 0 Contracts (Read-Only in Phase 1)**:
+  - `services/multiplayer/internal/config/config.go`
+  - `services/multiplayer/internal/workbenchai/contracts.go`
+  - `tools/assets/wave1_workspace_contracts.py`
+  - `docs/CONTRACT_OWNERSHIP.md`
+- **Phase 1 Parallel Workers**:
+  - `go-ai-sandbox` (`feat/sandbox-go-ai`): `services/multiplayer/internal/workbenchai/{ai.go,ai_test.go,project_ai.go,project_ai_test.go,skills.go,skills_test.go}`
+  - `go-gateway-web` (`feat/sandbox-go-web`): `services/multiplayer/internal/gateway/{server.go,workbench_test.go}`, `services/multiplayer/internal/workbench/{workbench.go,workbench_3d.go,workbench_test.go}`, `services/multiplayer/internal/gateway/web/{index.html,app.js,styles.css,js/{state.js,ai.js,catalog.js,entity3d.js,map.js,structure.js,art.js,sprite.js}}`, `scripts/launcher.py`, `tests/test_launcher.py`
+  - `mcp-and-skills` (`feat/sandbox-mcp-skills`): `tools/mcp/everyones_game_mcp.py`, `tests/{test_project_mcp_sandbox.py,test_mcp_server.py,test_skills_sync.py}`, `.agents/skills/*/SKILL.md`, `.claude/skills/*/SKILL.md`, `scripts/sync_skills.py`
+  - `godot-studio-fix` (`feat/sandbox-godot-studio`): `godot/studio/{ai_dock/ai_dock_panel.gd,studio_api_client.gd}`, `godot/scripts/verify_studio_headless.gd`

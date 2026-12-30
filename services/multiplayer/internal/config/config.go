@@ -11,27 +11,30 @@ import (
 )
 
 type Config struct {
-	ListenAddr    string
-	SigningSecret []byte
-	NodeAuthToken string
-	WorkbenchRoot string
-	StateDir      string
-	HeartbeatTTL  time.Duration
-	SweepInterval time.Duration
-	SessionTTL    time.Duration
-	JoinTicketTTL time.Duration
+	ListenAddr     string
+	SigningSecret  []byte
+	NodeAuthToken  string
+	WorkbenchRoot  string
+	StateDir       string
+	EnableRepoMode bool
+	HeartbeatTTL   time.Duration
+	SweepInterval  time.Duration
+	SessionTTL     time.Duration
+	JoinTicketTTL  time.Duration
 }
 
 func LoadFromEnv() (Config, error) {
+	rawRepoMode := strings.ToLower(strings.TrimSpace(os.Getenv("EG_ENABLE_REPO_MODE")))
 	cfg := Config{
-		ListenAddr:    envOrDefault("EG_MP_ADDR", "127.0.0.1:18080"),
-		NodeAuthToken: os.Getenv("EG_MP_NODE_TOKEN"),
-		WorkbenchRoot: strings.TrimSpace(os.Getenv("EG_WORKBENCH_ROOT")),
-		StateDir:      resolveStateDir(),
-		HeartbeatTTL:  15 * time.Second,
-		SweepInterval: 5 * time.Second,
-		SessionTTL:    24 * time.Hour,
-		JoinTicketTTL: 60 * time.Second,
+		ListenAddr:     envOrDefault("EG_MP_ADDR", "127.0.0.1:18080"),
+		NodeAuthToken:  os.Getenv("EG_MP_NODE_TOKEN"),
+		WorkbenchRoot:  strings.TrimSpace(os.Getenv("EG_WORKBENCH_ROOT")),
+		StateDir:       resolveStateDir(),
+		EnableRepoMode: rawRepoMode == "1" || rawRepoMode == "true",
+		HeartbeatTTL:   15 * time.Second,
+		SweepInterval:  5 * time.Second,
+		SessionTTL:     24 * time.Hour,
+		JoinTicketTTL:  60 * time.Second,
 	}
 
 	if rawTTL := os.Getenv("EG_MP_HEARTBEAT_TTL"); rawTTL != "" {

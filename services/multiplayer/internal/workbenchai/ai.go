@@ -79,15 +79,16 @@ type aiSession struct {
 }
 
 type Service struct {
-	requireLocal func(http.ResponseWriter, *http.Request, bool) bool
-	rootDir      func() string
-	stateDir    string
-	mu          sync.Mutex
-	sessions    map[string]*aiSession
-	cancels     map[string]context.CancelFunc
-	runtimeMu   sync.Mutex
-	cachedRT    []aiRuntimeInfo
-	cachedDefRT string
+	requireLocal    func(http.ResponseWriter, *http.Request, bool) bool
+	rootDir         func() string
+	stateDir        string
+	repoModeEnabled bool
+	mu              sync.Mutex
+	sessions        map[string]*aiSession
+	cancels         map[string]context.CancelFunc
+	runtimeMu       sync.Mutex
+	cachedRT        []aiRuntimeInfo
+	cachedDefRT     string
 }
 
 func NewService(stateDir string) *Service {
