@@ -19,3 +19,7 @@ b725a1b5a012324a8823714c35bfe39e66cd4365:tests/test_media_router.py:generic-api-
 # 2) graphify-out/cache/stat-index.json:1 SHA-256 content hashes for token.go / host_api.rs
 3aafeaba025e3407a364ba6fbb8a2bc3db1e2b3d:graphify-out/cache/stat-index.json:generic-api-key:1
 1e0b2ea0c77750af7467767cb8e51ec73948d2f2:graphify-out/cache/stat-index.json:generic-api-key:1
+
+# 3) tests/test_project_gaps_and_brief.py:78 synthetic secret-prefix test dummy in pre-fix Octopus parent / jj commit (already replaced with "sample " + "sk-" + "0" * 12 in main)
+cf67abb7329b779eb6b2e0ccb658c82c5a7418a9:tests/test_project_gaps_and_brief.py:generic-api-key:78
+7219569f33e9f71e3092ac7f8cb24e7d6d2dc087:tests/test_project_gaps_and_brief.py:generic-api-key:78
