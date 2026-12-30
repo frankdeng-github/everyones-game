@@ -624,9 +624,14 @@ func (s *Service) handleAudioGenerate(w http.ResponseWriter, r *http.Request) {
 		FallbackProcedural bool     `json:"fallback_procedural"`
 		MirliURL           string   `json:"mirli_url"`
 		Model              string   `json:"model"`
+		Variation          int64    `json:"variation"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if req.Variation < 0 || req.Variation > 2147483647 {
+		writeError(w, http.StatusBadRequest, "invalid_variation", "variation must be between 0 and 2147483647")
 		return
 	}
 	assetID := strings.TrimSpace(req.AssetID)
@@ -721,6 +726,9 @@ func (s *Service) handleAudioGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	if model := strings.TrimSpace(req.Model); model != "" {
 		args = append(args, "--model", model)
+	}
+	if req.Variation > 0 {
+		args = append(args, "--variation", fmt.Sprintf("%d", req.Variation))
 	}
 	s.runAudioBridge(w, r, 90*time.Second, args...)
 }

@@ -7,6 +7,13 @@ let soundGroups = [];
 let audioFilter = "all";
 let audioBusy = false;
 let previewAudio = null;
+let mirliOnline = false;
+
+function randomVariationSeed() {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return (buf[0] % 2147483646) + 1;
+}
 
 const CATEGORY_LABELS = {
   sfx: "动作音效",
@@ -50,8 +57,9 @@ function renderAudioStatus(data) {
   const bFfmpeg = el("audio-badge-ffmpeg");
   const bSummary = el("audio-badge-summary");
 
+  mirliOnline = Boolean(data?.mirli?.reachable);
   if (bMirli) {
-    const ok = Boolean(data?.mirli?.reachable);
+    const ok = mirliOnline;
     bMirli.textContent = ok
       ? `Mirli AI (${data.mirli.url || "本地"}) · 在线`
       : "Mirli AI · 离线（可用程序化合成 / 自动回退）";
@@ -156,6 +164,15 @@ function renderAudioCues() {
       card.appendChild(boundRow);
     }
 
+    if (item.source === "procedural_sfx" || !item.exists) {
+      const hint = document.createElement("p");
+      hint.className = "audio-procedural-hint muted";
+      hint.textContent = mirliOnline
+        ? "当前文件来自程序化合成。Mirli AI 已在线：把「方式」选为「AI + 程序化」或「纯 Mirli AI」即可按提示词生成。"
+        : "Mirli AI 未连接，将使用程序化合成：它不读取提示词，每次「重新生成」会随机出一个新的音高 / 明暗 / 衰减变体。";
+      card.appendChild(hint);
+    }
+
     if (item.exists && item.audio_url) {
       const playerRow = document.createElement("div");
       playerRow.className = "audio-player-row";
@@ -228,6 +245,7 @@ function renderAudioCues() {
         duration: Number.isFinite(durVal) && durVal > 0 ? durVal : item.duration || 0.4,
         prompt: promptInput.value.trim(),
         provider: chosenProvider,
+        variation: item.exists ? randomVariationSeed() : 0,
         button: genBtn,
       });
     });
@@ -514,7 +532,7 @@ export async function loadAudioCatalog() {
   }
 }
 
-async function generateSingleCue({ asset_id, title, category, loop, duration, prompt, provider, button }) {
+async function generateSingleCue({ asset_id, title, category, loop, duration, prompt, provider, variation = 0, button }) {
   if (audioBusy) {
     showToast("正在执行上一项音效任务，请稍候...");
     return;
@@ -540,6 +558,7 @@ async function generateSingleCue({ asset_id, title, category, loop, duration, pr
         provider: provider || "auto",
         fallback_procedural: getFallbackProcedural(),
         mirli_url: getMirliUrl(),
+        variation,
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -548,7 +567,8 @@ async function generateSingleCue({ asset_id, title, category, loop, duration, pr
       return;
     }
     const srcLabel = SOURCE_LABELS[data.source] || data.source || "已完成";
-    showToast(`已生成音效 ${asset_id}（${srcLabel}）`);
+    const variantNote = data.source === "procedural_sfx" && variation > 0 ? `，新变体 #${String(variation).slice(-4)}` : "";
+    showToast(`已生成音效 ${asset_id}（${srcLabel}${variantNote}），点击播放即可试听`);
     await loadAudioCatalog();
   } catch (err) {
     showToast(`生成请求异常：${err.message}`);
