@@ -159,7 +159,20 @@ def materialize_game_data(
                 exclude_suffixes=EXCLUDED_ASSET_SUFFIXES,
             )
 
-    _overlay_copy(project_dir, dest_dir, exclude_names=EXCLUDED_PROJECT_DIRS)
+    _overlay_copy(
+        project_dir,
+        dest_dir,
+        exclude_names=EXCLUDED_PROJECT_DIRS | {"assets"},
+        exclude_suffixes=EXCLUDED_ASSET_SUFFIXES,
+    )
+    proj_assets = project_dir / "assets"
+    if proj_assets.exists():
+        _overlay_copy(
+            proj_assets,
+            dest_dir / "assets",
+            exclude_names=EXCLUDED_ASSET_DIRS,
+            exclude_suffixes=EXCLUDED_ASSET_SUFFIXES,
+        )
     return dest_dir
 
 

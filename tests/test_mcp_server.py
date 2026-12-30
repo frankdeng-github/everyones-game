@@ -320,3 +320,10 @@ def test_cc0_search_assets_schema_and_rigged_dispatch() -> None:
     assert "--asset-type" in cmd
     assert cmd[cmd.index("--asset-type") + 1] == "character"
     assert "--rigged-only" in cmd
+
+
+def test_cc0_import_asset_schema_includes_rigged_sources() -> None:
+    specs = {spec["name"]: spec for spec in mcp.TOOL_SPECS}
+    src_enum = specs["cc0_import_asset"]["inputSchema"]["properties"]["source"]["enum"]
+    assert "rigged_catalog" in src_enum
+    assert "quaternius" in src_enum
