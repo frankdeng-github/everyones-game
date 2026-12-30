@@ -419,3 +419,112 @@ func TestWorkspaceCardsConcurrentMutations(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+
+func TestValidateChecklistAndBriefFields(t *testing.T) {
+	doc := &CardDocument{
+		Format:   CardFormat,
+		Version:  CardVersion,
+		Template: "checklist",
+		Title:    "Slice Checklist",
+		BriefRef: "workspace/context/brief.md",
+		Items: []CardItem{
+			{
+				ID:          "c1",
+				Title:       "Core loop",
+				BriefItemID: "F1",
+				Verdict:     "pass",
+				Evidence:    "media/proof.png",
+			},
+		},
+	}
+	if err := ValidateCardDocument(doc, ""); err != nil {
+		t.Fatalf("expected valid checklist doc, got: %v", err)
+	}
+
+	badBrief := *doc
+	badBrief.BriefRef = "../secret.md"
+	if err := ValidateCardDocument(&badBrief, ""); err == nil {
+		t.Fatalf("expected traversal brief_ref to fail")
+	}
+
+	badVerdict := *doc
+	badVerdict.Items = []CardItem{{ID: "c1", Title: "Core loop", Verdict: "unknown"}}
+	if err := ValidateCardDocument(&badVerdict, ""); err == nil {
+		t.Fatalf("expected invalid verdict to fail")
+	}
+
+	badEvidence := *doc
+	badEvidence.Items = []CardItem{{ID: "c1", Title: "Core loop", Verdict: "pass", Evidence: "../../etc/passwd"}}
+	if err := ValidateCardDocument(&badEvidence, ""); err == nil {
+		t.Fatalf("expected traversal evidence to fail")
+	}
+}
+
+func TestScanProjectGapsAndEndpoint(t *testing.T) {
+	projDir := t.TempDir()
+	srv, _ := newTestServer(t, projDir)
+
+	// 1. concept stage (no brief.md)
+	resp, err := http.Get(srv.URL + "/api/v1/projects/p1/workspace/gaps")
+	if err != nil {
+		t.Fatalf("GET gaps: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var gaps ProjectGapsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&gaps); err != nil {
+		t.Fatalf("decode gaps: %v", err)
+	}
+	if gaps.Stage != "concept" || gaps.HasBrief {
+		t.Fatalf("expected concept stage without brief, got %+v", gaps)
+	}
+
+	// 2. brief_ready stage
+	ctxDir := filepath.Join(projDir, "workspace", "context")
+	_ = os.MkdirAll(ctxDir, 0o755)
+	_ = os.WriteFile(filepath.Join(ctxDir, "brief.md"), []byte("# Brief\n## Keep\n- Cozy\n## Avoid\n- Gore\n- F1: Jump\n"), 0o644)
+	gaps = ScanProjectGaps("p1", projDir)
+	if gaps.Stage != "brief_ready" || !gaps.HasBrief || !gaps.HasKeepAvoid || gaps.BriefItemCount != 1 {
+		t.Fatalf("expected brief_ready stage, got %+v", gaps)
+	}
+
+	// 3. vertical_slice stage (checklist with broken item)
+	stepDir := filepath.Join(projDir, "workspace", "slice-1")
+	_ = os.MkdirAll(stepDir, 0o755)
+	card := CardDocument{
+		Format:   CardFormat,
+		Version:  CardVersion,
+		Template: "checklist",
+		Title:    "Slice 1",
+		Items: []CardItem{
+			{ID: "i1", Title: "Jump", Verdict: "broken"},
+		},
+	}
+	raw, _ := json.Marshal(card)
+	_ = os.WriteFile(filepath.Join(stepDir, "check.card.json"), raw, 0o644)
+	gaps = ScanProjectGaps("p1", projDir)
+	if gaps.Stage != "vertical_slice" || gaps.ChecklistSummary["broken"] != 1 {
+		t.Fatalf("expected vertical_slice stage with 1 broken, got %+v", gaps)
+	}
+
+	// 4. playtest_pending stage (all pass, HumanPlaytested=false)
+	card.Items[0].Verdict = "pass"
+	raw, _ = json.Marshal(card)
+	_ = os.WriteFile(filepath.Join(stepDir, "check.card.json"), raw, 0o644)
+	gaps = ScanProjectGaps("p1", projDir)
+	if gaps.Stage != "playtest_pending" || gaps.HumanPlaytested {
+		t.Fatalf("expected playtest_pending stage, got %+v", gaps)
+	}
+
+	// 5. ready_for_export stage (HumanPlaytested=true)
+	card.HumanPlaytested = true
+	raw, _ = json.Marshal(card)
+	_ = os.WriteFile(filepath.Join(stepDir, "check.card.json"), raw, 0o644)
+	gaps = ScanProjectGaps("p1", projDir)
+	if gaps.Stage != "ready_for_export" || !gaps.HumanPlaytested {
+		t.Fatalf("expected ready_for_export stage, got %+v", gaps)
+	}
+}

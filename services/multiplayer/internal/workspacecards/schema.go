@@ -80,6 +80,14 @@ func ValidateCardDocument(doc *CardDocument, stepDir string) error {
 	if len(doc.Summary) > MaxSummaryLen {
 		return fmt.Errorf("card summary exceeds %d chars", MaxSummaryLen)
 	}
+	if doc.BriefRef != "" {
+		if len(doc.BriefRef) > MaxTitleLen {
+			return fmt.Errorf("card brief_ref exceeds %d chars", MaxTitleLen)
+		}
+		if err := ValidateRelativeMediaPath(doc.BriefRef); err != nil {
+			return fmt.Errorf("invalid brief_ref path: %w", err)
+		}
+	}
 	if len(doc.Items) > MaxCardItems {
 		return fmt.Errorf("card items count %d exceeds %d", len(doc.Items), MaxCardItems)
 	}
@@ -107,6 +115,20 @@ func ValidateCardItem(item *CardItem, stepDir string) error {
 	}
 	if item.Status != "" && !slices.Contains(CardItemStatuses, item.Status) {
 		return fmt.Errorf("invalid item status %q", item.Status)
+	}
+	if item.Verdict != "" && !slices.Contains(ChecklistVerdicts, item.Verdict) {
+		return fmt.Errorf("invalid item verdict %q", item.Verdict)
+	}
+	if len(item.BriefItemID) > MaxTitleLen {
+		return fmt.Errorf("brief_item_id exceeds %d chars", MaxTitleLen)
+	}
+	if item.Evidence != "" {
+		if len(item.Evidence) > MaxTitleLen {
+			return fmt.Errorf("evidence exceeds %d chars", MaxTitleLen)
+		}
+		if err := ValidateRelativeMediaPath(item.Evidence); err != nil {
+			return fmt.Errorf("invalid evidence path: %w", err)
+		}
 	}
 	if item.URL != "" {
 		if err := ValidateURL(item.URL); err != nil {

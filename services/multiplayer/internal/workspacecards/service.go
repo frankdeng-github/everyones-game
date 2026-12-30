@@ -48,6 +48,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/projects/{id}/workspace/cards/{step_path}/delivery/verify", s.handleDeliveryVerify)
 	mux.HandleFunc("GET /api/v1/projects/{id}/workspace/context/{name}", s.handleGetContext)
 	mux.HandleFunc("PUT /api/v1/projects/{id}/workspace/context/{name}", s.handlePutContext)
+	mux.HandleFunc("GET /api/v1/projects/{id}/workspace/gaps", s.handleGetGaps)
 }
 
 func (s *Service) requireProject(w http.ResponseWriter, r *http.Request, checkOrigin bool) (ProjectInfo, bool) {
