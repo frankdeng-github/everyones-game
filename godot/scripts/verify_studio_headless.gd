@@ -99,6 +99,7 @@ func _run_checks() -> void:
 	_assert(str(api_script.call("build_abort_path", "proj_1")) == "/api/v1/projects/proj_1/ai/chat/abort", "build_abort_path mismatch")
 	_assert(str(api_script.call("build_export_templates_path")) == "/api/v1/projects/export/templates", "build_export_templates_path mismatch")
 	_assert(str(api_script.call("build_workspace_cards_path", "proj_1")) == "/api/v1/projects/proj_1/workspace/cards", "build_workspace_cards_path mismatch")
+	_assert(str(api_script.call("build_workspace_gaps_path", "proj_1")) == "/api/v1/projects/proj_1/workspace/gaps", "build_workspace_gaps_path mismatch")
 	_assert(str(api_script.call("build_file_activity_path", "proj_1", "sess_1")) == "/api/v1/projects/proj_1/files/activity?session_id=sess_1", "build_file_activity_path mismatch")
 	_assert(str(api_script.call("build_handoff_path", "proj_1", "sess_1")) == "/api/v1/projects/proj_1/ai/sessions/sess_1/handoff", "build_handoff_path mismatch")
 
@@ -120,6 +121,9 @@ func _run_checks() -> void:
 	ai_dock.call("apply_sse_event", {"type": "handoff_recommended"})
 	_assert(bool(ai_dock.call("is_handoff_recommended")), "handoff_recommended should be true after event")
 	_assert(str(ai_dock.call("get_web_cards_url")).ends_with("#cards"), "get_web_cards_url should end with #cards")
+	ai_dock.call("apply_workspace_gaps", {"gaps": [{"id": "g1"}], "next_steps": [{"suggested_prompt": "Implement F1"}]})
+	_assert(int(ai_dock.call("get_gap_count")) == 1, "AiDockPanel gap_count mismatch")
+	_assert(str(ai_dock.call("get_top_suggested_prompt")) == "Implement F1", "AiDockPanel top_suggested_prompt mismatch")
 
 	# 6. GraphEditorPanel loads smelter_interact.json, adds action_emit_toast, connects, and round-trips
 	var graph_panel: Variant = main_win.get("graph_editor_panel")

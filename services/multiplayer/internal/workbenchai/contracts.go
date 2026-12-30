@@ -26,6 +26,8 @@ type SkillsHealthResponse struct {
 
 // DefaultSectorSkillMap maps workbench sectors to canonical skill names.
 var DefaultSectorSkillMap = map[string][]string{
+	"concept":     {"game-concept-and-brief", "workspace-authoring"},
+	"brief":       {"game-concept-and-brief", "workspace-authoring"},
 	"blocks":      {"workspace-authoring", "3d-production-routing"},
 	"items":       {"workspace-authoring", "3d-production-routing"},
 	"recipes":     {"workspace-authoring"},

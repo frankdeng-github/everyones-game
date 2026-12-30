@@ -1,0 +1,28 @@
+{
+  "schema": "eg-card/v1",
+  "id": "handover-smelter-hub",
+  "title": "Smelter Hub Handover Checklist",
+  "template": "checklist",
+  "status": "review",
+  "human_playtested": false,
+  "items": [
+    {
+      "id": "F1",
+      "label": "Surface copper ore block & starter pickaxe",
+      "verdict": "pass",
+      "evidence": "Verified in sample_project catalog and project_validate"
+    },
+    {
+      "id": "F2",
+      "label": "Placeable smelter hub container & smelting recipe",
+      "verdict": "pass",
+      "evidence": "Verified in sample_project recipes and containers"
+    },
+    {
+      "id": "F3",
+      "label": "Dusk trigger graph & warmth check script",
+      "verdict": "not_assessed",
+      "evidence": "Pending headless runtime E2E check"
+    }
+  ]
+}
