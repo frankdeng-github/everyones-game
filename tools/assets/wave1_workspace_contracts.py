@@ -62,6 +62,7 @@ CONTEXT_FILES: tuple[str, ...] = ("brief.md", "goals.md", "style.md", "preferenc
 
 SKILL_NAMES: tuple[str, ...] = (
     "3d-production-routing",
+    "art-prompt-direction",
     "character-voxel-and-rig",
     "game-audio-workflow",
     "game-concept-and-brief",

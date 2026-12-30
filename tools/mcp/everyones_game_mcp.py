@@ -713,6 +713,12 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "art_generate_via_gateway", "description": "Generate an art asset directly via CreateArt gateway in create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "prompt": {"type": "string"}}}},
     {"name": "art_media_doctor", "description": "Check 4-tier media router availability (CreateArt, Gemini API, OpenAI API, Codex/Agy CLI, procedural) without spending quota.", "inputSchema": {"type": "object", "properties": {"create_art_url": {"type": "string"}}}},
     {"name": "art_generate_routed", "description": "Generate an art asset via adaptive 4-tier media router in create_art_bridge.py (dry-run by default unless execute=true or route=procedural).", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "route": {"type": "string", "default": "auto"}, "execute": {"type": "boolean", "default": False}, "prompt": {"type": "string"}, "max_colors": {"type": "integer"}}, "required": ["asset_id"]}},
+    {"name": "art_list_style_chipsets", "description": "List built-in Art Style Chipsets for Layer 1 Style Bible.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "art_get_style_chipset", "description": "Load one Art Style Chipset markdown sheet on demand.", "inputSchema": {"type": "object", "properties": {"chipset_id": {"type": "string"}}, "required": ["chipset_id"]}},
+    {"name": "art_apply_style_chipset", "description": "Write workspace/context/style.md from a style chipset and optional overrides.", "inputSchema": {"type": "object", "properties": {"chipset_id": {"type": "string"}, "overrides": {"type": "object"}}, "required": ["chipset_id"]}},
+    {"name": "art_get_prompt_spec", "description": "Read active Style Bible, structured art_spec, and compiled prompt for an asset.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "kind": {"type": "string", "default": "entity_concept"}, "view_mode": {"type": "string"}}}},
+    {"name": "art_upsert_prompt_spec", "description": "Atomically save structured art_spec to workspace/context/art_specs.json and recompile prompt.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "spec": {"type": "object"}, "sync_entity": {"type": "boolean", "default": False}}, "required": ["asset_id", "spec"]}},
+    {"name": "art_compile_prompt", "description": "Dry-run compile a pipeline-aware art prompt without modifying disk.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "kind": {"type": "string", "default": "entity_concept"}, "view_mode": {"type": "string"}, "spec": {"type": "object"}}, "required": ["asset_id"]}},
     {"name": "entity_get_3d_status", "description": "Get 3D character studio status (Blender availability, 3D providers, and entity models/concepts).", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "entity_generate_3d_voxel", "description": "Generate a voxel/low-poly .glb 3D model for an entity via entity_3d_pipeline.py.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "style": {"type": "string"}, "prompt": {"type": "string"}, "blueprint_path": {"type": "string"}, "activate": {"type": "boolean", "default": True}, "no_inspect": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": False}}, "required": ["entity_key"]}},
     {"name": "entity_inspect_3d_model", "description": "Run deterministic structural defect audit and 4-view orthographic contact-sheet render on a 3D .glb model.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "glb_path": {"type": "string"}, "blueprint_path": {"type": "string"}, "max_tris": {"type": "integer", "default": 3000}, "no_symmetry": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": True}}}},
@@ -1139,6 +1145,59 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
         import project_gap_scanner
         return project_gap_scanner.scan_project_gaps(root)
+    if name in {
+        "art_list_style_chipsets",
+        "art_get_style_chipset",
+        "art_apply_style_chipset",
+        "art_get_prompt_spec",
+        "art_upsert_prompt_spec",
+        "art_compile_prompt",
+    }:
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
+        import prompt_compiler
+        target_root = PROJECT_ROOT or REPO_ROOT
+        if name == "art_list_style_chipsets":
+            return prompt_compiler.list_style_chipsets(REPO_ROOT)
+        if name == "art_get_style_chipset":
+            return prompt_compiler.get_style_chipset(str(args.get("chipset_id", "")), REPO_ROOT)
+        if name == "art_apply_style_chipset":
+            return prompt_compiler.apply_style_chipset(
+                target_root,
+                str(args.get("chipset_id", "")),
+                overrides=args.get("overrides") if isinstance(args.get("overrides"), dict) else None,
+                repo_root=REPO_ROOT,
+            )
+        if name == "art_get_prompt_spec":
+            aid = str(args.get("asset_id") or "").strip()
+            if aid:
+                return prompt_compiler.compile_prompt(
+                    target_root,
+                    aid,
+                    kind=str(args.get("kind") or "entity_concept"),
+                    view_mode=args.get("view_mode"),
+                    repo_root=REPO_ROOT,
+                )
+            return {
+                "ok": True,
+                "style_bible": prompt_compiler.load_style_bible(target_root, repo_root=REPO_ROOT),
+                "items": prompt_compiler.load_art_specs(target_root, repo_root=REPO_ROOT),
+            }
+        if name == "art_upsert_prompt_spec":
+            return prompt_compiler.upsert_art_spec(
+                target_root,
+                str(args.get("asset_id", "")),
+                args.get("spec") if isinstance(args.get("spec"), dict) else {},
+                sync_entity=bool(args.get("sync_entity", False)),
+                repo_root=REPO_ROOT,
+            )
+        return prompt_compiler.compile_prompt(
+            target_root,
+            str(args.get("asset_id", "")),
+            kind=str(args.get("kind") or "entity_concept"),
+            view_mode=args.get("view_mode"),
+            spec_override=args.get("spec") if isinstance(args.get("spec"), dict) else None,
+            repo_root=REPO_ROOT,
+        )
 
     return {"ok": False, "error": f"Unknown tool: {name}"}
 

@@ -130,9 +130,11 @@ async function loadProjects() {
     state.activeProjectId = "sample_project";
   }
   sel.value = state.activeProjectId || "sample_project";
+  hooks.renderSelectedEntity3D?.();
   sel.addEventListener("change", async () => {
     state.activeProjectId = sel.value || "sample_project";
     hooks.onActiveProjectChanged?.();
+    await hooks.renderSelectedEntity3D?.();
     await loadWorkspaceCards(state.activeProjectId);
     await loadFileActivity(state.activeProjectId, state.sessionId);
     await hooks.refreshProjectSessions();

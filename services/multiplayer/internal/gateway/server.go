@@ -79,6 +79,13 @@ func (s *Server) registerRoutes() {
 	wbSvc.RegisterRoutes(s.mux)
 	projectsSvc := projects.NewService(s.cfg.WorkbenchRoot, s.cfg.StateDir, s.logger)
 	projectsSvc.RegisterRoutes(s.mux)
+	wbSvc.SetProjectResolver(func(id string) (string, bool) {
+		rec, ok := projectsSvc.GetProject(id)
+		if !ok || rec == nil {
+			return "", false
+		}
+		return rec.Path, true
+	})
 	projAdapter := &projectProviderAdapter{svc: projectsSvc}
 	aiSvc.RegisterProjectRoutes(s.mux, projAdapter)
 	aiSvc.RegisterFileActivityRoutes(s.mux, projAdapter)

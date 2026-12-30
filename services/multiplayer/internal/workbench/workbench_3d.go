@@ -138,7 +138,8 @@ func (s *Service) handleEntityConceptEnqueue(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var req struct {
-		Prompt string `json:"prompt"`
+		Prompt   string `json:"prompt"`
+		ViewMode string `json:"view_mode"`
 	}
 	if r.Body != nil {
 		_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req)
@@ -146,6 +147,9 @@ func (s *Service) handleEntityConceptEnqueue(w http.ResponseWriter, r *http.Requ
 	args := []string{"enqueue", "--root", s.root, "--asset-ids", "concept_" + slug}
 	if strings.TrimSpace(req.Prompt) != "" {
 		args = append(args, "--prompt", strings.TrimSpace(req.Prompt))
+	}
+	if strings.TrimSpace(req.ViewMode) != "" {
+		args = append(args, "--view-mode", strings.TrimSpace(req.ViewMode))
 	}
 	s.runCreateArtBridge(w, r, args...)
 }
@@ -161,8 +165,9 @@ func (s *Service) handleEntityConceptGenerate(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req struct {
-		Prompt string `json:"prompt"`
-		Model  string `json:"model"`
+		Prompt   string `json:"prompt"`
+		Model    string `json:"model"`
+		ViewMode string `json:"view_mode"`
 	}
 	if r.Body != nil {
 		_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req)
@@ -173,6 +178,9 @@ func (s *Service) handleEntityConceptGenerate(w http.ResponseWriter, r *http.Req
 	}
 	if strings.TrimSpace(req.Model) != "" {
 		args = append(args, "--model", strings.TrimSpace(req.Model))
+	}
+	if strings.TrimSpace(req.ViewMode) != "" {
+		args = append(args, "--view-mode", strings.TrimSpace(req.ViewMode))
 	}
 	s.runCreateArtBridgeWithTimeout(w, r, 160*time.Second, args...)
 }

@@ -21,7 +21,7 @@ class TestEveryonesGameMcp(unittest.TestCase):
         self.assertIsNotNone(resp)
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 34)
+        self.assertEqual(len(tools), 40)
         self.assertIn("entity_get_3d_status", names)
         self.assertIn("entity_generate_3d_voxel", names)
         self.assertIn("entity_inspect_3d_model", names)
@@ -44,6 +44,12 @@ class TestEveryonesGameMcp(unittest.TestCase):
             "art_generate_via_gateway",
             "art_media_doctor",
             "art_generate_routed",
+            "art_list_style_chipsets",
+            "art_get_style_chipset",
+            "art_apply_style_chipset",
+            "art_get_prompt_spec",
+            "art_upsert_prompt_spec",
+            "art_compile_prompt",
             "entity_get_3d_status",
             "entity_generate_3d_voxel",
             "entity_inspect_3d_model",
