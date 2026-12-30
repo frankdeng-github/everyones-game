@@ -24,7 +24,7 @@ class TestProjectMcpSandbox(unittest.TestCase):
     def test_project_isolation_and_tools_list(self) -> None:
         mcp.configure_project(None)
         resp_legacy = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
-        self.assertEqual(len(resp_legacy["result"]["tools"]), 33)
+        self.assertEqual(len(resp_legacy["result"]["tools"]), 34)
 
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "proj"
@@ -225,6 +225,45 @@ class TestProjectMcpSandbox(unittest.TestCase):
                 doc = mcp.dispatch_tool("art_media_doctor", {"create_art_url": "http://127.0.0.1:1"})
                 self.assertTrue(doc["ok"], msg=doc)
                 self.assertIn("routes", doc["result"])
+            finally:
+                mcp.PROJECT_ROOT = orig_proj
+
+    def test_entity_project_voxel_skin_sandbox_dry_run_and_traversal(self) -> None:
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            (proj / "data").mkdir(parents=True)
+            (proj / "assets" / "models" / "entities").mkdir(parents=True)
+            repo_root = Path(__file__).resolve().parents[1]
+            shutil.copy2(repo_root / "data" / "entities.json", proj / "data" / "entities.json")
+            ent_file = proj / "data" / "entities.json"
+            ent_data = json.loads(ent_file.read_text(encoding="utf-8"))
+            if not any(e.get("key") == "hero" for e in ent_data):
+                ent_data.append({"key": "hero", "name": "Hero", "category": "character", "height": 1.8})
+                ent_file.write_text(json.dumps(ent_data, indent=2) + "\n", encoding="utf-8")
+            shutil.copy2(
+                repo_root / "assets" / "models" / "entities" / "hero.blueprint.json",
+                proj / "assets" / "models" / "entities" / "hero.blueprint.json",
+            )
+            orig_proj = mcp.PROJECT_ROOT
+            mcp.PROJECT_ROOT = proj
+            try:
+                dry = mcp.dispatch_tool(
+                    "entity_project_voxel_skin",
+                    {"entity_key": "hero", "execute": False, "include_image": True},
+                )
+                self.assertTrue(dry.get("dry_run"), msg=dry)
+                self.assertEqual(dry["exit_code"], 2)
+                self.assertTrue(Path(dry["whitebox_path"]).is_file())
+                self.assertEqual(dry.get("_mcp_image_path"), dry["whitebox_path"])
+
+                # Path traversal must be rejected
+                with self.assertRaises(ValueError):
+                    mcp.dispatch_tool(
+                        "entity_project_voxel_skin",
+                        {"entity_key": "hero", "painted_sheet_path": "../../etc/passwd"},
+                    )
             finally:
                 mcp.PROJECT_ROOT = orig_proj
 

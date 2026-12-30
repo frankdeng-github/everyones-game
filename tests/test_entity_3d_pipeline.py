@@ -330,3 +330,98 @@ def test_normalize_prop_model(tmp_path: Path) -> None:
     assert (repo / "assets" / "models" / "props" / "wooden_crate.sheet.png").is_file()
     manifest = json.loads((repo / "assets" / "manifest.json").read_text(encoding="utf-8"))
     assert any(m["name"] == "wooden_crate" and m["style"] == "prop_3d" for m in manifest["models"])
+
+
+def test_project_voxel_skin_end_to_end(tmp_path: Path) -> None:
+    import shutil
+    from PIL import Image, ImageDraw
+    from tools.assets import model_inspector, voxel_whitebox_render
+
+    repo = _copy_repo_skeleton(tmp_path)
+    repo_root = Path(__file__).resolve().parents[1]
+    entities_file = repo / "data" / "entities.json"
+    entities_data = json.loads(entities_file.read_text(encoding="utf-8"))
+    if not any(e.get("key") == "hero" for e in entities_data):
+        entities_data.append({"key": "hero", "name": "Hero", "category": "character", "height": 1.8})
+        entities_file.write_text(json.dumps(entities_data, indent=2) + "\n", encoding="utf-8")
+    hero_bp_src = repo_root / "assets" / "models" / "entities" / "hero.blueprint.json"
+    hero_bp_dst = repo / "assets" / "models" / "entities" / "hero.blueprint.json"
+    hero_bp_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(hero_bp_src, hero_bp_dst)
+    hero_bp = json.loads(hero_bp_dst.read_text(encoding="utf-8"))
+
+    # 1. Dry-run returns exit_code=2 with whitebox_path generated
+    dry = entity_3d_pipeline.project_voxel_skin_for_entity(
+        repo,
+        "hero",
+        texels_per_meter=32,
+        execute=False,
+    )
+    assert dry["dry_run"] is True
+    assert dry["exit_code"] == 2
+    wb_path = Path(dry["whitebox_path"])
+    assert wb_path.is_file()
+    meta_path = Path(dry["projection_meta_path"])
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+
+    # 2. Paint distinct colors on front/back/left/right/top panels
+    painted_path = tmp_path / "hero_painted.png"
+    img = Image.open(wb_path).convert("RGBA")
+    draw = ImageDraw.Draw(img)
+    view_colors = {
+        "front": (220, 40, 40, 255),
+        "back": (40, 200, 40, 255),
+        "left": (40, 80, 220, 255),
+        "right": (220, 200, 40, 255),
+        "top": (40, 200, 220, 255),
+    }
+    for view_name, color in view_colors.items():
+        rect = meta["views"].get(view_name)
+        if rect:
+            x, y, w, h = rect["x"], rect["y"], rect["w"], rect["h"]
+            draw.rectangle([x + 2, y + 2, x + w - 3, y + h - 3], fill=color)
+    img.save(painted_path)
+
+    # 3. Project with use_blender=False
+    res_py = entity_3d_pipeline.project_voxel_skin_for_entity(
+        repo,
+        "hero",
+        texels_per_meter=32,
+        painted_sheet=painted_path,
+        use_blender=False,
+        inspect=True,
+    )
+    assert res_py["ok"] is True
+    assert res_py["exit_code"] == 0
+    assert Path(res_py["skin_atlas_path"]).is_file()
+    assert Path(res_py["model_path"]).is_file()
+    glb_bytes = Path(res_py["model_path"]).read_bytes()
+    assert b"glTF" in glb_bytes
+
+    insp_py = model_inspector.inspect_model(
+        Path(res_py["model_path"]),
+        blueprint_path=Path(res_py["blueprint_path"]),
+    )
+    assert insp_py["passed"] is True, insp_py
+
+    manifest = json.loads((repo / "assets" / "manifest.json").read_text(encoding="utf-8"))
+    hero_entry = next(m for m in manifest["models"] if m["name"] == "hero")
+    assert hero_entry["skin_texels_per_meter"] == 32
+    assert hero_entry["skin_route"] == "auto"
+
+    # 4. Also test use_blender=True when Blender is installed
+    if shutil.which("blender"):
+        res_bl = entity_3d_pipeline.project_voxel_skin_for_entity(
+            repo,
+            "hero",
+            texels_per_meter=32,
+            painted_sheet=painted_path,
+            use_blender=True,
+            inspect=True,
+        )
+        assert res_bl["ok"] is True
+        insp_bl = model_inspector.inspect_model(
+            Path(res_bl["model_path"]),
+            blueprint_path=Path(res_bl["blueprint_path"]),
+        )
+        assert insp_bl["passed"] is True, insp_bl

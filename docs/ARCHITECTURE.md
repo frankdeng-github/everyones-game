@@ -112,3 +112,9 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 - **Pillow + NumPy Pixel Refinement (`tools/assets/pixel_refine.py`)**: Deterministic palette, alpha, and nearest-neighbor refinement for pixel-art textures and sprites.
 - **Export Exclusion**: `scripts/export_project.py` excludes `.forge/` and dev-only intermediates (`.skin.png`, `.whitebox.png`, `.whitebox_parts.png`, `.painted.png`, `.projection.json`) from exported `game_data/` and `.pck` bundles.
 - **OpenGame GCD (`opengame.io/gcd`) Legal Boundary**: Excluded from this repository, runtime templates, plugins, and engine asset catalogs; usable only externally by creators in independent closed-source games.
+
+---
+
+## 9. Phase B 32 px/m Voxel Skin Projection Pipeline
+- **White-Box & UV Atlas Projection**: `tools/assets/voxel_whitebox_render.py` renders `32 px/m` orthographic reference sheets (`front`, `back`, `left`, `right`, `top`), `tools/assets/voxel_texture_projector.py` back-projects painted sheets into a power-of-two `.skin.png` UV atlas, and `tools/assets/entity_3d_pipeline.py` (`project_voxel_skin_for_entity` / `project-skin` CLI) integrates atlas projection with `.glb` generation, `model_inspector.py` QA, and `assets/manifest.json` metadata (`skin_texels_per_meter`, `skin_route`, `skin_qa_status`).
+- **Project-Sandboxed MCP Tool**: `tools/mcp/everyones_game_mcp.py` exposes `entity_project_voxel_skin` with `_resolve_in_project` path-traversal validation for `painted_sheet_path`.
