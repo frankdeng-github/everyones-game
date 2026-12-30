@@ -112,3 +112,66 @@ func TestProjectSessionIsolationAndMCPGeneration(t *testing.T) {
 		t.Fatalf("unexpected system prompt: %s", prompt)
 	}
 }
+
+func TestProjectAIMessageAliasAbortAliasAndContextInjection(t *testing.T) {
+	projDir := filepath.Join(t.TempDir(), "proj_c")
+	ctxDir := filepath.Join(projDir, "workspace", "context")
+	_ = os.MkdirAll(ctxDir, 0o755)
+	_ = os.WriteFile(filepath.Join(ctxDir, "goals.md"), []byte("Ship multiplayer voxel sandbox."), 0o644)
+
+	provider := &mockProjectProvider{
+		repoRoot: t.TempDir(),
+		projects: map[string]ProjectInfo{
+			"c": {ID: "c", Name: "Project C", Path: projDir},
+		},
+	}
+
+	svc := NewService(t.TempDir())
+	mux := http.NewServeMux()
+	svc.RegisterProjectRoutes(mux, provider)
+
+	// Verify system prompt injects workspace/context/goals.md.
+	sysPrompt := BuildProjectSystemPrompt(provider.projects["c"], "", "", ".studio/handoffs/test.md")
+	if !strings.Contains(sysPrompt, "Ship multiplayer voxel sandbox.") {
+		t.Fatalf("expected goals.md in system prompt, got: %s", sysPrompt)
+	}
+	if !strings.Contains(sysPrompt, ".studio/handoffs/test.md") {
+		t.Fatalf("expected handoff_path in system prompt, got: %s", sysPrompt)
+	}
+
+	// Verify "message" alias + canonical SSE events + handoff_recommended at threshold 1.
+	body, _ := json.Marshal(map[string]any{
+		"session_id":          "sess-c1",
+		"message":             "hello via message alias",
+		"runtime":             "echo",
+		"handoff_after_turns": 1,
+	})
+	req := httptest.NewRequest("POST", "/api/v1/projects/c/ai/chat/stream", bytes.NewReader(body))
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("POST stream = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+	sse := rr.Body.String()
+	for _, want := range []string{
+		`"type":"session"`,
+		`"type":"text_delta"`,
+		`"delta":`,
+		`"text":`,
+		`"type":"handoff_recommended"`,
+		`"type":"done"`,
+	} {
+		if !strings.Contains(sse, want) {
+			t.Fatalf("expected %s in SSE output, got: %s", want, sse)
+		}
+	}
+
+	// Verify /ai/abort compatibility alias.
+	abortBody, _ := json.Marshal(map[string]any{"session_id": "sess-c1"})
+	reqAbort := httptest.NewRequest("POST", "/api/v1/projects/c/ai/abort", bytes.NewReader(abortBody))
+	rrAbort := httptest.NewRecorder()
+	mux.ServeHTTP(rrAbort, reqAbort)
+	if rrAbort.Code != http.StatusOK {
+		t.Fatalf("POST /ai/abort = %d, want 200: %s", rrAbort.Code, rrAbort.Body.String())
+	}
+}
