@@ -235,6 +235,32 @@ func BuildProjectSystemPrompt(proj ProjectInfo, sector, targetID string, handoff
 	return b.String()
 }
 
+func resolveRuntimeExec(svc *Service, runtimeID string) (string, string) {
+	if svc != nil {
+		svc.runtimeMu.Lock()
+		for _, rt := range svc.cachedRT {
+			if rt.ID == runtimeID {
+				p := strings.TrimSpace(rt.Path)
+				cfg := strings.TrimSpace(rt.ConfigDir)
+				svc.runtimeMu.Unlock()
+				if p != "" {
+					return p, cfg
+				}
+				break
+			}
+		}
+		svc.runtimeMu.Unlock()
+	}
+	bin := runtimeID
+	if runtimeID == "antigravity" {
+		bin = "agy"
+	}
+	if p, err := exec.LookPath(bin); err == nil {
+		return p, ""
+	}
+	return bin, ""
+}
+
 func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Request, provider ProjectProvider) {
 	if !provider.RequireLocal(w, r, true) {
 		return
@@ -354,30 +380,38 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 		projCancelsMu.Unlock()
 	}()
 
-	execPath := runtimeID
-	if p, err := exec.LookPath(runtimeID); err == nil {
-		execPath = p
-	}
+	execPath, configDir := resolveRuntimeExec(svc, runtimeID)
 
-	var args []string
+	var cmd *exec.Cmd
+	var stdinPayload string
 	switch runtimeID {
-	case "claude":
-		args = []string{"-p", req.Prompt, "--output-format", "stream-json", "--verbose", "--mcp-config", mcpPath, "--append-system-prompt", sysPrompt}
-		if req.Model != "" {
-			args = append(args, "--model", req.Model)
-		}
-	case "codex":
-		args = []string{"exec", "--json", req.Prompt}
-		if req.Model != "" {
-			args = append(args, "-m", req.Model)
+	case "antigravity", "claude", "codex":
+		cmd, stdinPayload = buildAICommand(ctx, runtimeID, execPath, proj.Path, perm, req.Model, configDir, "", sysPrompt, req.Prompt)
+		if runtimeID == "claude" && mcpPath != "" {
+			hasMCP := false
+			for i := 0; i < len(cmd.Args)-1; i++ {
+				if cmd.Args[i] == "--mcp-config" {
+					cmd.Args[i+1] = mcpPath
+					hasMCP = true
+					break
+				}
+			}
+			if !hasMCP {
+				cmd.Args = append(cmd.Args, "--mcp-config", mcpPath)
+			}
 		}
 	default:
-		args = []string{"-p", req.Prompt}
+		cmd = exec.CommandContext(ctx, execPath, "-p", req.Prompt)
 	}
-
-	cmd := exec.CommandContext(ctx, execPath, args...)
+	if stdinPayload != "" {
+		cmd.Stdin = strings.NewReader(stdinPayload)
+	}
 	cmd.Dir = proj.Path
-	cmd.Env = append(os.Environ(),
+	baseEnv := cmd.Env
+	if len(baseEnv) == 0 {
+		baseEnv = os.Environ()
+	}
+	cmd.Env = append(baseEnv,
 		"EG_PROJECT_ROOT="+proj.Path,
 		"EG_BASE_PACK="+filepath.Join(repoRoot, "data"),
 	)

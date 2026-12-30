@@ -210,9 +210,36 @@ func isValidPermissionProfile(perm string) bool {
 	return perm == "read-only" || perm == "workspace-write" || perm == "full-access"
 }
 
+func isValidModelID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		if i > 0 && (c == '.' || c == '_' || c == ':' || c == '/' || c == '-') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func parseAgyModelsOutput(raw string) []aiModelOption {
 	var models []aiModelOption
 	for _, line := range strings.Split(raw, "\n") {
+		if strings.ContainsRune(line, '\r') {
+			segs := strings.Split(line, "\r")
+			line = ""
+			for i := len(segs) - 1; i >= 0; i-- {
+				if strings.TrimSpace(segs[i]) != "" {
+					line = segs[i]
+					break
+				}
+			}
+		}
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "Fetching ") {
 			continue
@@ -223,7 +250,7 @@ func parseAgyModelsOutput(raw string) []aiModelOption {
 			if label == "" {
 				label = id
 			}
-			if id != "" {
+			if isValidModelID(id) {
 				models = append(models, aiModelOption{ID: id, Label: label})
 			}
 			continue
@@ -233,6 +260,9 @@ func parseAgyModelsOutput(raw string) []aiModelOption {
 			continue
 		}
 		id := fields[0]
+		if !isValidModelID(id) {
+			continue
+		}
 		label := id
 		if len(fields) > 1 {
 			label = strings.Join(fields[1:], " ")
@@ -240,6 +270,90 @@ func parseAgyModelsOutput(raw string) []aiModelOption {
 		models = append(models, aiModelOption{ID: id, Label: label})
 	}
 	return models
+}
+
+func parseCodexConfigModel(configDir string) string {
+	dir := strings.TrimSpace(configDir)
+	if dir == "" {
+		dir = strings.TrimSpace(os.Getenv("CODEX_HOME"))
+	}
+	if dir == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			dir = filepath.Join(home, ".codex")
+		}
+	}
+	if dir == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "[") {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "model") {
+			continue
+		}
+		eq := strings.IndexByte(trimmed, '=')
+		if eq <= 0 || strings.TrimSpace(trimmed[:eq]) != "model" {
+			continue
+		}
+		val := strings.TrimSpace(trimmed[eq+1:])
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			return strings.TrimSpace(val[1 : len(val)-1])
+		}
+	}
+	return ""
+}
+
+func appendUniqueModelOption(models []aiModelOption, id, label string) []aiModelOption {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return models
+	}
+	for _, m := range models {
+		if m.ID == id {
+			return models
+		}
+	}
+	if label == "" {
+		label = id
+	}
+	return append(models, aiModelOption{ID: id, Label: label})
+}
+
+func (svc *Service) modelsCachePath() string {
+	if svc.stateDir == "" {
+		return ""
+	}
+	return filepath.Join(svc.stateDir, "models-cache.json")
+}
+
+func (svc *Service) readModelsCache() map[string][]aiModelOption {
+	p := svc.modelsCachePath()
+	if p == "" {
+		return map[string][]aiModelOption{}
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return map[string][]aiModelOption{}
+	}
+	var out map[string][]aiModelOption
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return map[string][]aiModelOption{}
+	}
+	return out
+}
+
+func (svc *Service) writeModelsCache(cache map[string][]aiModelOption) {
+	p := svc.modelsCachePath()
+	if p == "" {
+		return
+	}
+	_ = writeAtomicJSON(p, cache)
 }
 
 func (svc *Service) getRuntimes(forceRefresh bool) ([]aiRuntimeInfo, string) {
@@ -354,11 +468,36 @@ func (svc *Service) getRuntimes(forceRefresh bool) ([]aiRuntimeInfo, string) {
 					info.Version = line
 				}
 				if spID == "antigravity" && os.Getenv("EG_SKIP_MODEL_PROBE") != "1" {
-					mCtx, mCancel := context.WithTimeout(context.Background(), 5*time.Second)
+					mCtx, mCancel := context.WithTimeout(context.Background(), 15*time.Second)
 					mOut, mErr := exec.CommandContext(mCtx, resolved, "models").Output()
 					mCancel()
 					if mErr == nil {
-						info.AvailableModels = parseAgyModelsOutput(string(mOut))
+						probed := parseAgyModelsOutput(string(mOut))
+						if len(probed) > 0 {
+							info.AvailableModels = probed
+							cache := svc.readModelsCache()
+							cache["antigravity"] = probed
+							svc.writeModelsCache(cache)
+						}
+					}
+					if len(info.AvailableModels) == 0 {
+						if cached := svc.readModelsCache()["antigravity"]; len(cached) > 0 {
+							info.AvailableModels = cached
+						}
+					}
+				}
+				switch spID {
+				case "antigravity":
+					info.AvailableModels = appendUniqueModelOption(info.AvailableModels, info.DefaultModel, info.DefaultModel)
+				case "claude":
+					info.AvailableModels = appendUniqueModelOption(info.AvailableModels, info.DefaultModel, info.DefaultModel)
+					info.AvailableModels = appendUniqueModelOption(info.AvailableModels, "opus", "Claude Opus (default alias)")
+					info.AvailableModels = appendUniqueModelOption(info.AvailableModels, "sonnet", "Claude Sonnet")
+					info.AvailableModels = appendUniqueModelOption(info.AvailableModels, "haiku", "Claude Haiku")
+				case "codex":
+					info.AvailableModels = appendUniqueModelOption(info.AvailableModels, info.DefaultModel, info.DefaultModel)
+					if cfgModel := parseCodexConfigModel(info.ConfigDir); cfgModel != "" {
+						info.AvailableModels = appendUniqueModelOption(info.AvailableModels, cfgModel, cfgModel+" (config.toml)")
 					}
 				}
 			}

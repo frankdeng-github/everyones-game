@@ -893,7 +893,7 @@ input:user-invalid {
 /* AI Chat & Runtime Modal (CreateGame parity) */
 .pane-title-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .select-compact { padding: 4px 8px; height: 28px; border-radius: 6px; border: 1px solid var(--border-subtle); background: #fff; color: var(--text-dark); font-size: 12px; max-width: 150px; }
-.input-model { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-subtle); background: #fff; color: var(--text-dark); font-size: 12px; width: 150px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.input-model { padding: 4px 8px; height: 28px; border-radius: 6px; border: 1px solid var(--border-subtle); background: #fff; color: var(--text-dark); font-size: 12px; min-width: 170px; max-width: 240px; }
 
 .msg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-muted); margin-bottom: 6px; }
 .msg-user .msg-head { color: rgba(247, 243, 235, 0.85); }

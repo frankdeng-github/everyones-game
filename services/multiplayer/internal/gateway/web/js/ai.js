@@ -50,24 +50,43 @@ function updatePermissionBadgeStyle() {
   permSel.classList.toggle("perm-readonly", permSel.value === "read-only");
 }
 
+function setModelSelectValue(val) {
+  const modelSel = el("input-model");
+  if (!modelSel) return;
+  const v = String(val || "");
+  if (v && !Array.from(modelSel.options).some((o) => o.value === v)) {
+    const opt = document.createElement("option");
+    opt.value = v;
+    opt.textContent = v;
+    modelSel.appendChild(opt);
+  }
+  modelSel.value = v;
+}
+
 function syncRuntimeControls() {
   const rtId = el("select-runtime")?.value;
   const rt = state.runtimes.find((r) => r.id === rtId);
-  const dl = el("runtime-models-list");
-  if (dl) {
-    dl.textContent = "";
+  const modelSel = el("input-model");
+  if (modelSel) {
+    const prevVal = modelSel.value;
+    modelSel.textContent = "";
+    const defOpt = document.createElement("option");
+    defOpt.value = "";
+    defOpt.textContent = rt?.default_model ? `默认模型 (${rt.default_model})` : "默认模型";
+    modelSel.appendChild(defOpt);
     if (rt && Array.isArray(rt.available_models)) {
       rt.available_models.forEach((m) => {
         const opt = document.createElement("option");
         opt.value = m.id;
         opt.textContent = m.label || m.id;
-        dl.appendChild(opt);
+        modelSel.appendChild(opt);
       });
     }
-  }
-  const modelInput = el("input-model");
-  if (modelInput && rt) {
-    modelInput.placeholder = rt.default_model ? `默认: ${rt.default_model}` : "默认模型（可下拉选）";
+    if (prevVal && Array.from(modelSel.options).some((o) => o.value === prevVal)) {
+      modelSel.value = prevVal;
+    } else {
+      modelSel.value = "";
+    }
   }
   const permSel = el("select-permission");
   if (permSel && rt && rt.permission_profile && !state.sessionId) {
@@ -565,7 +584,7 @@ function renderActiveSession(sess) {
   }
   if (sess.permission && el("select-permission")) el("select-permission").value = sess.permission;
   updatePermissionBadgeStyle();
-  if (el("input-model")) el("input-model").value = sess.model || "";
+  if (el("input-model")) setModelSelectValue(sess.model || "");
 
   el("chat-messages").textContent = "";
   if (!sess.messages || sess.messages.length === 0) {

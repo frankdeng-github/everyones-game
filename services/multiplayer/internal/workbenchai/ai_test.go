@@ -147,3 +147,27 @@ func TestBuildAgySettingsWorkspaceWriteAllowsProjectMCP(t *testing.T) {
 		t.Fatalf("expected read-only MCP tool in allow, got %v", parsedRO.Permissions.Allow)
 	}
 }
+
+func TestParseAgyModelsOutputWithSpinnerAndSpaces(t *testing.T) {
+	raw := "\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-xhigh           Gemini Neon (XHigh)\nclaude-sonnet-5-5-high        Claude Sonnet 5.5 (High)\n"
+	models := parseAgyModelsOutput(raw)
+	if len(models) != 2 {
+		t.Fatalf("expected 2 models, got %d: %+v", len(models), models)
+	}
+	if models[0].ID != "gemini-4-neon-xhigh" || models[0].Label != "Gemini Neon (XHigh)" {
+		t.Fatalf("unexpected model[0]: %+v", models[0])
+	}
+	if models[1].ID != "claude-sonnet-5-5-high" || models[1].Label != "Claude Sonnet 5.5 (High)" {
+		t.Fatalf("unexpected model[1]: %+v", models[1])
+	}
+}
+
+func TestParseCodexConfigModel(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("model = \"gpt-6.2-sol\"\nmodel_reasoning_effort = \"ultra\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := parseCodexConfigModel(dir); got != "gpt-6.2-sol" {
+		t.Fatalf("parseCodexConfigModel = %q, want gpt-6.2-sol", got)
+	}
+}
