@@ -42,6 +42,33 @@ export const state = {
     color: "#C85A32",
   },
   abortController: null,
+  projects: [],
+  activeProjectId: "sample_project",
+  lastSnapshotId: "",
+  userTurnCount: 0,
+  handoffAfterTurns: 25,
+  handoffDismissed: false,
+  handoffSnoozedUntilTurn: 0,
+  workspaceCards: {
+    workspace: null,
+    cards: [],
+    activeStepPath: "",
+    activeCardId: "",
+    activeETag: "",
+    activeDoc: null,
+    editMode: false,
+    draftDoc: null,
+    viewOverride: "",
+    deliveryResult: null,
+  },
+  fileActivity: {
+    mode: "",
+    branch: "",
+    snapshotId: "",
+    files: [],
+    followAgent: true,
+    liveOps: [],
+  },
 };
 
 /**
@@ -61,6 +88,12 @@ export const hooks = {
   setEntity3DVisible: () => {},
   loadArtGaps: async () => {},
   renderEngineCards: () => {},
+  loadWorkspaceCards: async () => {},
+  openWorkspaceCard: async () => {},
+  loadFileActivity: async () => {},
+  recordLiveFileOps: () => {},
+  refreshProjectSessions: async () => {},
+  onActiveProjectChanged: async () => {},
 };
 
 export const el = (id) => document.getElementById(id);

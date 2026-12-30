@@ -144,3 +144,17 @@
   - `services/multiplayer/internal/workbenchai/parsers/{parsers.go,parsers_test.go}`, `services/multiplayer/internal/workbenchai/{file_activity.go,file_activity_test.go}`
 - **`w2-handoff` (`feat/w2-handoff`)**:
   - `services/multiplayer/internal/workbenchai/{handoff.go,handoff_test.go,project_ai.go,project_ai_test.go}`
+
+## Wave 3 Parallel Ownership (Web Review Board, File Activity/Handoff UI & Godot Studio Integration)
+
+### Frozen Read-Only Contracts (Do NOT edit in Phase 1)
+- `services/multiplayer/internal/gateway/web/js/state.js`
+- `services/multiplayer/go.mod`
+
+### Phase 1 Parallel Workers
+- **`w3-cards` (`feat/w3-cards`)**:
+  - `services/multiplayer/internal/gateway/web/js/cards.js`, `services/multiplayer/internal/gateway/web/cards.css`
+- **`w3-activity` (`feat/w3-activity`)**:
+  - `services/multiplayer/internal/gateway/web/js/activity.js`, `services/multiplayer/internal/gateway/web/activity.css`, `services/multiplayer/internal/gateway/web/js/ai.js`
+- **`w3-godot` (`feat/w3-godot`)**:
+  - `godot/studio/studio_api_client.gd`, `godot/studio/ai_dock/ai_dock_panel.gd`, `godot/scripts/verify_studio_headless.gd`, `docs/ARCHITECTURE.md`, `docs/FEATURE_MAP.md`
