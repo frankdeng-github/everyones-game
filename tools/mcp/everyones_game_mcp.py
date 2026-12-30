@@ -1116,8 +1116,29 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
         import delivery_manifest
         return delivery_manifest.verify_delivery_manifest(manifest_path, root)
-    if name in ("workspace_get_context", "workspace_put_context", "workspace_list_chipsets", "workspace_get_chipset", "project_scan_gaps"):
-        return {"ok": False, "error": "not_implemented_yet"}
+    if name == "workspace_get_context":
+        root = _require_project_root()
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
+        import workspace_cards
+        return workspace_cards.read_context_file(root, str(args.get("name", "")))
+    if name == "workspace_put_context":
+        root = _require_project_root()
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
+        import workspace_cards
+        return workspace_cards.write_context_file(root, str(args.get("name", "")), args.get("content", ""))
+    if name == "workspace_list_chipsets":
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
+        import project_gap_scanner
+        return project_gap_scanner.list_voxel_chipsets(REPO_ROOT)
+    if name == "workspace_get_chipset":
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
+        import project_gap_scanner
+        return project_gap_scanner.get_voxel_chipset(REPO_ROOT, str(args.get("chipset_id", "")))
+    if name == "project_scan_gaps":
+        root = _require_project_root()
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
+        import project_gap_scanner
+        return project_gap_scanner.scan_project_gaps(root)
 
     return {"ok": False, "error": f"Unknown tool: {name}"}
 
