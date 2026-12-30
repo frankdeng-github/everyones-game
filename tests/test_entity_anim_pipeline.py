@@ -33,21 +33,35 @@ def _read_glb_json(glb_path: Path) -> dict:
     return json.loads(raw[20 : 20 + clen])
 
 
-def test_builtin_clips_include_jump_and_filter_by_model_parts(tmp_path: Path) -> None:
+def test_builtin_clips_include_jump_swim_tread_and_filter_by_model_parts(tmp_path: Path) -> None:
     repo = _copy_repo_skeleton(tmp_path)
     hero_list = entity_anim_pipeline.list_entity_animations(repo, "player")
     assert hero_list["ok"] is True
     ids = [c["id"] for c in hero_list["clips"]]
-    assert ids[:5] == ["idle", "walk", "jump", "attack", "hurt"]
+    assert ids[:7] == ["idle", "walk", "jump", "swim", "tread", "attack", "hurt"]
     jump_clip = next(c for c in hero_list["clips"] if c["id"] == "jump")
     assert "Root" in jump_clip["tracks"]
     assert "ArmL" in jump_clip["tracks"]
     assert "LegL" in jump_clip["tracks"]
 
+    swim_clip = next(c for c in hero_list["clips"] if c["id"] == "swim")
+    assert swim_clip["loop"] is True
+    assert "Root" in swim_clip["tracks"] and "Head" in swim_clip["tracks"]
+    assert "ArmL" in swim_clip["tracks"] and "LegR" in swim_clip["tracks"]
+    assert swim_clip["tracks"]["Root"][0]["rotation_deg"][0] >= 65.0
+    assert swim_clip["tracks"]["Head"][0]["rotation_deg"][0] <= -40.0
+
+    tread_clip = next(c for c in hero_list["clips"] if c["id"] == "tread")
+    assert tread_clip["loop"] is True
+    assert "Root" in tread_clip["tracks"] and "ArmL" in tread_clip["tracks"] and "LegL" in tread_clip["tracks"]
+
     slime_list = entity_anim_pipeline.list_entity_animations(repo, "meadow_slime")
     slime_jump = next(c for c in slime_list["clips"] if c["id"] == "jump")
     assert "Root" in slime_jump["tracks"]
     assert "LegL" not in slime_jump["tracks"]
+    slime_swim = next(c for c in slime_list["clips"] if c["id"] == "swim")
+    assert "Root" in slime_swim["tracks"]
+    assert "LegL" not in slime_swim["tracks"]
 
 
 def test_validate_clip_rejects_bad_ranges_and_unknown_parts() -> None:

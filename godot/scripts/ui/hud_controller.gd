@@ -23,6 +23,9 @@ var _hotbar_slots: Array[PanelContainer] = []
 var _hotbar_icons: Array[TextureRect] = []
 var _hotbar_counts: Array[Label] = []
 var _crosshair: ColorRect
+var _underwater_overlay: ColorRect
+var _is_underwater: bool = false
+var _underwater_alpha: float = 0.0
 
 var _toast_panel: PanelContainer
 var _toast_label: Label
@@ -97,15 +100,27 @@ func _ready() -> void:
 			_player.hotbar_selected.connect(func(_idx: int): _refresh_hotbar())
 		if _player.has_signal("camera_mode_changed"):
 			_player.camera_mode_changed.connect(_on_camera_mode_changed)
+		if _player.has_signal("underwater_changed"):
+			_player.underwater_changed.connect(_on_underwater_changed)
 		_on_camera_mode_changed(bool(_player.get("is_first_person")))
 
 	_refresh_hotbar()
+
+func _on_underwater_changed(is_underwater: bool) -> void:
+	_is_underwater = is_underwater
 
 func _process(delta: float) -> void:
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_panel != null:
 			_toast_panel.visible = false
+
+	if _underwater_overlay != null:
+		var target_alpha := 0.30 if _is_underwater else 0.0
+		_underwater_alpha = move_toward(_underwater_alpha, target_alpha, delta * 2.4)
+		_underwater_overlay.visible = _underwater_alpha > 0.005
+		if _underwater_overlay.visible:
+			_underwater_overlay.color = Color(0.08, 0.36, 0.46, _underwater_alpha)
 
 	_update_status_pill()
 	if _debug_visible:
@@ -138,6 +153,14 @@ func _build_ui() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.theme = UiTheme.build_theme()
 	add_child(_root)
+
+	# Soft underwater teal-blue tint behind all HUD panels when camera is submerged
+	_underwater_overlay = ColorRect.new()
+	_underwater_overlay.color = Color(0.08, 0.36, 0.46, 0.0)
+	_underwater_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_underwater_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_underwater_overlay.visible = false
+	_root.add_child(_underwater_overlay)
 
 	# Center 2px crosshair
 	_crosshair = ColorRect.new()

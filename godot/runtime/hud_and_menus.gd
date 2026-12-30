@@ -14,6 +14,8 @@ var _licenses_panel: PanelContainer
 var _licenses_text: TextEdit
 var _audio_btn: Button
 var _selected_slot: int = 0
+var _underwater_overlay: ColorRect
+var _underwater_target_alpha: float = 0.0
 
 func _ready() -> void:
 	_build_ui()
@@ -24,14 +26,25 @@ func _ready() -> void:
 		if world_bridge.has_signal("ui_event"):
 			world_bridge.connect("ui_event", Callable(self, "_on_ui_event"))
 	var player := get_node_or_null("../RuntimePlayerController")
-	if player != null and player.has_signal("hotbar_selected"):
-		player.connect("hotbar_selected", Callable(self, "set_selected_slot"))
+	if player != null:
+		if player.has_signal("hotbar_selected"):
+			player.connect("hotbar_selected", Callable(self, "set_selected_slot"))
+		if player.has_signal("underwater_changed"):
+			player.connect("underwater_changed", Callable(self, "_on_underwater_changed"))
 
 func _build_ui() -> void:
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+
+	_underwater_overlay = ColorRect.new()
+	_underwater_overlay.name = "UnderwaterOverlay"
+	_underwater_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_underwater_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_underwater_overlay.color = Color(0.08, 0.34, 0.44, 0.0)
+	_underwater_overlay.visible = false
+	root.add_child(_underwater_overlay)
 
 	_hp_label = Label.new()
 	_hp_label.text = "HP: 100 / 100"
@@ -154,7 +167,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		close_licenses_modal()
 		get_viewport().set_input_as_handled()
 
+func _on_underwater_changed(is_underwater: bool) -> void:
+	_underwater_target_alpha = 0.30 if is_underwater else 0.0
+
 func _process(delta: float) -> void:
+	if _underwater_overlay != null:
+		var cur_a := _underwater_overlay.color.a
+		if absf(cur_a - _underwater_target_alpha) > 0.002:
+			var next_a := move_toward(cur_a, _underwater_target_alpha, delta * 2.4)
+			_underwater_overlay.color.a = next_a
+			_underwater_overlay.visible = next_a > 0.004
+		elif _underwater_target_alpha <= 0.001 and _underwater_overlay.visible:
+			_underwater_overlay.color.a = 0.0
+			_underwater_overlay.visible = false
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_label != null:

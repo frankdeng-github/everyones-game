@@ -101,11 +101,55 @@ func _init() -> void:
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
+	var head_n := hero_3d.find_child("Head", true, false) as Node3D
+	model_loader.animate_model(hero_3d, 0.25, true, false, false, 0.0, 1.0, "swim")
+	if hero_3d.rotation.x <= 1.0 or (head_n != null and head_n.rotation.x >= -0.5) or hero_3d.position.z >= -0.3:
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model swim pose mismatch root_rx=%f head_rx=%f root_z=%f" % [hero_3d.rotation.x, head_n.rotation.x if head_n else 0.0, hero_3d.position.z])
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(hero_3d, 0.25, false, false, false, 0.0, 0.0, "tread")
+	if absf(hero_3d.rotation.x) >= 0.2 or arm_l.rotation.z <= 0.7 or absf(hero_3d.position.z) >= 0.001:
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model tread pose mismatch root_rx=%f arm_l_rz=%f root_z=%f" % [hero_3d.rotation.x, arm_l.rotation.z, hero_3d.position.z])
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(hero_3d, 0.25, true, false, false, 0.0, 0.65, "wade", true, 5.4)
+	if arm_r.rotation.x <= -1.5 or hero_3d.rotation != Vector3.ZERO:
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model wade hop must not trigger Mario jump arm_r=%f root_rot=%s" % [arm_r.rotation.x, str(hero_3d.rotation)])
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", false, 0.0)
+	if hero_3d.rotation != Vector3.ZERO or absf(hero_3d.position.z) >= 0.001 or absf(leg_l.rotation.z) >= 0.001:
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model post-water reset mismatch root_rot=%s root_z=%f leg_l_rz=%f" % [str(hero_3d.rotation), hero_3d.position.z, leg_l.rotation.z])
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
 	hero_3d.queue_free()
 
-	# Dual-mode AnimationPlayer test (synonym resolution, crossfade, hurt_flash, jump, custom clip, duplicate independence)
-	var sample_clips := PackedStringArray(["Standing", "Sprint", "Jump_Arc", "Sword_Slash", "HitReact", "wave"])
-	if model_loader.resolve_clip_name(sample_clips, "idle") != "Standing" or model_loader.resolve_clip_name(sample_clips, "run") != "Sprint" or model_loader.resolve_clip_name(sample_clips, "attack") != "Sword_Slash" or model_loader.resolve_clip_name(sample_clips, "hurt") != "HitReact":
+	# Water depth classification tests (1-block shallow vs >=2-block deep)
+	var player_ctrl := preload("res://scripts/player/player_controller.gd")
+	if (
+		player_ctrl.classify_water_mode(false, false, 0, 0.0) != "dry"
+		or player_ctrl.classify_water_mode(true, false, 1, 1.0) != "shallow"
+		or player_ctrl.classify_water_mode(true, false, 2, 1.15) != "deep"
+		or player_ctrl.classify_water_mode(true, false, 2, 0.98) != "deep"
+		or player_ctrl.classify_water_mode(true, false, 2, 0.50) != "shallow"
+		or player_ctrl.classify_water_mode(false, true, 2, 1.60) != "deep"
+	):
+		printerr("[HEADLESS_VERIFY] FAIL: PlayerController.classify_water_mode mismatch")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# Dual-mode AnimationPlayer test (synonym resolution, crossfade, hurt_flash, jump, swim, tread, wade, custom clip, duplicate independence)
+	var sample_clips := PackedStringArray(["Standing", "Sprint", "Jump_Arc", "Swim_Cycle", "Tread_Water", "Sword_Slash", "HitReact", "wave"])
+	if model_loader.resolve_clip_name(sample_clips, "idle") != "Standing" or model_loader.resolve_clip_name(sample_clips, "run") != "Sprint" or model_loader.resolve_clip_name(sample_clips, "swim") != "Swim_Cycle" or model_loader.resolve_clip_name(sample_clips, "tread") != "Tread_Water" or model_loader.resolve_clip_name(sample_clips, "attack") != "Sword_Slash" or model_loader.resolve_clip_name(sample_clips, "hurt") != "HitReact":
 		printerr("[HEADLESS_VERIFY] FAIL: resolve_clip_name synonym mismatch")
 		_cleanup_dir(save_dir)
 		quit(1)
@@ -170,6 +214,30 @@ func _init() -> void:
 	model_loader.animate_model(anim_a, 0.7, false, false, false, NAN, -1.0, "", true, 6.0)
 	if String(anim_player.current_animation) != "Jump_Arc":
 		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer airborne jump mismatch got=%s" % String(anim_player.current_animation))
+		anim_a.queue_free()
+		anim_b.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(anim_a, 0.72, true, false, false, NAN, 1.0, "swim")
+	if String(anim_player.current_animation) != "Swim_Cycle":
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer swim synonym mismatch got=%s" % String(anim_player.current_animation))
+		anim_a.queue_free()
+		anim_b.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(anim_a, 0.74, false, false, false, NAN, 0.0, "tread")
+	if String(anim_player.current_animation) != "Tread_Water":
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer tread synonym mismatch got=%s" % String(anim_player.current_animation))
+		anim_a.queue_free()
+		anim_b.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(anim_a, 0.76, false, false, false, NAN, 0.0, "wade", true, 5.4)
+	if String(anim_player.current_animation) != "Standing":
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer wade airborne must not play jump got=%s" % String(anim_player.current_animation))
 		anim_a.queue_free()
 		anim_b.queue_free()
 		_cleanup_dir(save_dir)
@@ -667,6 +735,25 @@ func _init() -> void:
 	player2._on_snapshot_updated(respawn_snap)
 	if player2.global_position.distance_to(Vector3(12.0, 22.0, 14.0)) > 0.1:
 		printerr("[HEADLESS_VERIFY] FAIL: player_respawned did not teleport player: %s" % str(player2.global_position))
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# Underwater tint signal wiring
+	player2.underwater_changed.emit(true)
+	await process_frame
+	if not hud._is_underwater or hud._underwater_overlay == null or not hud._underwater_overlay.visible:
+		printerr("[HEADLESS_VERIFY] FAIL: underwater_changed(true) did not activate HUD tint is_underwater=%s" % str(hud._is_underwater))
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	player2.underwater_changed.emit(false)
+	if hud._is_underwater:
+		printerr("[HEADLESS_VERIFY] FAIL: underwater_changed(false) did not clear HUD tint flag")
 		root_node2.queue_free()
 		await process_frame
 		_cleanup_dir(save_dir)
