@@ -53,3 +53,18 @@ exclusive third-party-free authorship. See `AI_DISCLOSURE.md` for full details.
 Any third-party CC0 assets imported via `tools/assets/cc0_asset_library.py` are
 tracked in `assets/CC0_ATTRIBUTION.md` and remain under **CC0-1.0** (explicitly
 excluded from `All Rights Reserved`).
+
+## 5. Phase A Media Router Provenance & OpenGame GCD Boundary
+
+- **Provenance Ledger (`.forge/ledger.jsonl`)**: Phase A's 4-tier adaptive media
+  router records asset generation provenance in `<project>/.forge/ledger.jsonl`.
+  `.forge/` and dev-only intermediates (`.skin.png`, `.whitebox.png`,
+  `.whitebox_parts.png`, `.painted.png`, `.projection.json`) are excluded from
+  exported player builds.
+- **Pixel Refinement**: Deterministic Pillow + NumPy pixel refinement
+  (`tools/assets/pixel_refine.py`) introduces no third-party asset license
+  encumbrance.
+- **OpenGame GCD (`opengame.io/gcd`)**: Explicitly **excluded** from this
+  repository, runtime templates, plugins, and engine asset catalogs. OpenGame
+  GCD assets are usable only externally by creators in independent closed-source
+  games.
