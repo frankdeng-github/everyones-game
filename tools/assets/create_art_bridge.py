@@ -662,6 +662,126 @@ def sync_from_create_art(
     return {"ok": True, "synced": synced, "skipped": skipped}
 
 
+def _save_generated_asset(
+    root: Path,
+    asset_id: str,
+    meta: dict[str, Any],
+    raw_bytes: bytes,
+    *,
+    source: str,
+) -> None:
+    raw_out = root / "outputs" / "art-raw" / f"{asset_id}_gen.png"
+    target_path = root / meta["target_path"]
+    postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root)
+    _save_manifest_entry(root, meta["section"], asset_id, meta["target_path"], meta["target_size"], source=source)
+
+
+def _generate_via_route(
+    root: Path,
+    create_art_url: str,
+    asset_id: str,
+    meta: dict[str, Any],
+    used_prompt: str,
+    model: str,
+    route: str,
+    execute: bool,
+    reference_images: list[Path] | None,
+) -> dict[str, Any]:
+    routed = media_router.route_image(
+        root,
+        asset_id=asset_id,
+        prompt=used_prompt,
+        kind=meta["kind"],
+        target_size=meta["target_size"],
+        route=route,
+        execute=execute,
+        create_art_url=create_art_url,
+        model=model,
+        reference_images=reference_images,
+    )
+    exit_code = int(routed.get("exit_code", EXIT_ERROR))
+    if routed.get("dry_run") or not routed.get("ok") or not routed.get("png_bytes"):
+        return {
+            "ok": bool(routed.get("ok", False)),
+            "asset_id": asset_id,
+            "route": str(routed.get("route") or route),
+            "dry_run": bool(routed.get("dry_run", False)),
+            "exit_code": exit_code,
+            "ledger_entry": routed.get("ledger_entry"),
+            "error": routed.get("error"),
+            "error_code": routed.get("error_code"),
+        }
+    chosen_route = str(routed.get("route") or route)
+    _save_generated_asset(root, asset_id, meta, routed["png_bytes"], source=chosen_route)
+    return {
+        "ok": True,
+        "asset_id": asset_id,
+        "target_path": meta["target_path"],
+        "size": meta["target_size"],
+        "route": chosen_route,
+        "dry_run": False,
+        "qa": {"qa_status": "pass", "target_size": meta["target_size"]},
+        "ledger_entry": routed.get("ledger_entry"),
+        "exit_code": exit_code,
+    }
+
+
+def _request_generate_content(url: str, payload: dict[str, Any]) -> dict[str, Any]:
+    for attempt in range(_HTTP_MAX_RETRIES):
+        try:
+            return _http_json(url, method="POST", payload=payload, timeout=150.0)
+        except RuntimeError as exc:
+            err_str = str(exc)
+            is_transient = any(f"HTTP {code} " in err_str for code in _TRANSIENT_HTTP_STATUSES) or "timed out" in err_str.lower()
+            if is_transient and attempt + 1 < _HTTP_MAX_RETRIES:
+                time.sleep(_HTTP_BACKOFF_BASE_S * (2 ** attempt))
+                continue
+            raise
+    return {}
+
+
+def _extract_inline_image_and_reason(resp: dict[str, Any]) -> tuple[bytes, str | None]:
+    prompt_feedback = resp.get("promptFeedback") or resp.get("prompt_feedback") or {}
+    if isinstance(prompt_feedback, dict) and prompt_feedback.get("blockReason"):
+        raise RuntimeError(f"generateContent blocked: blockReason={prompt_feedback['blockReason']}")
+
+    finish_reason: str | None = None
+    b64_data = None
+    for cand in resp.get("candidates", []):
+        if not isinstance(cand, dict):
+            continue
+        raw_reason = cand.get("finishReason") or cand.get("finish_reason") or cand.get("stop_reason")
+        if raw_reason:
+            finish_reason = str(raw_reason).strip().upper()
+            if finish_reason in _ABORTED_FINISH_REASONS:
+                raise RuntimeError(f"generateContent aborted: finish_reason={finish_reason}")
+        for part in (cand.get("content") or {}).get("parts", []):
+            inline = part.get("inlineData") or part.get("inline_data")
+            if inline and inline.get("data"):
+                b64_data = inline["data"]
+                break
+        if b64_data:
+            break
+
+    if not b64_data:
+        raise RuntimeError("No inline image data returned from generateContent")
+    return base64.b64decode(b64_data), finish_reason
+
+
+def _extract_token_usage(resp: dict[str, Any]) -> dict[str, int]:
+    usage_raw = resp.get("usageMetadata") or resp.get("usage") or {}
+    if not isinstance(usage_raw, dict):
+        usage_raw = {}
+    token_usage = {
+        "prompt_tokens": int(usage_raw.get("promptTokenCount") or usage_raw.get("prompt_tokens") or usage_raw.get("input_tokens") or 0),
+        "completion_tokens": int(usage_raw.get("candidatesTokenCount") or usage_raw.get("completion_tokens") or usage_raw.get("output_tokens") or 0),
+        "total_tokens": int(usage_raw.get("totalTokenCount") or usage_raw.get("total_tokens") or 0),
+    }
+    if token_usage["total_tokens"] == 0 and (token_usage["prompt_tokens"] or token_usage["completion_tokens"]):
+        token_usage["total_tokens"] = token_usage["prompt_tokens"] + token_usage["completion_tokens"]
+    return token_usage
+
+
 def generate_single(
     root: Path,
     create_art_url: str,
@@ -683,105 +803,16 @@ def generate_single(
     used_prompt = prompt or build_prompt(meta)
 
     if route != "create_art":
-        routed = media_router.route_image(
-            root,
-            asset_id=asset_id,
-            prompt=used_prompt,
-            kind=meta["kind"],
-            target_size=meta["target_size"],
-            route=route,
-            execute=execute,
-            create_art_url=create_art_url,
-            model=model,
-            reference_images=reference_images,
+        return _generate_via_route(
+            root, create_art_url, asset_id, meta, used_prompt, model, route, execute, reference_images
         )
-        exit_code = int(routed.get("exit_code", EXIT_ERROR))
-        if routed.get("dry_run") or not routed.get("ok") or not routed.get("png_bytes"):
-            return {
-                "ok": bool(routed.get("ok", False)),
-                "asset_id": asset_id,
-                "route": str(routed.get("route") or route),
-                "dry_run": bool(routed.get("dry_run", False)),
-                "exit_code": exit_code,
-                "ledger_entry": routed.get("ledger_entry"),
-                "error": routed.get("error"),
-                "error_code": routed.get("error_code"),
-            }
-        raw_bytes = routed["png_bytes"]
-        raw_out = root / "outputs" / "art-raw" / f"{asset_id}_gen.png"
-        target_path = root / meta["target_path"]
-        postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root)
-        chosen_route = str(routed.get("route") or route)
-        _save_manifest_entry(root, meta["section"], asset_id, meta["target_path"], meta["target_size"], source=chosen_route)
-        return {
-            "ok": True,
-            "asset_id": asset_id,
-            "target_path": meta["target_path"],
-            "size": meta["target_size"],
-            "route": chosen_route,
-            "dry_run": False,
-            "qa": {"qa_status": "pass", "target_size": meta["target_size"]},
-            "ledger_entry": routed.get("ledger_entry"),
-            "exit_code": exit_code,
-        }
 
     url = f"{create_art_url.rstrip('/')}/v1beta/models/{model}:generateContent"
     payload = {"contents": [{"parts": [{"text": used_prompt}]}]}
-    resp: dict[str, Any] = {}
-    for attempt in range(_HTTP_MAX_RETRIES):
-        try:
-            resp = _http_json(url, method="POST", payload=payload, timeout=150.0)
-            break
-        except RuntimeError as exc:
-            err_str = str(exc)
-            is_transient = any(f"HTTP {code} " in err_str for code in _TRANSIENT_HTTP_STATUSES) or "timed out" in err_str.lower()
-            if is_transient and attempt + 1 < _HTTP_MAX_RETRIES:
-                time.sleep(_HTTP_BACKOFF_BASE_S * (2 ** attempt))
-                continue
-            raise
-
-    prompt_feedback = resp.get("promptFeedback") or resp.get("prompt_feedback") or {}
-    if isinstance(prompt_feedback, dict) and prompt_feedback.get("blockReason"):
-        raise RuntimeError(f"generateContent blocked: blockReason={prompt_feedback['blockReason']}")
-
-    finish_reason: str | None = None
-    b64_data = None
-    for cand in resp.get("candidates", []):
-        if not isinstance(cand, dict):
-            continue
-        raw_reason = cand.get("finishReason") or cand.get("finish_reason") or cand.get("stop_reason")
-        if raw_reason:
-            finish_reason = str(raw_reason).strip().upper()
-            if finish_reason in _ABORTED_FINISH_REASONS:
-                raise RuntimeError(f"generateContent aborted: finish_reason={finish_reason}")
-        parts = (cand.get("content") or {}).get("parts", [])
-        for part in parts:
-            inline = part.get("inlineData") or part.get("inline_data")
-            if inline and inline.get("data"):
-                b64_data = inline["data"]
-                break
-        if b64_data:
-            break
-
-    if not b64_data:
-        raise RuntimeError("No inline image data returned from generateContent")
-
-    usage_raw = resp.get("usageMetadata") or resp.get("usage") or {}
-    if not isinstance(usage_raw, dict):
-        usage_raw = {}
-    token_usage = {
-        "prompt_tokens": int(usage_raw.get("promptTokenCount") or usage_raw.get("prompt_tokens") or usage_raw.get("input_tokens") or 0),
-        "completion_tokens": int(usage_raw.get("candidatesTokenCount") or usage_raw.get("completion_tokens") or usage_raw.get("output_tokens") or 0),
-        "total_tokens": int(usage_raw.get("totalTokenCount") or usage_raw.get("total_tokens") or 0),
-    }
-    if token_usage["total_tokens"] == 0 and (token_usage["prompt_tokens"] or token_usage["completion_tokens"]):
-        token_usage["total_tokens"] = token_usage["prompt_tokens"] + token_usage["completion_tokens"]
-
-    raw_bytes = base64.b64decode(b64_data)
-    raw_out = root / "outputs" / "art-raw" / f"{asset_id}_gen.png"
-    target_path = root / meta["target_path"]
-    postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root)
-    _save_manifest_entry(root, meta["section"], asset_id, meta["target_path"], meta["target_size"], source="create_art")
+    resp = _request_generate_content(url, payload)
+    raw_bytes, finish_reason = _extract_inline_image_and_reason(resp)
+    token_usage = _extract_token_usage(resp)
+    _save_generated_asset(root, asset_id, meta, raw_bytes, source="create_art")
     media_router.append_ledger_entry(
         root,
         {
