@@ -189,6 +189,8 @@ def test_enqueue_groups_and_records_bridge_state(tmp_path: Path) -> None:
 def test_sync_downloads_postprocesses_and_updates_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _copy_repo_skeleton(tmp_path)
     monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+    stone_png = repo / "assets" / "textures" / "blocks" / "stone.png"
+    stone_png.unlink(missing_ok=True)
     state = _MockCreateArtState()
     server, url = _start_mock_server(state)
     try:
@@ -215,6 +217,8 @@ def test_sync_downloads_postprocesses_and_updates_manifest(tmp_path: Path, monke
 def test_generate_single_posts_to_gemini_and_updates_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _copy_repo_skeleton(tmp_path)
     monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+    stone_png = repo / "assets" / "textures" / "blocks" / "stone.png"
+    stone_png.unlink(missing_ok=True)
     state = _MockCreateArtState()
     server, url = _start_mock_server(state)
     try:
@@ -266,6 +270,8 @@ def test_scan_assets_includes_key_prompt_and_gaps(tmp_path: Path) -> None:
 def test_sync_rejects_invalid_candidate_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _copy_repo_skeleton(tmp_path)
     monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+    stone_png = repo / "assets" / "textures" / "blocks" / "stone.png"
+    stone_png.unlink(missing_ok=True)
     state = _MockCreateArtState()
     state.jobs[0]["tasks"][0]["candidates"] = [{"version": "../evil", "approved": True}]
     server, url = _start_mock_server(state)
@@ -279,6 +285,8 @@ def test_sync_rejects_invalid_candidate_version(tmp_path: Path, monkeypatch: pyt
 def test_entity_concept_scan_enqueue_override_and_highres_postprocess(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _copy_repo_skeleton(tmp_path)
     monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+    stone_png = repo / "assets" / "textures" / "blocks" / "stone.png"
+    stone_png.unlink(missing_ok=True)
 
     scan = create_art_bridge.scan_assets(repo)
     by_id = {item["id"]: item for item in scan["items"]}
@@ -364,6 +372,8 @@ def test_http_json_surfaces_create_art_error_message() -> None:
 def test_sync_skips_studio_tasks_and_keeps_newest_job_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _copy_repo_skeleton(tmp_path)
     monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+    stone_png = repo / "assets" / "textures" / "blocks" / "stone.png"
+    stone_png.unlink(missing_ok=True)
     state = _MockCreateArtState()
     # Newer job-2 has coal completed; older job-1 also has coal completed (must not overwrite)
     state.jobs.insert(
@@ -483,3 +493,64 @@ def test_block_texture_enqueue_uses_owning_name_material_prompt_and_no_refs(tmp_
     assert "not full green" in by_key["grass_side"]["prompt"].lower()
     assert "referenceFiles" not in by_key["dirt"]
     assert "referenceFiles" not in by_key["grass_side"]
+
+
+def test_generate_single_routed_procedural_and_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = _copy_repo_skeleton(tmp_path)
+    monkeypatch.setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+    for k in ("EG_CREATE_ART_URL", "CREATE_ART_URL", "GEMINI_API_KEY", "OPENAI_API_KEY", "EG_CODEX_BIN", "EG_AGY_BIN"):
+        monkeypatch.delenv(k, raising=False)
+    stone_png = repo / "assets" / "textures" / "blocks" / "stone.png"
+    stone_png.unlink(missing_ok=True)
+
+    # With an API key configured, dry-run on auto route returns exit_code=2 without writing target file
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-" + "0" * 16)
+    dry = create_art_bridge.generate_single(
+        repo,
+        "http://127.0.0.1:1",
+        asset_id="stone",
+        route="auto",
+        execute=False,
+    )
+    assert dry["dry_run"] is True
+    assert dry["exit_code"] == 2
+    assert not (repo / "assets" / "textures" / "blocks" / "stone.png").exists()
+
+    # With no API keys and empty PATH, auto route falls through to procedural (exit_code=0)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("PATH", "")
+    auto_proc = create_art_bridge.generate_single(
+        repo,
+        "http://127.0.0.1:1",
+        asset_id="stone",
+        route="auto",
+        execute=False,
+    )
+    assert auto_proc["ok"] is True
+    assert auto_proc["route"] == "procedural"
+    assert auto_proc["exit_code"] == 0
+    stone_png.unlink(missing_ok=True)
+
+    # CLI doctor subcommand returns 0 and lists routes
+    rc_doc = create_art_bridge.main(["doctor", "--root", str(repo), "--create-art-url", "http://127.0.0.1:1"])
+    assert rc_doc == 0
+    doc_out = json.loads(capsys.readouterr().out)
+    assert doc_out["ok"] is True
+    assert "routes" in doc_out
+
+    # Procedural route executes offline, writes 16x16 PNG, updates manifest source="procedural"
+    proc_res = create_art_bridge.generate_single(
+        repo,
+        "http://127.0.0.1:1",
+        asset_id="stone",
+        route="procedural",
+        execute=True,
+    )
+    assert proc_res["ok"] is True
+    assert proc_res["route"] == "procedural"
+    assert proc_res["exit_code"] == 0
+    stone_png = repo / "assets" / "textures" / "blocks" / "stone.png"
+    assert stone_png.is_file()
+    manifest = json.loads((repo / "assets" / "manifest.json").read_text(encoding="utf-8"))
+    stone_entry = next(item for item in manifest["textures"] if item["name"] == "stone")
+    assert stone_entry["source"] == "procedural"
