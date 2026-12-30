@@ -21,12 +21,15 @@ from wave1_workspace_contracts import (
     CARD_ITEM_STATUSES,
     CARD_TEMPLATES,
     CARD_VERSION,
+    CHECKLIST_VERDICTS,
+    CONTEXT_FILES,
     MAX_BODY_LEN,
     MAX_CARD_BYTES,
     MAX_CARD_ITEMS,
     MAX_MEDIA_BYTES,
     MAX_SUMMARY_LEN,
     MAX_TITLE_LEN,
+    SECRET_PREFIXES,
     WORKSPACE_FORMAT,
     WORKSPACE_VERSION,
 )
@@ -69,6 +72,8 @@ _CARD_TOP_KEYS = frozenset({
     "sample",
     "step_id",
     "updated",
+    "human_playtested",
+    "brief_ref",
 })
 
 _CARD_ITEM_KEYS = frozenset({
@@ -91,6 +96,9 @@ _CARD_ITEM_KEYS = frozenset({
     "model",
     "receipt_id",
     "review_note",
+    "brief_item_id",
+    "verdict",
+    "evidence",
 })
 
 
@@ -232,6 +240,10 @@ def validate_card_document(data: dict[str, Any], card_dir: Path | None = None) -
             errors.append("summary must be a string")
         elif len(summary) > MAX_SUMMARY_LEN:
             errors.append(f"summary exceeds {MAX_SUMMARY_LEN} characters")
+    if "human_playtested" in data and not isinstance(data["human_playtested"], bool):
+        errors.append("human_playtested must be a boolean")
+    if "brief_ref" in data:
+        errors.extend(_validate_rel_subpath(data["brief_ref"], "brief_ref"))
 
     items = data.get("items")
     if not isinstance(items, list):
@@ -258,6 +270,12 @@ def validate_card_document(data: dict[str, Any], card_dir: Path | None = None) -
 
             if "status" in item and item["status"] not in CARD_ITEM_STATUSES:
                 errors.append(f"items[{idx}].status invalid: {item['status']!r}")
+            if "verdict" in item and item["verdict"] not in CHECKLIST_VERDICTS:
+                errors.append(f"items[{idx}].verdict invalid: {item['verdict']!r}")
+            if "brief_item_id" in item and (not isinstance(item["brief_item_id"], str) or not item["brief_item_id"].strip()):
+                errors.append(f"items[{idx}].brief_item_id must be a non-empty string")
+            if "evidence" in item:
+                errors.extend(_validate_rel_subpath(item["evidence"], f"items[{idx}].evidence"))
             if "title" in item and (not isinstance(item["title"], str) or len(item["title"]) > MAX_TITLE_LEN):
                 errors.append(f"items[{idx}].title invalid or too long")
             if "body" in item and (not isinstance(item["body"], str) or len(item["body"]) > MAX_BODY_LEN):
@@ -420,4 +438,54 @@ def upsert_card(
         "step_path": step_path,
         "etag": compute_etag(new_bytes),
         "card": card_data,
+    }
+
+
+MAX_CONTEXT_BYTES = 64 * 1024
+
+
+def _resolve_context_path(project_root: Path, name: str) -> Path:
+    if not isinstance(name, str) or name not in CONTEXT_FILES:
+        raise ValueError(f"Invalid context file {name!r}; allowed: {list(CONTEXT_FILES)}")
+    ctx_root = (project_root / "workspace" / "context").resolve()
+    target = (ctx_root / name).resolve()
+    if not target.is_relative_to(ctx_root):
+        raise ValueError(f"Context path escapes workspace/context: {name!r}")
+    return target
+
+
+def read_context_file(project_root: Path, name: str) -> dict[str, Any]:
+    try:
+        target = _resolve_context_path(project_root, name)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not target.is_file():
+        return {"ok": True, "name": name, "exists": False, "content": ""}
+    return {
+        "ok": True,
+        "name": name,
+        "exists": True,
+        "content": target.read_text(encoding="utf-8"),
+    }
+
+
+def write_context_file(project_root: Path, name: str, content: str) -> dict[str, Any]:
+    try:
+        target = _resolve_context_path(project_root, name)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not isinstance(content, str):
+        return {"ok": False, "error": "content must be a string"}
+    raw = content.encode("utf-8")
+    if len(raw) > MAX_CONTEXT_BYTES:
+        return {"ok": False, "error": f"content exceeds {MAX_CONTEXT_BYTES} bytes ({len(raw)} bytes)"}
+    for prefix in SECRET_PREFIXES:
+        if prefix in content:
+            return {"ok": False, "error": f"content rejected: contains forbidden secret prefix {prefix!r}"}
+    _atomic_write_bytes(target, raw)
+    return {
+        "ok": True,
+        "name": name,
+        "bytes": len(raw),
+        "path": str(target.relative_to(project_root)),
     }

@@ -63,6 +63,8 @@ export const state = {
     draftDoc: null,
     viewOverride: "",
     deliveryResult: null,
+    gaps: null,
+    checklistFilter: "all",
   },
   fileActivity: {
     mode: "",

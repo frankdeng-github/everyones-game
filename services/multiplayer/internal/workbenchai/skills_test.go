@@ -99,3 +99,20 @@ func TestGetSkillsHealthEndpoint(t *testing.T) {
 		t.Fatalf("expected OK=true and %d skills, got ok=%v len=%d errs=%v", len(canonicalSkillNames()), resp.OK, len(resp.Skills), resp.Errors)
 	}
 }
+
+
+func TestRouteSkillsBriefKeywords(t *testing.T) {
+	for _, kw := range []string{"brief", "concept", "pitch", "chipset", "genre", "玩法", "立项", "策划"} {
+		skills := routeSkillsForRequest("", "help me with "+kw)
+		found := false
+		for _, s := range skills {
+			if s == "game-concept-and-brief" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected game-concept-and-brief for keyword %q, got %v", kw, skills)
+		}
+	}
+}

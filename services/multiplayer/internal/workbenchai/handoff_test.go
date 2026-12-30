@@ -151,3 +151,22 @@ func TestLoadProjectContextBlockAndTruncation(t *testing.T) {
 		t.Fatalf("expected truncated length 30, got %d", len(trunc))
 	}
 }
+
+
+func TestLoadProjectContextBlockBriefFirstWithGuardrail(t *testing.T) {
+	projDir := t.TempDir()
+	ctxDir := filepath.Join(projDir, "workspace", "context")
+	_ = os.MkdirAll(ctxDir, 0o755)
+	_ = os.WriteFile(filepath.Join(ctxDir, "brief.md"), []byte("## Keep\n- Voxel charm\n## Avoid\n- Realistic gore"), 0o644)
+	_ = os.WriteFile(filepath.Join(ctxDir, "goals.md"), []byte("Build a cozy voxel RPG."), 0o644)
+
+	full := LoadProjectContextBlock(projDir, 6000)
+	briefIdx := strings.Index(full, "### Game Brief & Keep/Avoid Guardrails (brief.md)")
+	goalsIdx := strings.Index(full, "### Project Goals (goals.md)")
+	if briefIdx < 0 || goalsIdx < 0 || briefIdx > goalsIdx {
+		t.Fatalf("expected brief.md before goals.md, got:\n%s", full)
+	}
+	if !strings.Contains(full, "Never violate") || !strings.Contains(full, "Keep") || !strings.Contains(full, "Avoid") {
+		t.Fatalf("expected explicit Keep/Avoid guardrail instruction, got:\n%s", full)
+	}
+}

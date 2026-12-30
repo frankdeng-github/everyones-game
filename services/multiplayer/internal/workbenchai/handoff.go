@@ -35,16 +35,22 @@ func handoffsDir(projectPath string) string {
 	return filepath.Join(projectPath, ".studio", "handoffs")
 }
 
-// LoadProjectContextBlock reads <project>/workspace/context/{goals.md,style.md,preferences.md}
+// LoadProjectContextBlock reads <project>/workspace/context/{brief.md,goals.md,style.md,preferences.md}
 // and returns a combined context block truncated to maxChars.
 func LoadProjectContextBlock(projectPath string, maxChars int) string {
 	files := []struct {
 		name  string
 		label string
+		note  string
 	}{
-		{"goals.md", "Project Goals"},
-		{"style.md", "Style Guide"},
-		{"preferences.md", "Preferences"},
+		{
+			"brief.md",
+			"Game Brief & Keep/Avoid Guardrails",
+			"IMPORTANT: Never violate any Keep or Avoid guardrail items defined in this brief.",
+		},
+		{"goals.md", "Project Goals", ""},
+		{"style.md", "Style Guide", ""},
+		{"preferences.md", "Preferences", ""},
 	}
 	var b strings.Builder
 	for _, f := range files {
@@ -60,7 +66,11 @@ func LoadProjectContextBlock(projectPath string, maxChars int) string {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		fmt.Fprintf(&b, "### %s (%s)\n%s", f.label, f.name, text)
+		fmt.Fprintf(&b, "### %s (%s)\n", f.label, f.name)
+		if f.note != "" {
+			fmt.Fprintf(&b, "%s\n", f.note)
+		}
+		b.WriteString(text)
 	}
 	out := b.String()
 	if maxChars > 0 && len(out) > maxChars {
