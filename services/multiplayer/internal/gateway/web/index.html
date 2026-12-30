@@ -6,6 +6,8 @@
   <title>everyones-game — AI 编辑工作台</title>
   <link rel="icon" href="/favicon.ico" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/cards.css">
+  <link rel="stylesheet" href="/static/activity.css">
 </head>
 <body>
   <header class="topbar">
@@ -17,6 +19,13 @@
       </div>
     </div>
     <div class="topbar-actions">
+      <label class="topbar-map-select">
+        <span>当前项目</span>
+        <select id="select-active-project" aria-label="选择当前激活项目">
+          <option value="sample_project" selected>sample_project</option>
+          <option value="__repo__">__repo__ (全局仓库)</option>
+        </select>
+      </label>
       <label class="topbar-map-select">
         <span>当前地图</span>
         <select id="select-active-map" aria-label="选择当前激活地图预设"></select>
@@ -41,6 +50,7 @@
               <option value="">当前新对话</option>
             </select>
             <button type="button" class="btn btn-ghost btn-sm" id="btn-new-chat">新对话</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-handoff-chat">交接续写</button>
             <button type="button" class="btn btn-ghost btn-sm" id="btn-runtime-settings">CLI 设置</button>
           </div>
         </div>
@@ -75,6 +85,20 @@
         </div>
       </div>
 
+      <div class="handoff-banner" id="handoff-banner" role="status" hidden>
+        <span class="handoff-banner-text">当前对话轮次较多，建议生成交接摘要并开启新会话以保持上下文质量。</span>
+        <div class="handoff-banner-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-handoff-now">立即交接</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-handoff-later">稍后提醒</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-handoff-dismiss" aria-label="关闭交接提示">忽略</button>
+        </div>
+      </div>
+
+      <details class="activity-drawer" id="activity-drawer">
+        <summary class="activity-drawer-summary">文件活动与快照对比</summary>
+        <div class="activity-drawer-body" id="activity-drawer-body"></div>
+      </details>
+
       <div class="chat-messages" id="chat-messages" tabindex="0">
         <div class="chat-empty" id="chat-empty">
           <p>在这里直接向 AI 下达指令，修改方块、物品、角色怪物、地图预设、结构蓝图或后端逻辑。</p>
@@ -99,6 +123,7 @@
         <button type="button" role="tab" id="tab-maps" aria-selected="false">地图设计</button>
         <button type="button" role="tab" id="tab-lobby" aria-selected="false">联机大厅</button>
         <button type="button" role="tab" id="tab-art" aria-selected="false">美术工坊</button>
+        <button type="button" role="tab" id="tab-cards" aria-selected="false">创作评审板</button>
         <button type="button" role="tab" id="tab-engine" aria-selected="false">引擎与体检</button>
       </div>
 
@@ -557,6 +582,9 @@
         </div>
         <pre class="verify-output" id="verify-output">点击顶部「运行一键体检」查看结果。</pre>
       </div>
+
+      <!-- Panel 7: Workspace Cards Board -->
+      <div role="tabpanel" id="panel-cards" aria-labelledby="tab-cards" class="tabpanel" hidden></div>
     </section>
   </main>
 
@@ -760,6 +788,43 @@
     <div class="dialog-actions">
       <button type="button" class="btn btn-ghost" id="btn-runtime-close">关闭</button>
     </div>
+  </dialog>
+
+  <!-- Native Modal Dialogs: Workspace Cards & File Diff -->
+  <dialog id="card-new-dialog" closedby="any" aria-labelledby="card-new-dialog-title" class="card-modal">
+    <div class="dialog-head-row">
+      <h1 id="card-new-dialog-title">新建评审卡片</h1>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('dialog').close()">关闭</button>
+    </div>
+  </dialog>
+
+  <dialog id="card-conflict-dialog" closedby="any" aria-labelledby="card-conflict-dialog-title" class="card-modal">
+    <div class="dialog-head-row">
+      <h1 id="card-conflict-dialog-title">卡片版本冲突</h1>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('dialog').close()">关闭</button>
+    </div>
+  </dialog>
+
+  <dialog id="context-dialog" closedby="any" aria-labelledby="context-dialog-title" class="card-modal card-context-modal">
+    <div class="dialog-head-row">
+      <h1 id="context-dialog-title">项目上下文</h1>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('dialog').close()">关闭</button>
+    </div>
+  </dialog>
+
+  <dialog id="card-lightbox-dialog" closedby="any" aria-labelledby="card-lightbox-dialog-title" class="card-modal card-lightbox">
+    <div class="dialog-head-row">
+      <h1 id="card-lightbox-dialog-title">资源预览</h1>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('dialog').close()">关闭</button>
+    </div>
+  </dialog>
+
+  <dialog id="file-diff-dialog" closedby="any" aria-labelledby="file-diff-title" class="dialog-wide">
+    <div class="dialog-head-row">
+      <h1 id="file-diff-title">文件差异对比</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-file-diff-close">关闭</button>
+    </div>
+    <div id="file-diff-body" class="file-diff-body"></div>
   </dialog>
 
   <script type="module" src="/static/app.js"></script>

@@ -1,0 +1,195 @@
+.activity-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(90, 74, 62, 0.16);
+  background: rgba(248, 243, 236, 0.72);
+}
+
+.activity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-chip {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(90, 74, 62, 0.1);
+  color: #4a3b31;
+}
+
+.activity-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.activity-follow-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.btn-restore-snapshot {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #C85A32;
+  background: rgba(200, 90, 50, 0.1);
+  color: #9f3f1d;
+  cursor: pointer;
+}
+
+.btn-restore-snapshot:hover {
+  background: rgba(200, 90, 50, 0.18);
+}
+
+.activity-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+}
+
+.activity-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: 1px solid rgba(90, 74, 62, 0.14);
+  border-radius: 6px;
+  background: #fffdf9;
+  cursor: pointer;
+}
+
+.activity-file-row:hover {
+  border-color: #C85A32;
+  background: #fdf6ee;
+}
+
+.activity-file-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.activity-file-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: #2f2620;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-file-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.activity-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.pill-read {
+  background: #7A4E9D;
+}
+
+.pill-write {
+  background: #C85A32;
+}
+
+.activity-file-status {
+  color: #6b5b4f;
+  font-size: 11px;
+}
+
+.activity-diff-stat {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+}
+
+.stat-add {
+  color: #2f7d4a;
+}
+
+.stat-del {
+  color: #b53a2d;
+}
+
+.activity-empty {
+  display: block;
+  padding: 14px 12px;
+  font-size: 13px;
+  color: #6b5b4f;
+}
+
+#file-diff-body {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  background: #fcf9f4;
+  border: 1px solid rgba(90, 74, 62, 0.18);
+  border-radius: 8px;
+  padding: 8px 0;
+  max-height: 68vh;
+  overflow: auto;
+}
+
+.diff-line {
+  padding: 0 12px;
+  white-space: pre;
+}
+
+.diff-file-header {
+  color: #5a4a3e;
+  font-weight: 600;
+}
+
+.diff-hunk {
+  color: #7A4E9D;
+  background: rgba(122, 78, 157, 0.08);
+}
+
+.diff-add {
+  color: #1f6b3a;
+  background: rgba(47, 125, 74, 0.1);
+}
+
+.diff-del {
+  color: #a12d22;
+  background: rgba(181, 58, 45, 0.1);
+}
+
+.diff-empty,
+.diff-loading,
+.diff-error {
+  display: block;
+  padding: 12px;
+  color: #6b5b4f;
+}
+
+.diff-error {
+  color: #a12d22;
+}

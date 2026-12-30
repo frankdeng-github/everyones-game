@@ -97,12 +97,44 @@ func list_ai_sessions(id: String, cb: Callable) -> void:
 	_request_json(HTTPClient.METHOD_GET, "/api/v1/projects/" + id.uri_encode() + "/ai/sessions", null, cb)
 
 
+static func build_abort_path(id: String) -> String:
+	return "/api/v1/projects/" + id.uri_encode() + "/ai/chat/abort"
+
+
+static func build_export_templates_path() -> String:
+	return "/api/v1/projects/export/templates"
+
+
+static func build_workspace_cards_path(id: String) -> String:
+	return "/api/v1/projects/" + id.uri_encode() + "/workspace/cards"
+
+
+static func build_file_activity_path(id: String, session_id: String) -> String:
+	return "/api/v1/projects/" + id.uri_encode() + "/ai/sessions/" + session_id.uri_encode() + "/activity"
+
+
+static func build_handoff_path(id: String, session_id: String) -> String:
+	return "/api/v1/projects/" + id.uri_encode() + "/ai/sessions/" + session_id.uri_encode() + "/handoff"
+
+
 func abort_ai_chat(id: String, session_id: String, cb: Callable) -> void:
-	_request_json(HTTPClient.METHOD_POST, "/api/v1/projects/" + id.uri_encode() + "/ai/abort", {"session_id": session_id}, cb)
+	_request_json(HTTPClient.METHOD_POST, build_abort_path(id), {"session_id": session_id}, cb)
 
 
 func get_export_templates(cb: Callable) -> void:
-	_request_json(HTTPClient.METHOD_GET, "/api/v1/export/templates", null, cb)
+	_request_json(HTTPClient.METHOD_GET, build_export_templates_path(), null, cb)
+
+
+func list_workspace_cards(id: String, cb: Callable) -> void:
+	_request_json(HTTPClient.METHOD_GET, build_workspace_cards_path(id), null, cb)
+
+
+func get_file_activity(id: String, session_id: String, cb: Callable) -> void:
+	_request_json(HTTPClient.METHOD_GET, build_file_activity_path(id, session_id), null, cb)
+
+
+func create_handoff(id: String, session_id: String, mode: String, cb: Callable) -> void:
+	_request_json(HTTPClient.METHOD_POST, build_handoff_path(id, session_id), {"session_id": session_id, "mode": mode}, cb)
 
 
 func export_project(project_id: String, payload: Dictionary, cb: Callable) -> void:

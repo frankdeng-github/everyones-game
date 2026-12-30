@@ -3,8 +3,12 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,4 +154,99 @@ func postJSON[T any](t *testing.T, url, bearer string, body any, wantStatus int)
 		t.Fatalf("decode %s: %v", url, err)
 	}
 	return out
+}
+
+func TestGatewayWorkbenchRoutesIntegration(t *testing.T) {
+	tmpDir := t.TempDir()
+	sampleDir := filepath.Join(tmpDir, "sample_project")
+	if err := os.MkdirAll(sampleDir, 0o755); err != nil {
+		t.Fatalf("mkdir sample_project: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sampleDir, "project.json"), []byte(`{"id":"sample_project","name":"Sample Project"}`), 0o644); err != nil {
+		t.Fatalf("write project.json: %v", err)
+	}
+	cfg := config.Config{
+		ListenAddr:    "127.0.0.1:0",
+		SigningSecret: []byte("test-signing-secret-32-bytes-ok!"),
+		NodeAuthToken: "node-secret-xyz",
+		HeartbeatTTL:  15 * time.Second,
+		SessionTTL:    time.Hour,
+		JoinTicketTTL: time.Minute,
+		WorkbenchRoot: tmpDir,
+		StateDir:      tmpDir,
+	}
+	store := registry.NewStore(nil)
+	tokens := auth.NewTokenService(cfg.SigningSecret, nil)
+	srv := NewServer(cfg, store, tokens, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	paths := []string{
+		"/api/v1/projects/sample_project/workspace/cards",
+		"/api/v1/projects/sample_project/files/activity",
+		"/api/v1/projects/sample_project/ai/handoffs",
+		"/api/v1/export/templates",
+	}
+	for _, p := range paths {
+		resp, err := http.Get(ts.URL + p)
+		if err != nil {
+			t.Fatalf("GET %s: %v", p, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", p, resp.StatusCode)
+		}
+	}
+}
+
+func TestWebShellSmoke(t *testing.T) {
+	cfg := config.Config{
+		ListenAddr:    "127.0.0.1:0",
+		SigningSecret: []byte("test-signing-secret-32-bytes-ok!"),
+		NodeAuthToken: "node-secret-xyz",
+		HeartbeatTTL:  15 * time.Second,
+		SessionTTL:    time.Hour,
+		JoinTicketTTL: time.Minute,
+	}
+	store := registry.NewStore(nil)
+	tokens := auth.NewTokenService(cfg.SigningSecret, nil)
+	srv := NewServer(cfg, store, tokens, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatalf("GET /: %v", err)
+	}
+	bodyBytes, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200", resp.StatusCode)
+	}
+	html := string(bodyBytes)
+	for _, needle := range []string{`id="tab-cards"`, `id="select-active-project"`, `id="file-diff-dialog"`} {
+		if !strings.Contains(html, needle) {
+			t.Fatalf("GET / missing %s", needle)
+		}
+	}
+
+	assets := []string{
+		"/static/js/cards.js",
+		"/static/js/activity.js",
+		"/static/cards.css",
+		"/static/activity.css",
+	}
+	for _, asset := range assets {
+		r, err := http.Get(ts.URL + asset)
+		if err != nil {
+			t.Fatalf("GET %s: %v", asset, err)
+		}
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", asset, r.StatusCode)
+		}
+	}
 }
