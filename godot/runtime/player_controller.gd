@@ -4,8 +4,11 @@ class_name RuntimePlayerController
 signal hotbar_selected(slot_index: int)
 
 const MOVE_SPEED: float = 6.5
-const JUMP_VELOCITY: float = 6.2
+# Keep in sync with scripts/player/player_controller.gd.
+const JUMP_VELOCITY: float = 6.9
 const GRAVITY: float = 18.0
+const JUMP_BUFFER_TIME: float = 0.15
+const COYOTE_TIME: float = 0.1
 const MOUSE_SENSITIVITY: float = 0.0025
 const REACH_DISTANCE: float = 5.5
 const PLAYER_WIDTH: float = 0.7
@@ -23,6 +26,8 @@ var _camera: Camera3D
 var _last_synced_pos: Vector3 = Vector3.INF
 var _audio_manager: Node
 var _footstep_timer: float = 0.0
+var _jump_buffer: float = 0.0
+var _coyote_timer: float = 0.0
 
 func _ready() -> void:
 	world_bridge = get_node_or_null(world_bridge_path)
@@ -68,11 +73,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		_interact_target()
 
 func _physics_process(delta: float) -> void:
-	if not _on_ground:
-		velocity.y -= GRAVITY * delta
-	elif Input.is_action_just_pressed("jump"):
+	if _on_ground:
+		_coyote_timer = COYOTE_TIME
+	else:
+		_coyote_timer = maxf(0.0, _coyote_timer - delta)
+	_jump_buffer = maxf(0.0, _jump_buffer - delta)
+	if Input.is_action_just_pressed("jump"):
+		_jump_buffer = JUMP_BUFFER_TIME
+	# Always apply gravity: the sweep only reports on_ground when it blocks a downward
+	# move, so skipping it while grounded made on_ground flicker and dropped jumps.
+	velocity.y -= GRAVITY * delta
+	if (_jump_buffer > 0.0 or Input.is_action_pressed("jump")) and _coyote_timer > 0.0:
 		velocity.y = JUMP_VELOCITY
 		_on_ground = false
+		_jump_buffer = 0.0
+		_coyote_timer = 0.0
 		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 			_audio_manager.play_sfx("player_jump", -3.0)
 
