@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -1292,5 +1293,245 @@ func TestWorkbenchWebProjectInitAndErrorFormatting(t *testing.T) {
 	}
 	if strings.Contains(string(aiJS), "${errBody.error ||") {
 		t.Fatalf("web/js/ai.js must not interpolate raw errBody.error object")
+	}
+
+	for _, rel := range []string{"web/js/entity3d.js", "web/js/art.js", "web/js/catalog.js", "web/js/sprite.js"} {
+		raw, readErr := fs.ReadFile(workbenchFS, rel)
+		if readErr != nil {
+			t.Fatalf("read %s: %v", rel, readErr)
+		}
+		if !strings.Contains(string(raw), "project_id") {
+			t.Fatalf("%s must pass project_id for Project Sandbox Mode support", rel)
+		}
+	}
+}
+
+func TestWorkbenchArtAnd3DProjectSandboxIsolation(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpRepo := t.TempDir()
+	// Minimal isolated repo copy with real tools/assets scripts via symlink + temp data/assets so repoRoot is never touched.
+	if err := os.Symlink(filepath.Join(repoRoot, "tools"), filepath.Join(tmpRepo, "tools")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(repoRoot, ".agents"), filepath.Join(tmpRepo, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmpRepo, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmpRepo, "assets", "textures", "blocks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpRepo, "data", "blocks.json"), []byte(`[{"id":0,"key":"air","name":"Air","solid":false,"transparent":true,"hardness":0,"light_emission":0,"textures":{}},{"id":1,"key":"dirt","name":"Dirt","solid":true,"transparent":false,"hardness":1,"light_emission":0,"textures":{"top":"dirt","side":"dirt","bottom":"dirt"}}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpRepo, "data", "recipes.json"), []byte(`[]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpRepo, "data", "items.json"), []byte(`[]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpRepo, "data", "entities.json"), []byte(`[{"key":"player","name":"Hero","category":"player","faction":"player","visual_type":"sprite_2d","sprite":"hero","model":"hero","max_hp":100,"move_speed":5.0,"width":0.6,"height":1.8}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpRepo, "assets", "manifest.json"), []byte(`{"textures":[],"sprites":[],"icons":[],"models":[],"concepts":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mock CreateArt HTTP server for enqueue & sync
+	samplePNG := makeTestPNG(t, 16, 16)
+	mockCA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/jobs/from-generic":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"job":{"id":"job-proj-1"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/jobs":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jobs":[{"id":"job-proj-1","tasks":[{"id":"t1","status":"completed","selectedVersion":1,"source":{"kind":"generic","externalKey":"concept_hero"},"candidates":[{"version":1,"approved":true}]}]}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/candidates/job-proj-1/t1/1":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(samplePNG)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockCA.Close()
+	t.Setenv("EG_CREATE_ART_URL", mockCA.URL)
+	t.Setenv("PIXELFIXER_BIN", "/nonexistent/pixelfixer")
+
+	stateDir := t.TempDir()
+	projDir := filepath.Join(t.TempDir(), "sandbox-proj")
+	srv := NewServer(config.Config{WorkbenchRoot: tmpRepo, StateDir: stateDir, EnableRepoMode: false}, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Create project with extends_base_pack: true
+	createBody, _ := json.Marshal(map[string]any{
+		"id":                "sandbox_proj",
+		"name":              "SandboxProj",
+		"path":              projDir,
+		"template":          "blank",
+		"extends_base_pack": true,
+	})
+	reqProj, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/projects", bytes.NewReader(createBody))
+	reqProj.Header.Set("Content-Type", "application/json")
+	reqProj.Header.Set("Origin", ts.URL)
+	respProj, err := http.DefaultClient.Do(reqProj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respProj.Body.Close()
+	if respProj.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/v1/projects = %d, want 201", respProj.StatusCode)
+	}
+
+	// 1. Concept enqueue in Project Mode succeeds; without project_id returns 403 repo_mode_disabled
+	enqReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/workbench/entities/player/concept/enqueue", strings.NewReader(`{"project_id":"sandbox_proj","prompt":"sunlit hero"}`))
+	enqReq.Header.Set("Content-Type", "application/json")
+	enqReq.Header.Set("Origin", ts.URL)
+	enqResp, err := http.DefaultClient.Do(enqReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enqRaw, _ := io.ReadAll(enqResp.Body)
+	_ = enqResp.Body.Close()
+	if enqResp.StatusCode != http.StatusOK {
+		t.Fatalf("Project concept enqueue = %d %s, want 200", enqResp.StatusCode, string(enqRaw))
+	}
+	if _, err := os.Stat(filepath.Join(projDir, "outputs", "art-raw", "bridge-state.json")); err != nil {
+		t.Fatalf("expected bridge-state.json in project dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmpRepo, "outputs", "art-raw", "bridge-state.json")); !os.IsNotExist(err) {
+		t.Fatalf("repo dir must remain untouched")
+	}
+
+	blockedEnq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/workbench/entities/player/concept/enqueue", strings.NewReader(`{"prompt":"blocked"}`))
+	blockedEnq.Header.Set("Content-Type", "application/json")
+	blockedEnq.Header.Set("Origin", ts.URL)
+	blockedResp, err := http.DefaultClient.Do(blockedEnq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = blockedResp.Body.Close()
+	if blockedResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("Repo concept enqueue without project_id = %d, want 403", blockedResp.StatusCode)
+	}
+
+	// 2. Art sync in Project Mode downloads into project sandbox & serves via /assets/concepts/entities/hero.png?project_id=sandbox_proj
+	syncReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/workbench/art/sync", strings.NewReader(`{"project_id":"sandbox_proj"}`))
+	syncReq.Header.Set("Content-Type", "application/json")
+	syncReq.Header.Set("Origin", ts.URL)
+	syncResp, err := http.DefaultClient.Do(syncReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncRaw, _ := io.ReadAll(syncResp.Body)
+	_ = syncResp.Body.Close()
+	if syncResp.StatusCode != http.StatusOK || !strings.Contains(string(syncRaw), "concept_hero") {
+		t.Fatalf("Project art sync = %d %s, want 200 with concept_hero", syncResp.StatusCode, string(syncRaw))
+	}
+	if _, err := os.Stat(filepath.Join(projDir, "assets", "concepts", "entities", "hero.png")); err != nil {
+		t.Fatalf("expected concept PNG in project sandbox: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmpRepo, "assets", "concepts", "entities", "hero.png")); !os.IsNotExist(err) {
+		t.Fatalf("concept PNG must not be written to repo root")
+	}
+	getConcept, err := http.Get(ts.URL + "/assets/concepts/entities/hero.png?project_id=sandbox_proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = getConcept.Body.Close()
+	if getConcept.StatusCode != http.StatusOK {
+		t.Fatalf("GET project concept asset = %d, want 200", getConcept.StatusCode)
+	}
+
+	// 3. Block texture upload & Sprite upload in Project Mode
+	texReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/workbench/blocks/textures/dirt?project_id=sandbox_proj", bytes.NewReader(samplePNG))
+	texReq.Header.Set("Content-Type", "image/png")
+	texReq.Header.Set("Origin", ts.URL)
+	texResp, err := http.DefaultClient.Do(texReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texRaw, _ := io.ReadAll(texResp.Body)
+	_ = texResp.Body.Close()
+	if texResp.StatusCode != http.StatusOK {
+		t.Fatalf("Project block texture upload = %d %s, want 200", texResp.StatusCode, string(texRaw))
+	}
+	if _, err := os.Stat(filepath.Join(projDir, "assets", "textures", "blocks", "dirt.png")); err != nil {
+		t.Fatalf("expected dirt.png in project sandbox: %v", err)
+	}
+	getTex, err := http.Get(ts.URL + "/assets/blocks/dirt.png?project_id=sandbox_proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = getTex.Body.Close()
+	if getTex.StatusCode != http.StatusOK {
+		t.Fatalf("GET project block texture = %d, want 200", getTex.StatusCode)
+	}
+
+	sprReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/workbench/sprites/hero?project_id=sandbox_proj", bytes.NewReader(samplePNG))
+	sprReq.Header.Set("Content-Type", "image/png")
+	sprReq.Header.Set("Origin", ts.URL)
+	sprResp, err := http.DefaultClient.Do(sprReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sprResp.Body.Close()
+	if sprResp.StatusCode != http.StatusOK {
+		t.Fatalf("Project sprite upload = %d, want 200", sprResp.StatusCode)
+	}
+
+	// 4. Model upload & visual mode activation in Project Mode writes only project overlay
+	fakeGLB := append([]byte("glTF"), make([]byte, 24)...)
+	modReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/workbench/entities/player/model/upload?project_id=sandbox_proj", bytes.NewReader(fakeGLB))
+	modReq.Header.Set("Content-Type", "model/gltf-binary")
+	modReq.Header.Set("Origin", ts.URL)
+	modResp, err := http.DefaultClient.Do(modReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = modResp.Body.Close()
+	if modResp.StatusCode != http.StatusOK {
+		t.Fatalf("Project model upload = %d, want 200", modResp.StatusCode)
+	}
+	getMod, err := http.Get(ts.URL + "/assets/models/entities/hero.glb?project_id=sandbox_proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = getMod.Body.Close()
+	if getMod.StatusCode != http.StatusOK {
+		t.Fatalf("GET project model asset = %d, want 200", getMod.StatusCode)
+	}
+
+	visReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/workbench/entities/player/visual", strings.NewReader(`{"project_id":"sandbox_proj","visual_type":"model_3d","model":"hero"}`))
+	visReq.Header.Set("Content-Type", "application/json")
+	visReq.Header.Set("Origin", ts.URL)
+	visResp, err := http.DefaultClient.Do(visReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = visResp.Body.Close()
+	if visResp.StatusCode != http.StatusOK {
+		t.Fatalf("Project entity visual put = %d, want 200", visResp.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(projDir, "entities", "player.json")); err != nil {
+		t.Fatalf("expected project entities/player.json overlay: %v", err)
+	}
+
+	// 5. Godot reimport in Project Mode returns 200 overlay mode; without project_id returns 403
+	reimpReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/workbench/godot/reimport", strings.NewReader(`{"project_id":"sandbox_proj"}`))
+	reimpReq.Header.Set("Content-Type", "application/json")
+	reimpReq.Header.Set("Origin", ts.URL)
+	reimpResp, err := http.DefaultClient.Do(reimpReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = reimpResp.Body.Close()
+	if reimpResp.StatusCode != http.StatusOK {
+		t.Fatalf("Project godot reimport = %d, want 200", reimpResp.StatusCode)
 	}
 }

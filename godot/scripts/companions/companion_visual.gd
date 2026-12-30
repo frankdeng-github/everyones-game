@@ -30,10 +30,16 @@ func _ready() -> void:
 	_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	_sprite.pixel_size = 0.05
 	_sprite.offset = Vector2(0, 12)
-	var tex_path := ProjectSettings.globalize_path("res://../assets/sprites/companion.png")
+	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
 	var img: Image = null
-	if FileAccess.file_exists(tex_path):
-		img = Image.load_from_file(tex_path)
+	if not env_proj.is_empty():
+		var proj_tex := env_proj.path_join("assets/sprites/companion.png")
+		if FileAccess.file_exists(proj_tex):
+			img = Image.load_from_file(proj_tex)
+	if img == null:
+		var tex_path := ProjectSettings.globalize_path("res://../assets/sprites/companion.png")
+		if FileAccess.file_exists(tex_path):
+			img = Image.load_from_file(tex_path)
 	if img == null:
 		img = Image.create(16, 24, false, Image.FORMAT_RGBA8)
 		img.fill(Color(0.35, 0.85, 0.95, 1.0))

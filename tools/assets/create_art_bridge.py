@@ -152,28 +152,95 @@ def _save_manifest_entry(root: Path, section: str, name: str, rel_path: str, siz
     save_manifest(root, manifest)
 
 
+def _short_key(raw: Any) -> str:
+    s = str(raw or "").strip()
+    if ":" in s:
+        return s.rsplit(":", 1)[-1].strip()
+    return s
+
+
+def _project_extends_base_pack(root: Path) -> bool:
+    proj_json = root / "project.json"
+    if not proj_json.is_file():
+        return False
+    try:
+        doc = json.loads(proj_json.read_text(encoding="utf-8"))
+        return isinstance(doc, dict) and bool(doc.get("extends_base_pack"))
+    except Exception:
+        return False
+
+
+def _effective_base_root(root: Path, base_root: Path | None) -> Path | None:
+    if base_root is None:
+        return None
+    try:
+        if base_root.resolve() == root.resolve():
+            return None
+    except OSError:
+        if base_root == root:
+            return None
+    if not _project_extends_base_pack(root):
+        return None
+    return base_root
+
+
 def _load_project_records(root: Path, kind: str) -> list[dict[str, Any]]:
-    """Load block/entity/item records from <root>/<kind>/*.json or <root>/data/<kind>.json."""
+    """Load block/entity/item records from <root>/<kind>.json, <root>/<kind>/*.json, or <root>/data/<kind>.json."""
+    records: list[dict[str, Any]] = []
+    flat_path = root / f"{kind}.json"
+    if flat_path.is_file():
+        data = json.loads(flat_path.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            records.extend(item for item in data if isinstance(item, dict))
+        elif isinstance(data, dict):
+            records.append(data)
     dir_path = root / kind
     if dir_path.is_dir():
-        records: list[dict[str, Any]] = []
         for p in sorted(dir_path.glob("*.json")):
             data = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(data, list):
                 records.extend(item for item in data if isinstance(item, dict))
             elif isinstance(data, dict):
                 records.append(data)
+    if records:
         return records
     file_path = root / "data" / f"{kind}.json"
     if file_path.is_file():
         data = json.loads(file_path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
     return []
 
 
-def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
+def _merge_records_by_key(base: list[dict[str, Any]], overlay: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    idx_by_key: dict[str, int] = {}
+    for rec in base:
+        if not isinstance(rec, dict):
+            continue
+        k = _short_key(rec.get("key"))
+        if k:
+            idx_by_key[k] = len(out)
+        out.append(dict(rec))
+    for rec in overlay:
+        if not isinstance(rec, dict):
+            continue
+        k = _short_key(rec.get("key"))
+        if not k:
+            continue
+        if k in idx_by_key:
+            merged = dict(out[idx_by_key[k]])
+            merged.update(rec)
+            out[idx_by_key[k]] = merged
+        else:
+            idx_by_key[k] = len(out)
+            out.append(dict(rec))
+    return out
+
+
+def _collect_expected_assets(root: Path, base_root: Path | None = None) -> list[dict[str, Any]]:
     data_dir = root / "data"
-    if (data_dir / "blocks.json").is_file():
+    is_repo_layout = (data_dir / "blocks.json").is_file() and not (root / "project.json").is_file()
+    if is_repo_layout:
         blocks = json.loads((data_dir / "blocks.json").read_text(encoding="utf-8"))
         entities = json.loads((data_dir / "entities.json").read_text(encoding="utf-8"))
         items = json.loads((data_dir / "items.json").read_text(encoding="utf-8"))
@@ -181,12 +248,27 @@ def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
         blocks = _load_project_records(root, "blocks")
         entities = _load_project_records(root, "entities")
         items = _load_project_records(root, "items")
+        eff_base = _effective_base_root(root, base_root)
+        if eff_base is not None:
+            base_data = eff_base / "data"
+            if (base_data / "blocks.json").is_file():
+                base_blocks = json.loads((base_data / "blocks.json").read_text(encoding="utf-8"))
+                blocks = _merge_records_by_key(base_blocks, blocks)
+            if (base_data / "entities.json").is_file():
+                base_entities = json.loads((base_data / "entities.json").read_text(encoding="utf-8"))
+                entities = _merge_records_by_key(base_entities, entities)
+            if (base_data / "items.json").is_file():
+                base_items = json.loads((base_data / "items.json").read_text(encoding="utf-8"))
+                items = _merge_records_by_key(base_items, items)
 
-    block_by_key = {
-        str(b.get("key") or ""): b
-        for b in blocks
-        if b.get("key") and b.get("key") != "air"
-    }
+    block_by_key: dict[str, dict[str, Any]] = {}
+    for b in blocks:
+        raw_k = str(b.get("key") or "")
+        short_k = _short_key(raw_k)
+        if raw_k and short_k != "air":
+            block_by_key[raw_k] = b
+            if short_k:
+                block_by_key[short_k] = b
 
     expected: dict[str, dict[str, Any]] = {}
 
@@ -265,30 +347,57 @@ def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
     return list(expected.values())
 
 
-def scan_assets(root: Path, create_art_url: str | None = None) -> dict[str, Any]:
+def _lookup_manifest_entry(by_section: dict[str, dict[str, dict[str, Any]]], section: str, asset_id: str) -> dict[str, Any] | None:
+    sec_map = by_section.get(section, {})
+    entry = sec_map.get(asset_id)
+    if entry is not None:
+        return entry
+    if section == "concepts" and asset_id.startswith("concept_"):
+        return sec_map.get(asset_id[len("concept_"):])
+    return None
+
+
+def scan_assets(root: Path, create_art_url: str | None = None, base_root: Path | None = None) -> dict[str, Any]:
+    eff_base = _effective_base_root(root, base_root)
     manifest = load_manifest(root)
     by_section = {
-        sec: {entry["name"]: entry for entry in manifest.get(sec, [])}
+        sec: {entry["name"]: entry for entry in manifest.get(sec, []) if "name" in entry}
         for sec in ("textures", "sprites", "icons", "concepts")
     }
+    base_by_section: dict[str, dict[str, dict[str, Any]]] | None = None
+    if eff_base is not None:
+        base_manifest = load_manifest(eff_base)
+        base_by_section = {
+            sec: {entry["name"]: entry for entry in base_manifest.get(sec, []) if "name" in entry}
+            for sec in ("textures", "sprites", "icons", "concepts")
+        }
 
     items: list[dict[str, Any]] = []
     counts = {"missing": 0, "placeholder": 0, "ready": 0}
 
-    for asset in _collect_expected_assets(root):
-        entry = by_section[asset["section"]].get(asset["id"])
-        file_exists = (root / asset["target_path"]).is_file()
-        if entry is None or not file_exists:
+    for asset in _collect_expected_assets(root, base_root=base_root):
+        proj_entry = _lookup_manifest_entry(by_section, asset["section"], asset["id"])
+        proj_file_exists = (root / asset["target_path"]).is_file()
+        scope = "missing"
+        if proj_entry is not None and proj_file_exists:
+            scope = "project" if eff_base is not None else "base"
+            source = proj_entry.get("source")
+            status = "ready" if source in ("create_art", "manual") else "placeholder"
+        elif base_by_section is not None and eff_base is not None:
+            base_entry = _lookup_manifest_entry(base_by_section, asset["section"], asset["id"])
+            base_file_exists = (eff_base / asset["target_path"]).is_file()
+            if base_entry is not None and base_file_exists:
+                scope = "base"
+                source = base_entry.get("source")
+                status = "ready" if source in ("create_art", "manual") else "placeholder"
+            else:
+                status = "missing"
+                source = None
+        else:
             status = "missing"
             source = None
-        else:
-            source = entry.get("source")
-            if source in ("create_art", "manual"):
-                status = "ready"
-            else:
-                status = "placeholder"
         counts[status] += 1
-        compiled = compile_item_prompt(asset, root=root)
+        compiled = compile_item_prompt(asset, root=root, base_root=eff_base)
         items.append({
             **asset,
             "key": asset["id"],
@@ -297,6 +406,7 @@ def scan_assets(root: Path, create_art_url: str | None = None) -> dict[str, Any]
             "view_mode": compiled.get("view_mode", "single_3d"),
             "prompt_warnings": compiled.get("warnings", []),
             "status": status,
+            "scope": scope,
             "source": source,
         })
 
@@ -347,6 +457,7 @@ def compile_item_prompt(
     item: dict[str, Any],
     root: Path | None = None,
     view_mode: str | None = None,
+    base_root: Path | None = None,
 ) -> dict[str, Any]:
     kind = item["kind"]
     target_root = root if root is not None else ROOT
@@ -364,7 +475,7 @@ def compile_item_prompt(
         spec_override=spec_override,
         item_meta=item,
         visual_hint=visual_hint,
-        repo_root=ROOT,
+        repo_root=base_root or ROOT,
     )
 
 
@@ -372,24 +483,36 @@ def build_prompt(
     item: dict[str, Any],
     root: Path | None = None,
     view_mode: str | None = None,
+    base_root: Path | None = None,
 ) -> str:
-    return compile_item_prompt(item, root=root, view_mode=view_mode)["prompt"]
+    return compile_item_prompt(item, root=root, view_mode=view_mode, base_root=base_root)["prompt"]
 
 
-def _reference_files(root: Path, section: str | None = None, exclude_id: str | None = None) -> list[str]:
-    manifest = load_manifest(root)
+def _reference_files(
+    root: Path,
+    section: str | None = None,
+    exclude_id: str | None = None,
+    base_root: Path | None = None,
+) -> list[str]:
+    eff_base = _effective_base_root(root, base_root)
+    roots = [root] + ([eff_base] if eff_base is not None else [])
     sections = (section,) if section else ("textures", "sprites", "icons")
     refs: list[str] = []
-    for sec in sections:
-        for entry in manifest.get(sec, []):
-            if exclude_id and entry.get("name") == exclude_id:
-                continue
-            if entry.get("source") == "create_art":
-                p = root / entry["path"]
-                if p.is_file():
-                    refs.append(str(p))
-                    if len(refs) >= 2:
-                        return refs
+    seen_paths: set[str] = set()
+    for cur_root in roots:
+        manifest = load_manifest(cur_root)
+        for sec in sections:
+            for entry in manifest.get(sec, []):
+                if exclude_id and entry.get("name") == exclude_id:
+                    continue
+                if entry.get("source") == "create_art":
+                    p = cur_root / entry["path"]
+                    sp = str(p)
+                    if p.is_file() and sp not in seen_paths:
+                        seen_paths.add(sp)
+                        refs.append(sp)
+                        if len(refs) >= 2:
+                            return refs
     return refs
 
 
@@ -416,8 +539,10 @@ def enqueue_assets(
     job_name: str = "everyones-game-missing-art",
     prompt_overrides: dict[str, str] | None = None,
     view_mode: str | None = None,
+    base_root: Path | None = None,
 ) -> dict[str, Any]:
-    scan = scan_assets(root)
+    eff_base = _effective_base_root(root, base_root)
+    scan = scan_assets(root, base_root=base_root)
     selected: list[dict[str, Any]] = []
     id_filter = set(asset_ids) if asset_ids else None
 
@@ -438,7 +563,7 @@ def enqueue_assets(
     items: list[dict[str, Any]] = []
     for item in selected:
         tw, th = int(item["target_size"][0]), int(item["target_size"][1])
-        compiled = compile_item_prompt(item, root=root, view_mode=view_mode)
+        compiled = compile_item_prompt(item, root=root, view_mode=view_mode, base_root=eff_base)
         aspect_ratio = compiled.get("aspect_ratio") or ("1:1" if tw == th else ("2:3" if (tw, th) == (16, 24) else None))
         face = (item.get("face") or "").strip()
         if item["kind"] == "block_texture" and face in ("top", "side", "bottom"):
@@ -458,7 +583,7 @@ def enqueue_assets(
         if aspect_ratio:
             entry["aspectRatio"] = aspect_ratio
         if item["kind"] in ("entity_sprite", "item_icon"):
-            refs = _reference_files(root, section=item["section"], exclude_id=item["id"])
+            refs = _reference_files(root, section=item["section"], exclude_id=item["id"], base_root=base_root)
             if refs:
                 entry["referenceFiles"] = refs
         items.append(entry)
@@ -542,7 +667,15 @@ def _edge_flood_fill_transparent(img: Image.Image, tolerance: int = 24) -> Image
     return rgba
 
 
-def postprocess_image(raw_bytes: bytes, raw_out: Path, target_path: Path, kind: str, target_size: list[int], root: Path) -> None:
+def postprocess_image(
+    raw_bytes: bytes,
+    raw_out: Path,
+    target_path: Path,
+    kind: str,
+    target_size: list[int],
+    root: Path,
+    pixelfixer_root: Path | None = None,
+) -> None:
     atomic_write_bytes(raw_out, raw_bytes)
 
     if kind == "entity_concept":
@@ -556,7 +689,7 @@ def postprocess_image(raw_bytes: bytes, raw_out: Path, target_path: Path, kind: 
             atomic_write_bytes(target_path, buf.getvalue())
         return
 
-    pixelfixer = find_pixelfixer(root)
+    pixelfixer = find_pixelfixer(pixelfixer_root or root)
     working_path = raw_out
     fixed_tmp: Path | None = None
     if pixelfixer is not None:
@@ -622,6 +755,7 @@ def sync_from_create_art(
     create_art_url: str,
     job_id: str | None = None,
     allow_unapproved: bool = False,
+    base_root: Path | None = None,
 ) -> dict[str, Any]:
     base_url = create_art_url.rstrip("/")
     resp = _http_json(f"{base_url}/api/jobs")
@@ -630,7 +764,7 @@ def sync_from_create_art(
         jobs = [j for j in jobs if str(j.get("id") or j.get("jobId")) == str(job_id)]
 
     state = _load_state(root)
-    scan_by_id = {item["id"]: item for item in scan_assets(root)["items"]}
+    scan_by_id = {item["id"]: item for item in scan_assets(root, base_root=base_root)["items"]}
 
     synced: list[str] = []
     seen_synced: set[str] = set()
@@ -665,7 +799,7 @@ def sync_from_create_art(
             raw_bytes = _http_bytes(f"{base_url}/api/candidates/{jid}/{tid}/{version}")
             raw_out = root / "outputs" / "art-raw" / f"{asset_id}_v{version}.png"
             target_path = root / meta["target_path"]
-            postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root)
+            postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root, pixelfixer_root=base_root)
             _save_manifest_entry(root, meta["section"], asset_id, meta["target_path"], meta["target_size"], source="create_art")
             synced.append(asset_id)
             seen_synced.add(asset_id)
@@ -681,10 +815,11 @@ def _save_generated_asset(
     raw_bytes: bytes,
     *,
     source: str,
+    pixelfixer_root: Path | None = None,
 ) -> None:
     raw_out = root / "outputs" / "art-raw" / f"{asset_id}_gen.png"
     target_path = root / meta["target_path"]
-    postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root)
+    postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root, pixelfixer_root=pixelfixer_root)
     _save_manifest_entry(root, meta["section"], asset_id, meta["target_path"], meta["target_size"], source=source)
 
 
@@ -807,13 +942,15 @@ def generate_single(
     max_colors: int | None = None,
     reference_images: list[Path] | None = None,
     view_mode: str | None = None,
+    base_root: Path | None = None,
 ) -> dict[str, Any]:
-    scan_by_id = {item["id"]: item for item in scan_assets(root)["items"]}
+    eff_base = _effective_base_root(root, base_root)
+    scan_by_id = {item["id"]: item for item in scan_assets(root, base_root=base_root)["items"]}
     meta = scan_by_id.get(asset_id)
     if meta is None:
         raise ValueError(f"Unknown asset_id: {asset_id}")
 
-    used_prompt = prompt or build_prompt(meta, root=root, view_mode=view_mode)
+    used_prompt = prompt or build_prompt(meta, root=root, view_mode=view_mode, base_root=eff_base)
 
     if route != "create_art":
         return _generate_via_route(
@@ -825,7 +962,7 @@ def generate_single(
     resp = _request_generate_content(url, payload)
     raw_bytes, finish_reason = _extract_inline_image_and_reason(resp)
     token_usage = _extract_token_usage(resp)
-    _save_generated_asset(root, asset_id, meta, raw_bytes, source="create_art")
+    _save_generated_asset(root, asset_id, meta, raw_bytes, source="create_art", pixelfixer_root=base_root)
     media_router.append_ledger_entry(
         root,
         {
@@ -855,7 +992,12 @@ def generate_single(
     }
 
 
-def import_block_texture(root: Path, name: str, input_path: Path) -> dict[str, Any]:
+def import_block_texture(
+    root: Path,
+    name: str,
+    input_path: Path,
+    base_root: Path | None = None,
+) -> dict[str, Any]:
     """Import a local PNG/WebP/JPG image, pixelize to 16x16 PNG, and update manifest.json."""
     clean_name = name.strip()
     if not _ASSET_NAME_RE.fullmatch(clean_name) or clean_name == "air":
@@ -870,7 +1012,7 @@ def import_block_texture(root: Path, name: str, input_path: Path) -> dict[str, A
     raw_out = root / "outputs" / "art-raw" / f"{clean_name}_import{suffix}"
     rel_path = f"assets/textures/blocks/{clean_name}.png"
     target_path = root / rel_path
-    postprocess_image(raw_bytes, raw_out, target_path, "block_texture", [16, 16], root)
+    postprocess_image(raw_bytes, raw_out, target_path, "block_texture", [16, 16], root, pixelfixer_root=base_root)
     _save_manifest_entry(root, "textures", clean_name, rel_path, [16, 16], source="manual")
     return {
         "ok": True,
@@ -933,9 +1075,10 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     target_root = args.project.resolve() if args.project is not None else args.root
+    base_root = args.root.resolve() if args.project is not None else None
     try:
         if args.command == "scan":
-            result = scan_assets(target_root, args.create_art_url)
+            result = scan_assets(target_root, args.create_art_url, base_root=base_root)
         elif args.command == "enqueue":
             ids = [x.strip() for x in args.asset_ids.split(",") if x.strip()] or None
             overrides: dict[str, str] = {}
@@ -945,11 +1088,20 @@ def main(argv: list[str] | None = None) -> int:
                     overrides.update({str(k): str(v) for k, v in parsed_p.items() if v})
             if args.prompt and ids and len(ids) == 1:
                 overrides[ids[0]] = args.prompt
-            result = enqueue_assets(target_root, args.create_art_url, ids, args.include_placeholders, args.job_name, overrides, view_mode=args.view_mode)
+            result = enqueue_assets(
+                target_root,
+                args.create_art_url,
+                ids,
+                args.include_placeholders,
+                args.job_name,
+                overrides,
+                view_mode=args.view_mode,
+                base_root=base_root,
+            )
         elif args.command == "sync":
-            result = sync_from_create_art(target_root, args.create_art_url, args.job_id, args.allow_unapproved)
+            result = sync_from_create_art(target_root, args.create_art_url, args.job_id, args.allow_unapproved, base_root=base_root)
         elif args.command == "import-texture":
-            result = import_block_texture(target_root, args.name, args.input)
+            result = import_block_texture(target_root, args.name, args.input, base_root=base_root)
         elif args.command == "doctor":
             result = media_router.doctor(target_root, create_art_url=args.create_art_url)
         else:
@@ -964,6 +1116,7 @@ def main(argv: list[str] | None = None) -> int:
                 execute=execute_flag,
                 max_colors=args.max_colors,
                 view_mode=args.view_mode,
+                base_root=base_root,
             )
     except Exception as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))

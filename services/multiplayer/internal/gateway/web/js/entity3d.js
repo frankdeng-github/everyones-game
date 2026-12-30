@@ -1,4 +1,4 @@
-import { state, hooks, el, showToast, injectAIPrompt } from "./state.js";
+import { state, hooks, el, showToast, injectAIPrompt, getActiveProjectId, withProjectQuery, formatApiError } from "./state.js";
 import { VoxelViewer3D } from "./viewer3d.js";
 
 let viewer = null;
@@ -12,7 +12,7 @@ let promptState = {
 };
 
 function currentProjectId() {
-  return state.activeProjectId || state.projects?.[0]?.id || "";
+  return getActiveProjectId();
 }
 
 function collectSpecFromUI() {
@@ -223,7 +223,7 @@ function updateProviderUI() {
 
 export async function refresh3DStatus() {
   try {
-    const res = await fetch("/api/v1/workbench/entities/3d/status");
+    const res = await fetch(withProjectQuery("/api/v1/workbench/entities/3d/status"));
     if (!res.ok) return;
     const data = await res.json();
     if (data && data.ok) {
@@ -277,8 +277,8 @@ export async function renderSelectedEntity3D() {
   // Concept preview
   const conceptImg = el("ent3d-concept-img");
   const pipImg = el("ent3d-pip-img");
-  const conceptUrl = `/assets/concepts/entities/${encodeURIComponent(slug)}.png?t=${Date.now()}`;
-  const fallbackSpr = `/assets/sprites/${encodeURIComponent(ent.sprite || slug)}.png?t=${Date.now()}`;
+  const conceptUrl = withProjectQuery(`/assets/concepts/entities/${encodeURIComponent(slug)}.png`, { t: Date.now() });
+  const fallbackSpr = withProjectQuery(`/assets/sprites/${encodeURIComponent(ent.sprite || slug)}.png`, { t: Date.now() });
   if (conceptImg) {
     conceptImg.dataset.fallback = "0";
     conceptImg.onerror = () => {
@@ -304,7 +304,7 @@ export async function renderSelectedEntity3D() {
     viewer.setCollisionBox(ent.width ?? 0.6, ent.height ?? 1.6);
     const statsEl = el("ent3d-viewport-stats");
     try {
-      const info = await viewer.loadGlb(`/assets/models/entities/${encodeURIComponent(slug)}.glb?t=${Date.now()}`);
+      const info = await viewer.loadGlb(withProjectQuery(`/assets/models/entities/${encodeURIComponent(slug)}.glb`, { t: Date.now() }));
       if (statsEl) {
         statsEl.textContent = `${info.triangles} 三角面 · ${info.parts.length} 部件 (${info.parts.join(", ") || "整模"})`;
       }
@@ -334,6 +334,7 @@ export function setEntity3DVisible(on) {
 export function initEntity3D() {
   hooks.selectEntity3D = selectEntity3D;
   hooks.renderSelectedEntity3D = renderSelectedEntity3D;
+  hooks.refresh3DStatus = refresh3DStatus;
   hooks.setEntity3DVisible = setEntity3DVisible;
 
   const canvas = el("ent3d-canvas");
@@ -473,10 +474,10 @@ export function initEntity3D() {
     const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/concept/enqueue`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, view_mode: promptState.viewMode }),
+      body: JSON.stringify({ project_id: currentProjectId(), prompt, view_mode: promptState.viewMode }),
     });
     const data = await res.json().catch(() => ({}));
-    showToast(res.ok ? `已推送 ${ent.name} 概念图到 CreateArt 伴随队列` : `推送失败：${data.error?.message || data.error || res.status}`);
+    showToast(res.ok ? `已推送 ${ent.name} 概念图到 CreateArt 伴随队列` : `推送失败：${formatApiError(data, res.status)}`);
   });
 
   el("btn-ent3d-concept-sync")?.addEventListener("click", async () => {
@@ -485,10 +486,10 @@ export function initEntity3D() {
     const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/concept/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ allow_unapproved: false }),
+      body: JSON.stringify({ project_id: currentProjectId(), allow_unapproved: false }),
     });
     const data = await res.json().catch(() => ({}));
-    showToast(res.ok ? `已拉取入库 ${(data.synced || []).length} 项` : `拉取失败：${data.error?.message || res.status}`);
+    showToast(res.ok ? `已拉取入库 ${(data.synced || []).length} 项` : `拉取失败：${formatApiError(data, res.status)}`);
     await renderSelectedEntity3D();
   });
 
@@ -503,10 +504,10 @@ export function initEntity3D() {
       const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/concept/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, view_mode: promptState.viewMode }),
+        body: JSON.stringify({ project_id: currentProjectId(), prompt, view_mode: promptState.viewMode }),
       });
       const data = await res.json().catch(() => ({}));
-      showToast(res.ok ? "概念图已生成并入库" : `生成失败：${data.error?.message || data.error || res.status}`);
+      showToast(res.ok ? "概念图已生成并入库" : `生成失败：${formatApiError(data, res.status)}`);
       await renderSelectedEntity3D();
     } catch (err) {
       showToast(`生成异常：${err.message}`);
@@ -520,12 +521,13 @@ export function initEntity3D() {
     const ent = getSelectedEntity();
     if (!file || !ent) return;
     const buf = await file.arrayBuffer();
-    const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/concept/upload`, {
+    const res = await fetch(withProjectQuery(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/concept/upload`), {
       method: "POST",
       headers: { "Content-Type": "image/png" },
       body: buf,
     });
-    showToast(res.ok ? "概念图已上传" : "概念图上传失败（需 PNG）");
+    const data = await res.json().catch(() => ({}));
+    showToast(res.ok ? "概念图已上传" : `概念图上传失败：${formatApiError(data, "需 PNG")}`);
     await renderSelectedEntity3D();
   });
 
@@ -551,6 +553,7 @@ export function initEntity3D() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        project_id: currentProjectId(),
         provider,
         style,
         prompt,
@@ -565,7 +568,7 @@ export function initEntity3D() {
       await hooks.loadCatalog();
       await renderSelectedEntity3D();
     } else {
-      showToast(data.hint || data.error?.message || data.error || "生成失败");
+      showToast(data.hint || formatApiError(data, "生成失败"));
     }
   });
 
@@ -588,6 +591,7 @@ export function initEntity3D() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        project_id: currentProjectId(),
         glb_base64: b64,
         normalize: true,
         target_tris: parseInt(el("ent3d-norm-tris")?.value || "3000", 10) || 3000,
@@ -596,7 +600,7 @@ export function initEntity3D() {
       }),
     });
     const data = await res.json().catch(() => ({}));
-    showToast(res.ok ? "外部 .glb 已入库并标准化" : `上传失败：${data.error?.message || data.error || res.status}`);
+    showToast(res.ok ? "外部 .glb 已入库并标准化" : `上传失败：${formatApiError(data, res.status)}`);
     await hooks.loadCatalog();
     await renderSelectedEntity3D();
   };
@@ -624,13 +628,14 @@ export function initEntity3D() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        project_id: currentProjectId(),
         target_height: parseFloat(el("ent3d-norm-height")?.value || "1.6") || 1.6,
         target_tris: parseInt(el("ent3d-norm-tris")?.value || "3000", 10) || 3000,
         yaw_deg: parseFloat(el("ent3d-norm-yaw")?.value || "0") || 0,
       }),
     });
     const data = await res.json().catch(() => ({}));
-    showToast(res.ok ? `标准化完成 (${data.triangles ?? 0} 三角面)` : `标准化失败：${data.error?.message || res.status}`);
+    showToast(res.ok ? `标准化完成 (${data.triangles ?? 0} 三角面)` : `标准化失败：${formatApiError(data, res.status)}`);
     await renderSelectedEntity3D();
   });
 
@@ -642,17 +647,23 @@ export function initEntity3D() {
     const visual_type = checked ? checked.value : "voxel_model";
     const slug = getEntitySlug(ent);
     const art_prompt = el("ent3d-concept-prompt")?.value || "";
+    const pid = currentProjectId();
     const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/visual`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ visual_type, model: slug, art_prompt }),
+      body: JSON.stringify({ project_id: pid, visual_type, model: slug, art_prompt }),
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
-      await fetch("/api/v1/workbench/godot/reimport", { method: "POST" }).catch(() => {});
+      await fetch("/api/v1/workbench/godot/reimport", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: pid }),
+      }).catch(() => {});
       showToast(`已启用 ${visual_type} 并通知 Godot 重导素材`);
       await hooks.loadCatalog();
     } else {
-      showToast("启用失败");
+      showToast(`启用失败：${formatApiError(data, res.status)}`);
     }
   });
 

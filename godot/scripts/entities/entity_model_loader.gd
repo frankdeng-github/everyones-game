@@ -48,6 +48,11 @@ static func load_model_from_path(abs_path: String) -> Node3D:
 static func load_model(model_key: String) -> Node3D:
 	if model_key.is_empty():
 		return null
+	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
+	if not env_proj.is_empty():
+		var proj_path := env_proj.path_join("assets/models/entities/%s.glb" % model_key)
+		if FileAccess.file_exists(proj_path):
+			return load_model_from_path(proj_path)
 	var abs_path := ProjectSettings.globalize_path("res://../assets/models/entities/%s.glb" % model_key)
 	return load_model_from_path(abs_path)
 

@@ -1,4 +1,4 @@
-import { state, hooks, el, showToast, injectAIPrompt } from "./state.js";
+import { state, hooks, el, showToast, injectAIPrompt, getActiveProjectId, withProjectQuery } from "./state.js";
 
 let artGaps = [];
 let artFilter = "all";
@@ -79,8 +79,9 @@ function renderArtGaps() {
     titleLabel.append(cb, nameSpan);
 
     const meta = document.createElement("span");
-    meta.className = `art-badge ${g.status === "missing" ? "warn" : ""}`;
-    meta.textContent = g.status || "missing";
+    meta.className = `art-badge ${g.status === "missing" ? "warn" : (g.scope === "project" ? "ok" : "")}`;
+    const scopeSuffix = g.scope === "project" ? " · 项目" : "";
+    meta.textContent = `${g.status || "missing"}${scopeSuffix}`;
 
     head.append(titleLabel, meta);
 
@@ -96,7 +97,7 @@ function renderArtGaps() {
 
 export async function loadArtGaps() {
   try {
-    const res = await fetch("/api/v1/workbench/art/gaps");
+    const res = await fetch(withProjectQuery("/api/v1/workbench/art/gaps"));
     if (!res.ok) {
       showToast("扫描美术缺口失败");
       return;
@@ -209,7 +210,7 @@ export function initArt() {
       const res = await fetch("/api/v1/workbench/art/enqueue", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({ project_id: getActiveProjectId(), items }),
       });
       const data = await res.json().catch(() => ({}));
       showToast(res.ok ? `已推送 ${items.length} 项到 CreateArt 伴随队列` : `推送失败：${formatErr(data, res.status)}`);
@@ -220,7 +221,11 @@ export function initArt() {
 
   el("btn-art-sync")?.addEventListener("click", async () => {
     try {
-      const res = await fetch("/api/v1/workbench/art/sync", { method: "POST" });
+      const res = await fetch("/api/v1/workbench/art/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: getActiveProjectId() }),
+      });
       const data = await res.json().catch(() => ({}));
       showToast(res.ok ? `已拉取入库 ${(data.synced || []).length} 项` : `拉取失败：${formatErr(data, res.status)}`);
       await loadArtGaps();
@@ -240,7 +245,7 @@ export function initArt() {
       const res = await fetch("/api/v1/workbench/art/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ item: items[0], items }),
+        body: JSON.stringify({ project_id: getActiveProjectId(), item: items[0], items }),
       });
       const data = await res.json().catch(() => ({}));
       showToast(res.ok ? `网关直出完成：${items[0].key}` : `网关直出失败：${formatErr(data, res.status)}`);
@@ -253,7 +258,11 @@ export function initArt() {
 
   el("btn-art-reimport")?.addEventListener("click", async () => {
     try {
-      const res = await fetch("/api/v1/workbench/godot/reimport", { method: "POST" });
+      const res = await fetch("/api/v1/workbench/godot/reimport", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: getActiveProjectId() }),
+      });
       const data = await res.json().catch(() => ({}));
       showToast(res.ok ? "已通知 Godot 重导素材" : `重导失败：${formatErr(data, res.status)}`);
     } catch (err) {

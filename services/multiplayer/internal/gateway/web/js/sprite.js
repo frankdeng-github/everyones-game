@@ -1,4 +1,4 @@
-import { state, hooks, el, showToast, sendPromptToAI } from "./state.js";
+import { state, hooks, el, showToast, sendPromptToAI, getActiveProjectId, withProjectQuery, formatApiError } from "./state.js";
 
 const SPRITE_PALETTE = ["#261F18", "#5B7A5E", "#C85A32", "#D49B38", "#F4EFE6", "#78B856", "#4A90E2", "#A93B2B"];
 
@@ -92,7 +92,7 @@ function loadSpriteImageToCanvas(name) {
     state.spriteEditor.pixels = px;
     drawSpriteCanvas();
   };
-  img.src = `/assets/sprites/${name}.png?t=${Date.now()}`;
+  img.src = withProjectQuery(`/assets/sprites/${encodeURIComponent(name)}.png`, { t: Date.now() });
 }
 
 function floodFillSprite(pixels, width, height, startX, startY, color) {
@@ -243,14 +243,15 @@ export function initSprite() {
     const res = await fetch(`/api/v1/workbench/sprites/${encodeURIComponent(name)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ png_base64: pngBase64 }),
+      body: JSON.stringify({ project_id: getActiveProjectId(), png_base64: pngBase64 }),
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
       el("sprite-dialog").close();
       showToast(`精灵图 ${name}.png 已保存`);
       await hooks.loadCatalog();
     } else {
-      showToast("保存精灵图失败");
+      showToast(`保存精灵图失败：${formatApiError(data, res.status)}`);
     }
   });
 }

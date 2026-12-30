@@ -39,10 +39,16 @@ func _build_texture_array() -> Texture2DArray:
 	var images: Array[Image] = []
 	var layer_paths: Array[String] = []
 
+	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
 	if world_node != null and world_node.has_method("get_texture_layers"):
 		var layers: PackedStringArray = world_node.get_texture_layers()
 		for l in layers:
-			layer_paths.append("res://../assets/textures/blocks/" + l + ".png")
+			var chosen := "res://../assets/textures/blocks/" + l + ".png"
+			if not env_proj.is_empty():
+				var proj_tex := env_proj.path_join("assets/textures/blocks/" + l + ".png")
+				if FileAccess.file_exists(proj_tex):
+					chosen = proj_tex
+			layer_paths.append(chosen)
 	elif FileAccess.file_exists(manifest_path):
 		var f := FileAccess.open(manifest_path, FileAccess.READ)
 		if f != null:
@@ -50,7 +56,13 @@ func _build_texture_array() -> Texture2DArray:
 			if typeof(parsed) == TYPE_DICTIONARY and parsed.has("textures"):
 				for entry in parsed["textures"]:
 					if typeof(entry) == TYPE_DICTIONARY and entry.has("path"):
-						layer_paths.append("res://../" + str(entry["path"]))
+						var rel_p := str(entry["path"])
+						var chosen := "res://../" + rel_p
+						if not env_proj.is_empty():
+							var proj_p := env_proj.path_join(rel_p)
+							if FileAccess.file_exists(proj_p):
+								chosen = proj_p
+						layer_paths.append(chosen)
 
 	for p in layer_paths:
 		var img: Image = null

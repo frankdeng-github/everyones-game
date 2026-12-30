@@ -101,28 +101,59 @@ func _sync_hotbar_from_snapshot() -> void:
 	if typeof(parsed) == TYPE_DICTIONARY:
 		_apply_hotbar_from_dict(parsed)
 
+func _apply_player_entry_dict(entry: Dictionary) -> void:
+	if entry.has("move_speed"):
+		_move_speed = float(entry.get("move_speed", MOVE_SPEED))
+	if entry.has("height"):
+		_player_height = maxf(0.4, float(entry.get("height", 1.8)))
+	if entry.has("visual_type"):
+		_current_player_visual_type = str(entry.get("visual_type", _current_player_visual_type))
+	if entry.has("model") or entry.has("sprite"):
+		_current_player_model = str(entry.get("model", entry.get("sprite", _current_player_model)))
+
 func _load_player_config() -> void:
 	var entities_path := ProjectSettings.globalize_path("res://../data/entities.json")
-	if not FileAccess.file_exists(entities_path):
-		return
-	var f := FileAccess.open(entities_path, FileAccess.READ)
-	if f == null:
-		return
-	var parsed = JSON.parse_string(f.get_as_text())
-	if typeof(parsed) != TYPE_ARRAY:
-		return
-	for entry in parsed:
-		if typeof(entry) == TYPE_DICTIONARY and str(entry.get("key", "")) == "player":
-			_move_speed = float(entry.get("move_speed", MOVE_SPEED))
-			_player_height = maxf(0.4, float(entry.get("height", 1.8)))
-			_current_player_visual_type = str(entry.get("visual_type", "sprite_2d"))
-			_current_player_model = str(entry.get("model", entry.get("sprite", "hero")))
-			break
+	if FileAccess.file_exists(entities_path):
+		var f := FileAccess.open(entities_path, FileAccess.READ)
+		if f != null:
+			var parsed = JSON.parse_string(f.get_as_text())
+			if typeof(parsed) == TYPE_ARRAY:
+				for entry in parsed:
+					if typeof(entry) == TYPE_DICTIONARY and str(entry.get("key", "")) == "player":
+						_apply_player_entry_dict(entry)
+						break
+	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
+	if not env_proj.is_empty():
+		var proj_list_path := env_proj.path_join("entities.json")
+		if FileAccess.file_exists(proj_list_path):
+			var fl := FileAccess.open(proj_list_path, FileAccess.READ)
+			if fl != null:
+				var pl = JSON.parse_string(fl.get_as_text())
+				if typeof(pl) == TYPE_ARRAY:
+					for entry in pl:
+						if typeof(entry) == TYPE_DICTIONARY and str(entry.get("key", "")).get_slice(":", str(entry.get("key", "")).get_slice_count(":") - 1) == "player":
+							_apply_player_entry_dict(entry)
+							break
+		var proj_ent_path := env_proj.path_join("entities/player.json")
+		if FileAccess.file_exists(proj_ent_path):
+			var fp := FileAccess.open(proj_ent_path, FileAccess.READ)
+			if fp != null:
+				var pp = JSON.parse_string(fp.get_as_text())
+				if typeof(pp) == TYPE_DICTIONARY:
+					_apply_player_entry_dict(pp)
+
+func _resolve_sprite_path(sprite_key: String) -> String:
+	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
+	if not env_proj.is_empty():
+		var proj_path := env_proj.path_join("assets/sprites/%s.png" % sprite_key)
+		if FileAccess.file_exists(proj_path):
+			return proj_path
+	return ProjectSettings.globalize_path("res://../assets/sprites/%s.png" % sprite_key)
 
 func _apply_player_sprite(sprite_key: String) -> void:
 	if sprite_key.is_empty() or sprite_key == _current_player_sprite or _hero_sprite == null:
 		return
-	var tex_path := ProjectSettings.globalize_path("res://../assets/sprites/%s.png" % sprite_key)
+	var tex_path := _resolve_sprite_path(sprite_key)
 	if FileAccess.file_exists(tex_path):
 		var img := Image.load_from_file(tex_path)
 		if img != null:
@@ -184,7 +215,7 @@ func _setup_hero_sprite() -> void:
 	_hero_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	_hero_sprite.pixel_size = 0.055
 	_hero_sprite.position = Vector3(0, 0.66, 0)
-	var tex_path := ProjectSettings.globalize_path("res://../assets/sprites/hero.png")
+	var tex_path := _resolve_sprite_path("hero")
 	var img: Image = null
 	if FileAccess.file_exists(tex_path):
 		img = Image.load_from_file(tex_path)
