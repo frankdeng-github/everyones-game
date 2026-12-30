@@ -26,6 +26,8 @@ var _last_snapshot_id: String = ""
 var _recent_file_activity: Array = []
 var _handoff_recommended: bool = false
 var _card_count: int = -1
+var _active_sector: String = ""
+var _active_target_id: String = ""
 
 
 func _ready() -> void:
@@ -127,10 +129,20 @@ func setup(ctx: StudioContextScript, api: StudioApiClientScript) -> void:
 
 
 func ask_ai_for_sector(sector: String, target_id: String, context_summary: String) -> void:
+	_active_sector = sector
+	_active_target_id = target_id
 	if _composer == null:
 		return
 	var prompt := "[%s:%s] %s" % [sector, target_id, context_summary]
 	_composer.text = prompt
+
+
+func get_active_sector() -> String:
+	return _active_sector
+
+
+func get_active_target_id() -> String:
+	return _active_target_id
 
 
 func get_composer_text() -> String:
@@ -208,6 +220,7 @@ func apply_sse_event(ev: Dictionary) -> void:
 			_set_status("Error: " + msg)
 		"done":
 			_set_status("Done")
+			refresh_card_count()
 			if _ctx != null:
 				_ctx.notify_project_mutated("ai_turn_done")
 
@@ -223,6 +236,9 @@ func _on_send_pressed() -> void:
 		"prompt": msg,
 		"message": msg,
 		"session_id": _current_session_id,
+		"permission": "workspace-write",
+		"sector": _active_sector,
+		"target_id": _active_target_id,
 	}
 	_api.start_ai_stream(_ctx.active_project_id, payload)
 	_set_status("Streaming...")
@@ -249,13 +265,26 @@ func _append_text(text: String) -> void:
 
 
 func _handle_file_activity(ev: Dictionary) -> void:
-	var path := str(ev.get("path", ev.get("file", "")))
-	var op := str(ev.get("op", ev.get("action", "R"))).to_upper()
-	var tag := "[W]" if op.begins_with("W") or op == "EDIT" or op == "CREATE" else "[R]"
-	if not path.is_empty():
-		_recent_file_activity.append({"tag": tag, "path": path})
-		if _recent_file_activity.size() > 5:
-			_recent_file_activity.pop_front()
+	var entries: Variant = ev.get("entries", null)
+	if entries is Array:
+		for entry in entries:
+			if entry is Dictionary:
+				var e_dict: Dictionary = entry
+				var e_path := str(e_dict.get("path", e_dict.get("file", "")))
+				var e_mode := str(e_dict.get("mode", e_dict.get("op", "read"))).to_upper()
+				var e_tag := "[W]" if e_mode.begins_with("W") or e_mode == "EDIT" or e_mode == "CREATE" else "[R]"
+				if not e_path.is_empty():
+					_recent_file_activity.append({"tag": e_tag, "path": e_path})
+					if _recent_file_activity.size() > 5:
+						_recent_file_activity.pop_front()
+	else:
+		var path := str(ev.get("path", ev.get("file", "")))
+		var op := str(ev.get("op", ev.get("action", "R"))).to_upper()
+		var tag := "[W]" if op.begins_with("W") or op == "EDIT" or op == "CREATE" else "[R]"
+		if not path.is_empty():
+			_recent_file_activity.append({"tag": tag, "path": path})
+			if _recent_file_activity.size() > 5:
+				_recent_file_activity.pop_front()
 	if _activity_label != null:
 		var parts: PackedStringArray = []
 		for item in _recent_file_activity:
@@ -272,9 +301,15 @@ func _on_open_board_pressed() -> void:
 func _on_handoff_pressed() -> void:
 	if _api == null or _ctx == null or _ctx.active_project_id.is_empty():
 		return
-	_api.create_handoff(_ctx.active_project_id, _current_session_id, "fresh_chat", func(ok: bool, _status: int, data: Variant) -> void:
+	_api.create_handoff(_ctx.active_project_id, _current_session_id, "auto", func(ok: bool, _status: int, data: Variant) -> void:
 		if ok and data is Dictionary:
-			var new_sid := str((data as Dictionary).get("session_id", (data as Dictionary).get("new_session_id", "")))
+			var d := data as Dictionary
+			var session_obj: Variant = d.get("session", {})
+			var new_sid := ""
+			if session_obj is Dictionary:
+				new_sid = str((session_obj as Dictionary).get("id", ""))
+			if new_sid.is_empty():
+				new_sid = str(d.get("session_id", d.get("new_session_id", "")))
 			if not new_sid.is_empty():
 				_current_session_id = new_sid
 			_handoff_recommended = false
