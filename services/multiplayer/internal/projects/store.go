@@ -122,6 +122,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/projects/{id}/schemas", s.handleGetSchemas)
 	mux.HandleFunc("POST /api/v1/projects/{id}/validate", s.handleValidateProject)
 	mux.HandleFunc("GET /api/v1/projects/export/templates", s.handleGetExportTemplates)
+	mux.HandleFunc("GET /api/v1/export/templates", s.handleGetExportTemplates)
 	mux.HandleFunc("POST /api/v1/projects/{id}/export", s.handleExportProject)
 	mux.HandleFunc("GET /api/v1/projects/{id}/snapshots", s.handleListSnapshots)
 	mux.HandleFunc("POST /api/v1/projects/{id}/snapshots", s.handleCreateSnapshot)

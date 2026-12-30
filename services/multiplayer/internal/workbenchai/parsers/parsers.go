@@ -125,6 +125,36 @@ func extractAgyStepOutput(step map[string]any) string {
 	return ""
 }
 
+func extractAgyFileOps(toolName string, step map[string]any) []FileOp {
+	mode := ""
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "read_file", "view_file", "find_by_name", "grep_search":
+		mode = "read"
+	case "edit_file", "write_file", "replace_file_content":
+		mode = "write"
+	default:
+		return nil
+	}
+	var params map[string]any
+	if ti, ok := step["tool_info"].(map[string]any); ok {
+		params, _ = ti["parameters"].(map[string]any)
+	}
+	if params == nil {
+		params, _ = step["args"].(map[string]any)
+	}
+	for _, k := range []string{"path", "file_path", "target_file", "Path", "TargetFile", "DirectoryPath", "SearchDirectory"} {
+		if v, ok := step[k].(string); ok && strings.TrimSpace(v) != "" {
+			return []FileOp{{Path: strings.TrimSpace(v), Mode: mode}}
+		}
+		if params != nil {
+			if v, ok := params[k].(string); ok && strings.TrimSpace(v) != "" {
+				return []FileOp{{Path: strings.TrimSpace(v), Mode: mode}}
+			}
+		}
+	}
+	return nil
+}
+
 func (p *AntigravityParser) HandleLine(line string) []StreamEvent {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
@@ -173,12 +203,13 @@ func (p *AntigravityParser) HandleLine(line string) []StreamEvent {
 			}
 			stepID := fmt.Sprintf("step-%v", step["step_index"])
 			summary := summarizeAgyStep(step)
+			fileOps := extractAgyFileOps(toolName, step)
 			if !p.startedSteps[stepID] || (summary != "" && summary != p.stepSummary[stepID] && state != "DONE" && state != "ERROR" && state != "FAILED" && state != "CANCELLED") {
 				p.startedSteps[stepID] = true
 				if summary != "" {
 					p.stepSummary[stepID] = summary
 				}
-				out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: stepID, Name: toolName, Summary: p.stepSummary[stepID], Status: "running"}})
+				out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: stepID, Name: toolName, Summary: p.stepSummary[stepID], Status: "running", FileOps: fileOps}})
 			}
 			if state == "DONE" || state == "ERROR" || state == "FAILED" || state == "CANCELLED" {
 				st := "done"
@@ -189,7 +220,7 @@ func (p *AntigravityParser) HandleLine(line string) []StreamEvent {
 				if len(outText) > 200 {
 					outText = TruncateRunes(outText, 200)
 				}
-				out = append(out, StreamEvent{Type: "tool_end", Tool: &ToolRecord{ID: stepID, Name: toolName, Summary: p.stepSummary[stepID], OutputSummary: outText, Status: st}})
+				out = append(out, StreamEvent{Type: "tool_end", Tool: &ToolRecord{ID: stepID, Name: toolName, Summary: p.stepSummary[stepID], OutputSummary: outText, Status: st, FileOps: fileOps}})
 			}
 		}
 		if u, ok := step["usage"].(map[string]any); ok {
@@ -285,6 +316,28 @@ func summarizeClaudeInput(input any) string {
 	return ""
 }
 
+func extractClaudeFileOps(toolName string, input any) []FileOp {
+	mode := ""
+	switch toolName {
+	case "Read", "Glob", "Grep":
+		mode = "read"
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		mode = "write"
+	default:
+		return nil
+	}
+	obj, ok := input.(map[string]any)
+	if !ok || obj == nil {
+		return nil
+	}
+	for _, k := range []string{"file_path", "path", "notebook_path"} {
+		if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
+			return []FileOp{{Path: strings.TrimSpace(v), Mode: mode}}
+		}
+	}
+	return nil
+}
+
 func (p *ClaudeParser) HandleLine(line string) []StreamEvent {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
@@ -333,7 +386,7 @@ func (p *ClaudeParser) HandleLine(line string) []StreamEvent {
 				name, _ := blk["name"].(string)
 				if id != "" && name != "" && !p.emittedTools[id] {
 					p.emittedTools[id] = true
-					out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: name, Summary: summarizeClaudeInput(blk["input"]), Status: "running"}})
+					out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: name, Summary: summarizeClaudeInput(blk["input"]), Status: "running", FileOps: extractClaudeFileOps(name, blk["input"])}})
 				}
 			}
 		}
@@ -370,7 +423,7 @@ func (p *ClaudeParser) HandleLine(line string) []StreamEvent {
 				summary := summarizeClaudeInput(blk["input"])
 				if id != "" && name != "" && (!p.emittedTools[id] || summary != "") {
 					p.emittedTools[id] = true
-					out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: name, Summary: summary, Status: "running"}})
+					out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: name, Summary: summary, Status: "running", FileOps: extractClaudeFileOps(name, blk["input"])}})
 				}
 			}
 		}
@@ -527,10 +580,12 @@ func (p *CodexParser) HandleLine(line string) []StreamEvent {
 		case "file_change":
 			changes, _ := item["changes"].([]any)
 			var paths []string
+			var fileOps []FileOp
 			for _, c := range changes {
 				if cm, ok := c.(map[string]any); ok {
 					if cp, ok := cm["path"].(string); ok && cp != "" {
 						paths = append(paths, cp)
+						fileOps = append(fileOps, FileOp{Path: cp, Mode: "write"})
 					}
 				}
 			}
@@ -540,14 +595,14 @@ func (p *CodexParser) HandleLine(line string) []StreamEvent {
 			}
 			if !p.startedTools[id] {
 				p.startedTools[id] = true
-				out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: "file_change", Summary: summary, Status: "running"}})
+				out = append(out, StreamEvent{Type: "tool_start", Tool: &ToolRecord{ID: id, Name: "file_change", Summary: summary, Status: "running", FileOps: fileOps}})
 			}
 			if evType == "item.completed" {
 				st := "done"
 				if item["status"] == "failed" {
 					st = "error"
 				}
-				out = append(out, StreamEvent{Type: "tool_end", Tool: &ToolRecord{ID: id, Name: "file_change", Summary: summary, OutputSummary: summary, Status: st}})
+				out = append(out, StreamEvent{Type: "tool_end", Tool: &ToolRecord{ID: id, Name: "file_change", Summary: summary, OutputSummary: summary, Status: st, FileOps: fileOps}})
 			}
 		}
 	case "turn.completed":

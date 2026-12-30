@@ -20,6 +20,7 @@ import (
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/registry"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/workbench"
 	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/workbenchai"
+	"github.com/frankdeng-github/everyones-game/services/multiplayer/internal/workspacecards"
 )
 
 const maxBodyBytes = 64 << 10 // 64 KiB
@@ -73,7 +74,11 @@ func (s *Server) registerRoutes() {
 	workbench.New(s.cfg.WorkbenchRoot, s.cfg.StateDir, workbenchFS, s.logger).RegisterRoutes(s.mux)
 	projectsSvc := projects.NewService(s.cfg.WorkbenchRoot, s.cfg.StateDir, s.logger)
 	projectsSvc.RegisterRoutes(s.mux)
-	workbenchai.NewService(s.cfg.StateDir).RegisterProjectRoutes(s.mux, &projectProviderAdapter{svc: projectsSvc})
+	aiSvc := workbenchai.NewService(s.cfg.StateDir)
+	projAdapter := &projectProviderAdapter{svc: projectsSvc}
+	aiSvc.RegisterProjectRoutes(s.mux, projAdapter)
+	aiSvc.RegisterFileActivityRoutes(s.mux, projAdapter)
+	workspacecards.NewService(&workspaceCardsProviderAdapter{svc: projectsSvc}, s.logger).RegisterRoutes(s.mux)
 }
 
 type projectProviderAdapter struct {
@@ -102,6 +107,22 @@ func (a *projectProviderAdapter) CreateSnapshot(projectID, label string) (string
 
 func (a *projectProviderAdapter) RepoRoot() string {
 	return a.svc.RepoRoot()
+}
+
+type workspaceCardsProviderAdapter struct {
+	svc *projects.Service
+}
+
+func (a *workspaceCardsProviderAdapter) RequireLocal(w http.ResponseWriter, r *http.Request, checkOrigin bool) bool {
+	return a.svc.RequireLocal(w, r, checkOrigin)
+}
+
+func (a *workspaceCardsProviderAdapter) GetProject(id string) (workspacecards.ProjectInfo, bool) {
+	rec, ok := a.svc.GetProject(id)
+	if !ok {
+		return workspacecards.ProjectInfo{}, false
+	}
+	return workspacecards.ProjectInfo{ID: rec.ID, Name: rec.Name, Path: rec.Path}, true
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {

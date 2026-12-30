@@ -33,19 +33,22 @@ type ProjectProvider interface {
 }
 
 type projectAISession struct {
-	ID              string      `json:"id"`
-	ProjectID       string      `json:"project_id"`
-	Title           string      `json:"title"`
-	Runtime         string      `json:"runtime"`
-	Permission      string      `json:"permission"`
-	Model           string      `json:"model,omitempty"`
-	Sector          string      `json:"sector,omitempty"`
-	TargetID        string      `json:"target_id,omitempty"`
-	SnapshotID      string      `json:"snapshot_id,omitempty"`
-	NativeSessionID string      `json:"native_session_id,omitempty"`
-	Messages        []aiMessage `json:"messages"`
-	Running         bool        `json:"running"`
-	UpdatedAt       string      `json:"updated_at,omitempty"`
+	ID                   string      `json:"id"`
+	ProjectID            string      `json:"project_id"`
+	Title                string      `json:"title"`
+	Runtime              string      `json:"runtime"`
+	Permission           string      `json:"permission"`
+	Model                string      `json:"model,omitempty"`
+	Sector               string      `json:"sector,omitempty"`
+	TargetID             string      `json:"target_id,omitempty"`
+	SnapshotID           string      `json:"snapshot_id,omitempty"`
+	NativeSessionID      string      `json:"native_session_id,omitempty"`
+	HandoffFromSessionID string      `json:"handoff_from_session_id,omitempty"`
+	HandoffPath          string      `json:"handoff_path,omitempty"`
+	UserTurnCount        int         `json:"user_turn_count,omitempty"`
+	Messages             []aiMessage `json:"messages"`
+	Running              bool        `json:"running"`
+	UpdatedAt            string      `json:"updated_at,omitempty"`
 }
 
 var (
@@ -68,6 +71,10 @@ func (svc *Service) RegisterProjectRoutes(mux *http.ServeMux, provider ProjectPr
 	mux.HandleFunc("POST /api/v1/projects/{id}/ai/chat/abort", func(w http.ResponseWriter, r *http.Request) {
 		svc.handleProjectChatAbort(w, r, provider)
 	})
+	mux.HandleFunc("POST /api/v1/projects/{id}/ai/abort", func(w http.ResponseWriter, r *http.Request) {
+		svc.handleProjectChatAbort(w, r, provider)
+	})
+	svc.RegisterHandoffRoutes(mux, provider)
 }
 
 func projectSessionsPath(projectPath string) string {
@@ -207,8 +214,9 @@ func WriteProjectMCPConfig(projectPath, repoRoot string) (string, error) {
 	return mcpPath, nil
 }
 
-// BuildProjectSystemPrompt builds a project-sandboxed system prompt with sector and target_id.
-func BuildProjectSystemPrompt(proj ProjectInfo, sector, targetID string) string {
+// BuildProjectSystemPrompt builds a project-sandboxed system prompt with sector, target_id,
+// workspace context, and optional handoff guidance.
+func BuildProjectSystemPrompt(proj ProjectInfo, sector, targetID string, handoffPath ...string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are the everyones-game AI assistant for project %q (id: %s).\n", proj.Name, proj.ID)
 	fmt.Fprintf(&b, "STRICT SANDBOX RULE: You may ONLY read or modify files inside %s. Never access or modify files outside this project directory.\n", proj.Path)
@@ -217,6 +225,12 @@ func BuildProjectSystemPrompt(proj ProjectInfo, sector, targetID string) string 
 	}
 	if targetID != "" {
 		fmt.Fprintf(&b, "Active Target ID: %s\n", targetID)
+	}
+	if ctxBlock := LoadProjectContextBlock(proj.Path, 6000); ctxBlock != "" {
+		fmt.Fprintf(&b, "\n## Project Context\n%s\n", ctxBlock)
+	}
+	if len(handoffPath) > 0 && strings.TrimSpace(handoffPath[0]) != "" {
+		fmt.Fprintf(&b, "\n## Session Handoff\nThis session continues from handoff document `%s`. Read it first for prior context.\n", strings.TrimSpace(handoffPath[0]))
 	}
 	return b.String()
 }
@@ -233,14 +247,16 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 	}
 
 	var req struct {
-		SessionID    string `json:"session_id"`
-		Prompt       string `json:"prompt"`
-		Runtime      string `json:"runtime"`
-		Permission   string `json:"permission"`
-		Model        string `json:"model"`
-		Sector       string `json:"sector"`
-		TargetID     string `json:"target_id"`
-		AutoSnapshot *bool  `json:"auto_snapshot"`
+		SessionID         string `json:"session_id"`
+		Prompt            string `json:"prompt"`
+		Message           string `json:"message"`
+		Runtime           string `json:"runtime"`
+		Permission        string `json:"permission"`
+		Model             string `json:"model"`
+		Sector            string `json:"sector"`
+		TargetID          string `json:"target_id"`
+		AutoSnapshot      *bool  `json:"auto_snapshot"`
+		HandoffAfterTurns *int   `json:"handoff_after_turns"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -248,8 +264,15 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 	}
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	if req.Prompt == "" {
+		req.Prompt = strings.TrimSpace(req.Message)
+	}
+	if req.Prompt == "" {
 		writeError(w, http.StatusBadRequest, "bad_request", "prompt is required")
 		return
+	}
+	handoffThreshold := DefaultHandoffAfterTurns
+	if req.HandoffAfterTurns != nil {
+		handoffThreshold = *req.HandoffAfterTurns
 	}
 	sessID := strings.TrimSpace(req.SessionID)
 	if sessID == "" {
@@ -288,6 +311,8 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	emitSSE(map[string]any{"type": "session", "session_id": sessID})
+
 	var snapID string
 	if autoSnap && perm != "read-only" {
 		if sid, err := provider.CreateSnapshot(proj.ID, "pre-ai"); err == nil && sid != "" {
@@ -304,7 +329,18 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	sysPrompt := BuildProjectSystemPrompt(proj, strings.TrimSpace(req.Sector), strings.TrimSpace(req.TargetID))
+	var existingHandoffPath string
+	projSessMu.Lock()
+	existingSessions, _ := loadProjectSessions(proj.Path)
+	for _, s := range existingSessions {
+		if s.ID == sessID {
+			existingHandoffPath = s.HandoffPath
+			break
+		}
+	}
+	projSessMu.Unlock()
+
+	sysPrompt := BuildProjectSystemPrompt(proj, strings.TrimSpace(req.Sector), strings.TrimSpace(req.TargetID), existingHandoffPath)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -353,6 +389,16 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	var parser parsers.StreamParser
+	switch runtimeID {
+	case "claude":
+		parser = &parsers.ClaudeParser{}
+	case "codex":
+		parser = &parsers.CodexParser{}
+	case "antigravity":
+		parser = &parsers.AntigravityParser{}
+	}
+
 	var replyText strings.Builder
 	if err := cmd.Start(); err != nil {
 		emitSSE(map[string]any{"type": "error", "error": err.Error()})
@@ -361,12 +407,25 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 		for scanner.Scan() {
 			line := scanner.Text()
-			if runtimeID == "claude" {
-				events := parsers.ParseClaudeLine(line, true)
+			if parser != nil {
+				events := parser.HandleLine(line)
 				for _, ev := range events {
-					if ev.Delta != "" {
+					switch ev.Type {
+					case "thinking_delta":
+						emitSSE(map[string]any{"type": "thinking_delta", "delta": ev.Delta})
+					case "text_delta":
 						replyText.WriteString(ev.Delta)
-						emitSSE(map[string]any{"type": "text", "text": ev.Delta})
+						emitSSE(map[string]any{"type": "text_delta", "delta": ev.Delta, "text": ev.Delta})
+					case "tool_start":
+						emitSSE(map[string]any{"type": "tool_start", "tool": ev.Tool})
+					case "tool_end":
+						emitSSE(map[string]any{"type": "tool_end", "tool": ev.Tool})
+						if ev.Tool != nil && len(ev.Tool.FileOps) > 0 {
+							entries, _ := AppendProjectFileOps(proj.Path, sessID, ev.Tool.FileOps)
+							emitSSE(map[string]any{"type": "file_activity", "session_id": sessID, "entries": entries})
+						}
+					case "error":
+						emitSSE(map[string]any{"type": "error", "error": ev.Error})
 					}
 				}
 				if len(events) > 0 {
@@ -375,7 +434,7 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 			}
 			replyText.WriteString(line)
 			replyText.WriteByte('\n')
-			emitSSE(map[string]any{"type": "text", "text": line + "\n"})
+			emitSSE(map[string]any{"type": "text_delta", "delta": line + "\n", "text": line + "\n"})
 		}
 		_ = cmd.Wait()
 	}
@@ -406,6 +465,8 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 	if snapID != "" {
 		target.SnapshotID = snapID
 	}
+	target.UserTurnCount++
+	userTurns := target.UserTurnCount
 	target.Running = false
 	target.UpdatedAt = now
 	target.Messages = append(target.Messages,
@@ -414,6 +475,15 @@ func (svc *Service) handleProjectChatStream(w http.ResponseWriter, r *http.Reque
 	)
 	_ = saveProjectSessions(proj.Path, sessions)
 	projSessMu.Unlock()
+
+	if handoffThreshold > 0 && userTurns >= handoffThreshold {
+		emitSSE(map[string]any{
+			"type":       "handoff_recommended",
+			"session_id": sessID,
+			"user_turns": userTurns,
+			"threshold":  handoffThreshold,
+		})
+	}
 
 	emitSSE(map[string]any{"type": "done", "session_id": sessID, "snapshot_id": snapID})
 }
