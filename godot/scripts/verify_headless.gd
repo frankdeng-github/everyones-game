@@ -80,6 +80,35 @@ func _init() -> void:
 		return
 	hero_3d.queue_free()
 
+	# Dual-mode AnimationPlayer test
+	var anim_root := Node3D.new()
+	var anim_player := AnimationPlayer.new()
+	var anim_lib := AnimationLibrary.new()
+	var idle_anim := Animation.new()
+	idle_anim.length = 1.0
+	var walk_anim := Animation.new()
+	walk_anim.length = 1.0
+	anim_lib.add_animation("Idle", idle_anim)
+	anim_lib.add_animation("Walk_Loop", walk_anim)
+	anim_player.add_animation_library("", anim_lib)
+	anim_root.add_child(anim_player)
+
+	model_loader.animate_model(anim_root, 0.5, false, false, false)
+	if String(anim_player.current_animation) != "Idle":
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer idle clip mismatch got=%s" % String(anim_player.current_animation))
+		anim_root.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(anim_root, 0.5, true, false, false)
+	if String(anim_player.current_animation) != "Walk_Loop":
+		printerr("[HEADLESS_VERIFY] FAIL: AnimationPlayer walk clip mismatch got=%s" % String(anim_player.current_animation))
+		anim_root.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	anim_root.queue_free()
+
 	var root_node := main_scene.instantiate()
 	var wc := root_node.get_node_or_null("WorldController")
 	if wc != null:
