@@ -564,6 +564,10 @@ def _tool_project_restore_snapshot(args: dict[str, Any]) -> dict[str, Any]:
 
 PROJECT_TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "project_get_manifest", "description": "Read <project>/project.json manifest.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "workspace_list_cards", "description": "List editable workspace cards under <project>/workspace/.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "workspace_get_card", "description": "Read an editable workspace card and its ETag.", "inputSchema": {"type": "object", "properties": {"card_id": {"type": "string"}, "step_path": {"type": "string"}}, "required": ["card_id", "step_path"]}},
+    {"name": "workspace_upsert_card", "description": "Atomically upsert an editable workspace card with optional expected_etag optimistic lock.", "inputSchema": {"type": "object", "properties": {"card_id": {"type": "string"}, "step_path": {"type": "string"}, "card_data": {"type": "object"}, "expected_etag": {"type": "string"}}, "required": ["card_id", "step_path", "card_data"]}},
+    {"name": "workspace_verify_delivery", "description": "Verify a SHA-256 delivery.manifest.json inside the sandboxed project.", "inputSchema": {"type": "object", "properties": {"manifest_path": {"type": "string"}}, "required": ["manifest_path"]}},
     {"name": "project_get_schemas", "description": "Export JSON schemas from voxel-schema-cli.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "project_validate", "description": "Validate the sandboxed project with voxel-schema-cli.", "inputSchema": {"type": "object", "properties": {}}},
     {
@@ -1000,6 +1004,33 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _tool_project_create_snapshot(args)
     if name == "project_restore_snapshot":
         return _tool_project_restore_snapshot(args)
+    if name == "workspace_list_cards":
+        root = _require_project_root()
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
+        import workspace_cards
+        return workspace_cards.list_cards(root)
+    if name == "workspace_get_card":
+        root = _require_project_root()
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
+        import workspace_cards
+        return workspace_cards.read_card(root, str(args.get("card_id", "")), str(args.get("step_path", "")))
+    if name == "workspace_upsert_card":
+        root = _require_project_root()
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
+        import workspace_cards
+        return workspace_cards.upsert_card(
+            root,
+            str(args.get("card_id", "")),
+            str(args.get("step_path", "")),
+            args.get("card_data", {}),
+            expected_etag=args.get("expected_etag"),
+        )
+    if name == "workspace_verify_delivery":
+        root = _require_project_root()
+        manifest_path = _resolve_in_project(root, str(args.get("manifest_path", "")))
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "assets"))
+        import delivery_manifest
+        return delivery_manifest.verify_delivery_manifest(manifest_path, root)
 
     return {"ok": False, "error": f"Unknown tool: {name}"}
 
