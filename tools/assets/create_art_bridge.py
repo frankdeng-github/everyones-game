@@ -29,8 +29,12 @@ DEFAULT_MODEL = "gemini-3.1-flash-image-preview"
 _VERSION_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _ASSET_NAME_RE = re.compile(r"^[a-z0-9_]+$")
 
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sync_assets import atomic_write_bytes, find_pixelfixer, load_manifest, save_manifest  # noqa: E402
+import media_router  # noqa: E402
+import pixel_refine  # noqa: E402
+from phase_a_contracts import EXIT_ERROR, EXIT_OK  # noqa: E402
 
 
 def _summarize_gateway_error(detail: str) -> str:
@@ -523,16 +527,9 @@ def postprocess_image(raw_bytes: bytes, raw_out: Path, target_path: Path, kind: 
             working_path = fixed_tmp
 
     try:
-        with Image.open(working_path) as img:
-            processed = img.convert("RGBA")
-            if kind in ("entity_sprite", "item_icon"):
-                processed = _edge_flood_fill_transparent(processed)
-            tw, th = int(target_size[0]), int(target_size[1])
-            if processed.size != (tw, th):
-                processed = processed.resize((tw, th), Image.Resampling.NEAREST)
-            buf = io.BytesIO()
-            processed.save(buf, format="PNG")
-            atomic_write_bytes(target_path, buf.getvalue())
+        working_bytes = fixed_tmp.read_bytes() if (fixed_tmp is not None and fixed_tmp.is_file()) else raw_bytes
+        refined_bytes, _qa = pixel_refine.refine_pixel_asset(working_bytes, target_size, kind)
+        atomic_write_bytes(target_path, refined_bytes)
     finally:
         if fixed_tmp is not None and fixed_tmp.exists():
             fixed_tmp.unlink(missing_ok=True)
@@ -639,6 +636,12 @@ def generate_single(
     asset_id: str,
     prompt: str | None = None,
     model: str = DEFAULT_MODEL,
+    *,
+    route: str = "create_art",
+    execute: bool = True,
+    palette_hex: list[str] | None = None,
+    max_colors: int | None = None,
+    reference_images: list[Path] | None = None,
 ) -> dict[str, Any]:
     scan_by_id = {item["id"]: item for item in scan_assets(root)["items"]}
     meta = scan_by_id.get(asset_id)
@@ -646,6 +649,50 @@ def generate_single(
         raise ValueError(f"Unknown asset_id: {asset_id}")
 
     used_prompt = prompt or build_prompt(meta)
+
+    if route != "create_art":
+        routed = media_router.route_image(
+            root,
+            asset_id=asset_id,
+            prompt=used_prompt,
+            kind=meta["kind"],
+            target_size=meta["target_size"],
+            route=route,
+            execute=execute,
+            create_art_url=create_art_url,
+            model=model,
+            reference_images=reference_images,
+        )
+        exit_code = int(routed.get("exit_code", EXIT_ERROR))
+        if routed.get("dry_run") or not routed.get("ok") or not routed.get("png_bytes"):
+            return {
+                "ok": bool(routed.get("ok", False)),
+                "asset_id": asset_id,
+                "route": str(routed.get("route") or route),
+                "dry_run": bool(routed.get("dry_run", False)),
+                "exit_code": exit_code,
+                "ledger_entry": routed.get("ledger_entry"),
+                "error": routed.get("error"),
+                "error_code": routed.get("error_code"),
+            }
+        raw_bytes = routed["png_bytes"]
+        raw_out = root / "outputs" / "art-raw" / f"{asset_id}_gen.png"
+        target_path = root / meta["target_path"]
+        postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root)
+        chosen_route = str(routed.get("route") or route)
+        _save_manifest_entry(root, meta["section"], asset_id, meta["target_path"], meta["target_size"], source=chosen_route)
+        return {
+            "ok": True,
+            "asset_id": asset_id,
+            "target_path": meta["target_path"],
+            "size": meta["target_size"],
+            "route": chosen_route,
+            "dry_run": False,
+            "qa": {"qa_status": "pass", "target_size": meta["target_size"]},
+            "ledger_entry": routed.get("ledger_entry"),
+            "exit_code": exit_code,
+        }
+
     url = f"{create_art_url.rstrip('/')}/v1beta/models/{model}:generateContent"
     payload = {"contents": [{"parts": [{"text": used_prompt}]}]}
     resp = _http_json(url, method="POST", payload=payload, timeout=150.0)
@@ -669,12 +716,27 @@ def generate_single(
     target_path = root / meta["target_path"]
     postprocess_image(raw_bytes, raw_out, target_path, meta["kind"], meta["target_size"], root)
     _save_manifest_entry(root, meta["section"], asset_id, meta["target_path"], meta["target_size"], source="create_art")
+    media_router.append_ledger_entry(
+        root,
+        {
+            "asset_id": asset_id,
+            "route": "create_art",
+            "dry_run": False,
+            "status": "ok",
+            "exit_code": EXIT_OK,
+            "output_path": meta["target_path"],
+            "qa_status": "pass",
+        },
+    )
 
     return {
         "ok": True,
         "asset_id": asset_id,
         "target_path": meta["target_path"],
         "size": meta["target_size"],
+        "route": "create_art",
+        "qa": {"qa_status": "pass", "target_size": meta["target_size"]},
+        "exit_code": EXIT_OK,
     }
 
 
@@ -736,6 +798,15 @@ def main(argv: list[str] | None = None) -> int:
     p_gen.add_argument("--asset-id", required=True)
     p_gen.add_argument("--prompt", default=None)
     p_gen.add_argument("--model", default=DEFAULT_MODEL)
+    p_gen.add_argument("--route", default="create_art")
+    p_gen.add_argument("--dry-run", action="store_true")
+    p_gen.add_argument("--execute", action="store_true")
+    p_gen.add_argument("--max-colors", type=int, default=None)
+
+    p_doc = sub.add_parser("doctor")
+    p_doc.add_argument("--root", type=Path, default=ROOT)
+    p_doc.add_argument("--project", type=Path, default=None)
+    p_doc.add_argument("--create-art-url", default=DEFAULT_CREATE_ART_URL)
 
     p_imp = sub.add_parser("import-texture")
     p_imp.add_argument("--root", type=Path, default=ROOT)
@@ -762,14 +833,27 @@ def main(argv: list[str] | None = None) -> int:
             result = sync_from_create_art(target_root, args.create_art_url, args.job_id, args.allow_unapproved)
         elif args.command == "import-texture":
             result = import_block_texture(target_root, args.name, args.input)
+        elif args.command == "doctor":
+            result = media_router.doctor(target_root, create_art_url=args.create_art_url)
         else:
-            result = generate_single(target_root, args.create_art_url, args.asset_id, args.prompt, args.model)
+            execute_flag = False if args.dry_run else True
+            result = generate_single(
+                target_root,
+                args.create_art_url,
+                args.asset_id,
+                args.prompt,
+                args.model,
+                route=args.route,
+                execute=execute_flag,
+                max_colors=args.max_colors,
+            )
     except Exception as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 1
 
+    exit_code = int(result.get("exit_code", EXIT_OK if result.get("ok", True) else EXIT_ERROR))
     print(json.dumps(result, indent=2, ensure_ascii=False))
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

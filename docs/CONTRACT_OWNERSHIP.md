@@ -61,3 +61,12 @@
 - `godot/studio/export_dialog/export_dialog.gd` (`StudioExportDialog`) — Studio export UI (`game_data` / `pck`).
 - `services/multiplayer/` — Go stdlib-only multiplayer control plane (lobby, node registry, signed join tickets).
 - `godot/runtime/multiplayer_client.gd` — Runtime multiplayer client.
+
+## Phase A Parallel Ownership (Media Router, Pixel Refine & Bridge Integration)
+- **Frozen Phase 0 Contracts (Read-Only in Phase 1)**: `tools/assets/phase_a_contracts.py`, `tools/assets/sync_assets.py`, `assets/manifest.json`, `data/*`, `scripts/arch_guard.py`, `scripts/verify.py`, `scripts/verify.sh`.
+- **Wave 1**:
+  - `pixel-refine` (`feat/phase-a-pixel-refine`): `tools/assets/pixel_refine.py`, `tests/test_pixel_refine.py`
+  - `media-router` (`feat/phase-a-media-router`): `tools/assets/media_router.py`, `tests/test_media_router.py`
+  - `export-docs` (`feat/phase-a-export-docs`): `scripts/export_project.py`, `tests/test_export_pipeline.py`, `docs/ART_SPEC.md`, `docs/ARCHITECTURE.md`, `assets/LICENSE-ASSETS.md`, `AI_DISCLOSURE.md`
+- **Wave 2 (Branched from Merged Wave 1)**:
+  - `bridge-mcp` (`feat/phase-a-bridge-mcp`): `tools/assets/create_art_bridge.py`, `tests/test_create_art_bridge.py`, `tools/mcp/everyones_game_mcp.py`, `tests/test_mcp_server.py`, `tests/test_project_mcp_sandbox.py`

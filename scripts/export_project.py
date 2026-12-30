@@ -17,9 +17,18 @@ from pathlib import Path
 from build_runtime_template import build_template, default_out_dir
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXCLUDED_PROJECT_DIRS = {".studio", ".git", ".jj", "target", "__pycache__"}
+EXCLUDED_PROJECT_DIRS = {".studio", ".forge", ".git", ".jj", "target", "__pycache__"}
 EXCLUDED_ASSET_DIRS = {"concepts", "__pycache__"}
-EXCLUDED_ASSET_SUFFIXES = (".sheet.png", ".blueprint.json", ".inspect.json")
+EXCLUDED_ASSET_SUFFIXES = (
+    ".sheet.png",
+    ".blueprint.json",
+    ".inspect.json",
+    ".skin.png",
+    ".whitebox.png",
+    ".whitebox_parts.png",
+    ".painted.png",
+    ".projection.json",
+)
 LEGAL_FILES = (
     ("LICENSE", "LICENSE"),
     ("THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.txt"),

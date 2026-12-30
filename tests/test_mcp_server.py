@@ -21,7 +21,7 @@ class TestEveryonesGameMcp(unittest.TestCase):
         self.assertIsNotNone(resp)
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 31)
+        self.assertEqual(len(tools), 33)
         self.assertIn("entity_get_3d_status", names)
         self.assertIn("entity_generate_3d_voxel", names)
         self.assertIn("entity_inspect_3d_model", names)
@@ -42,6 +42,8 @@ class TestEveryonesGameMcp(unittest.TestCase):
             "art_enqueue_create_art",
             "art_sync_create_art",
             "art_generate_via_gateway",
+            "art_media_doctor",
+            "art_generate_routed",
             "entity_get_3d_status",
             "entity_generate_3d_voxel",
             "entity_inspect_3d_model",
@@ -235,3 +237,32 @@ def test_read_message_case_insensitive_headers() -> None:
     msg, framing = mcp._read_message(io.BytesIO(raw))
     assert framing == "content-length"
     assert msg == {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+
+
+def test_art_media_doctor_and_routed_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    names = {spec["name"] for spec in mcp.TOOL_SPECS}
+    assert "art_media_doctor" in names
+    assert "art_generate_routed" in names
+
+    proj = tmp_path / "proj"
+    (proj / "blocks").mkdir(parents=True)
+    (proj / "blocks" / "stone.json").write_text(
+        json.dumps({"key": "stone", "name": "Stone", "textures": {"top": "stone_top"}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mcp, "PROJECT_ROOT", proj)
+    for k in ("EG_CREATE_ART_URL", "CREATE_ART_URL", "GEMINI_API_KEY", "OPENAI_API_KEY", "EG_CODEX_BIN", "EG_AGY_BIN"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-" + "0" * 16)
+    monkeypatch.setenv("EG_CREATE_ART_URL", "http://127.0.0.1:1")
+
+    doc = mcp.dispatch_tool("art_media_doctor", {"create_art_url": "http://127.0.0.1:1"})
+    assert doc["ok"], doc
+    assert "routes" in doc["result"]
+
+    dry = mcp.dispatch_tool(
+        "art_generate_routed",
+        {"asset_id": "stone_top", "route": "auto"},
+    )
+    assert dry["returncode"] == 2
+    assert dry["result"]["dry_run"] is True

@@ -24,7 +24,7 @@ class TestProjectMcpSandbox(unittest.TestCase):
     def test_project_isolation_and_tools_list(self) -> None:
         mcp.configure_project(None)
         resp_legacy = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
-        self.assertEqual(len(resp_legacy["result"]["tools"]), 31)
+        self.assertEqual(len(resp_legacy["result"]["tools"]), 33)
 
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "proj"
@@ -214,6 +214,19 @@ class TestProjectMcpSandbox(unittest.TestCase):
             self.assertEqual(content[1]["type"], "image")
             self.assertEqual(content[1]["mimeType"], "image/png")
             self.assertTrue(len(content[1]["data"]) > 100)
+
+    def test_art_media_doctor_respects_project_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            proj.mkdir()
+            orig_proj = mcp.PROJECT_ROOT
+            mcp.PROJECT_ROOT = proj
+            try:
+                doc = mcp.dispatch_tool("art_media_doctor", {"create_art_url": "http://127.0.0.1:1"})
+                self.assertTrue(doc["ok"], msg=doc)
+                self.assertIn("routes", doc["result"])
+            finally:
+                mcp.PROJECT_ROOT = orig_proj
 
 
 if __name__ == "__main__":

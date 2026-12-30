@@ -26,6 +26,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = REPO_ROOT / "data"
 CREATE_ART_BRIDGE = REPO_ROOT / "tools" / "assets" / "create_art_bridge.py"
+MEDIA_ROUTER = REPO_ROOT / "tools" / "assets" / "media_router.py"
 GODOT_BRIDGE_HOST = "127.0.0.1"
 GODOT_BRIDGE_PORT = 18085
 PROTOCOL_VERSION = "2024-11-05"
@@ -629,6 +630,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "art_enqueue_create_art", "description": "Enqueue missing art jobs to CreateArt via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}}}},
     {"name": "art_sync_create_art", "description": "Sync completed CreateArt outputs into repo assets via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "art_generate_via_gateway", "description": "Generate an art asset directly via CreateArt gateway in create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "prompt": {"type": "string"}}}},
+    {"name": "art_media_doctor", "description": "Check 4-tier media router availability (CreateArt, Gemini API, OpenAI API, Codex/Agy CLI, procedural) without spending quota.", "inputSchema": {"type": "object", "properties": {"create_art_url": {"type": "string"}}}},
+    {"name": "art_generate_routed", "description": "Generate an art asset via adaptive 4-tier media router in create_art_bridge.py (dry-run by default unless execute=true or route=procedural).", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "route": {"type": "string", "default": "auto"}, "execute": {"type": "boolean", "default": False}, "prompt": {"type": "string"}, "max_colors": {"type": "integer"}}, "required": ["asset_id"]}},
     {"name": "entity_get_3d_status", "description": "Get 3D character studio status (Blender availability, 3D providers, and entity models/concepts).", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "entity_generate_3d_voxel", "description": "Generate a voxel/low-poly .glb 3D model for an entity via entity_3d_pipeline.py.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "style": {"type": "string"}, "prompt": {"type": "string"}, "blueprint_path": {"type": "string"}, "activate": {"type": "boolean", "default": True}, "no_inspect": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": False}}, "required": ["entity_key"]}},
     {"name": "entity_inspect_3d_model", "description": "Run deterministic structural defect audit and 4-view orthographic contact-sheet render on a 3D .glb model.", "inputSchema": {"type": "object", "properties": {"entity_key": {"type": "string"}, "glb_path": {"type": "string"}, "blueprint_path": {"type": "string"}, "max_tris": {"type": "integer", "default": 3000}, "no_symmetry": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": True}}}},
@@ -702,11 +705,47 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if args.get("model"):
             extra.extend(["--model", str(args["model"])])
         return _run_create_art_bridge("generate", extra)
+    if name == "art_media_doctor":
+        if not MEDIA_ROUTER.exists():
+            return {"ok": False, "error": f"Missing {MEDIA_ROUTER.relative_to(REPO_ROOT)}"}
+        root_arg = PROJECT_ROOT if PROJECT_ROOT is not None else REPO_ROOT
+        cmd = [sys.executable, str(MEDIA_ROUTER), "--root", str(root_arg), "doctor"]
+        if args.get("create_art_url"):
+            cmd.extend(["--create-art-url", str(args["create_art_url"])])
+        env = dict(os.environ)
+        env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else str(REPO_ROOT)
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=20)
+        out = proc.stdout.strip()
+        try:
+            parsed = json.loads(out) if out else {}
+        except json.JSONDecodeError:
+            parsed = {"raw": out}
+        return {
+            "ok": proc.returncode == 0,
+            "returncode": proc.returncode,
+            "result": parsed,
+            "stderr": proc.stderr.strip(),
+        }
+    if name == "art_generate_routed":
+        route_val = str(args.get("route") or "auto")
+        if "execute" in args:
+            execute_val = bool(args["execute"])
+        else:
+            execute_val = route_val == "procedural"
+        extra = ["--asset-id", str(args["asset_id"]), "--route", route_val]
+        extra.append("--execute" if execute_val else "--dry-run")
+        if args.get("prompt"):
+            extra.extend(["--prompt", str(args["prompt"])])
+        if args.get("max_colors") is not None:
+            extra.extend(["--max-colors", str(int(args["max_colors"]))])
+        return _run_create_art_bridge("generate", extra)
     if name == "entity_get_3d_status":
         cmd = [sys.executable, str(REPO_ROOT / "tools" / "assets" / "entity_3d_pipeline.py"), "status", "--root", str(REPO_ROOT)]
         if PROJECT_ROOT is not None:
             cmd.extend(["--project", str(PROJECT_ROOT)])
-        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else str(REPO_ROOT)
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=20)
         return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
     if name == "entity_generate_3d_voxel":
         active_root = _active_data_dir()
@@ -830,13 +869,17 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         cmd = [sys.executable, str(REPO_ROOT / "tools" / "assets" / "audio_bridge.py"), "status", "--root", str(REPO_ROOT)]
         if PROJECT_ROOT is not None:
             cmd.extend(["--project", str(PROJECT_ROOT)])
-        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else str(REPO_ROOT)
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=20)
         return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
     if name == "audio_scan_gaps":
         cmd = [sys.executable, str(REPO_ROOT / "tools" / "assets" / "audio_bridge.py"), "scan", "--root", str(REPO_ROOT)]
         if PROJECT_ROOT is not None:
             cmd.extend(["--project", str(PROJECT_ROOT)])
-        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else str(REPO_ROOT)
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=20)
         return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
     if name == "audio_generate_sfx":
         aid = str(args.get("asset_id") or "").strip()

@@ -68,7 +68,7 @@ def _resolve_pytest_cmd(env: dict[str, str]) -> list[str] | None:
         py = base / ".venv" / "bin" / "python"
         if py.is_file():
             chk = subprocess.run(
-                [str(py), "-c", "import pytest, PIL"],
+                [str(py), "-c", "import pytest, PIL, numpy"],
                 env=env,
                 capture_output=True,
                 check=False,
@@ -77,7 +77,7 @@ def _resolve_pytest_cmd(env: dict[str, str]) -> list[str] | None:
                 return [str(py), "-m", "pytest", "-q", "tests/"]
 
     chk = subprocess.run(
-        [sys.executable, "-c", "import pytest, PIL"],
+        [sys.executable, "-c", "import pytest, PIL, numpy"],
         env=env,
         capture_output=True,
         check=False,
@@ -87,15 +87,15 @@ def _resolve_pytest_cmd(env: dict[str, str]) -> list[str] | None:
 
     if shutil.which("uv"):
         off_chk = subprocess.run(
-            ["uv", "run", "--offline", "--with", "pytest", "--with", "pillow", "python", "-c", "import pytest, PIL"],
+            ["uv", "run", "--offline", "--with", "pytest", "--with", "pillow", "--with", "numpy", "python", "-c", "import pytest, PIL, numpy"],
             cwd=str(ROOT),
             env=env,
             capture_output=True,
             check=False,
         )
         if off_chk.returncode == 0:
-            return ["uv", "run", "--offline", "--with", "pytest", "--with", "pillow", "python", "-m", "pytest", "-q", "tests/"]
-        return ["uv", "run", "--with", "pytest", "--with", "pillow", "python", "-m", "pytest", "-q", "tests/"]
+            return ["uv", "run", "--offline", "--with", "pytest", "--with", "pillow", "--with", "numpy", "python", "-m", "pytest", "-q", "tests/"]
+        return ["uv", "run", "--with", "pytest", "--with", "pillow", "--with", "numpy", "python", "-m", "pytest", "-q", "tests/"]
 
     return None
 
@@ -119,7 +119,7 @@ def run_fast(env: dict[str, str]) -> int:
     if (ROOT / "tests").is_dir() and any((ROOT / "tests").rglob("test_*.py")):
         pt = _resolve_pytest_cmd(env)
         if not pt:
-            print("ERROR: tests/ exists but no working Python with pytest+pillow found", file=sys.stderr)
+            print("ERROR: tests/ exists but no working Python with pytest+pillow+numpy found", file=sys.stderr)
             return 1
         steps.append(("pytest", pt, None))
 

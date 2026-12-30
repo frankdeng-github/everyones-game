@@ -34,7 +34,11 @@ This document records the provenance of all audio, texture, and 3D model assets 
 - **3D Entity Models (`assets/models/entities/*.glb`, 6 files)**:
   - Built locally from voxel blueprints (`*.blueprint.json`) via `tools/assets/blender_voxel_builder.py` (Blender).
 - **Development-Only Assets (Excluded from Exported Player Builds)**:
-  - `assets/concepts/entities/*` (e.g., `hero.png`, `source: create_art`, generated via CreateArt / Google Gemini `gemini-3.1-flash-image-preview`), `*.sheet.png`, `*.blueprint.json`, and `*.inspect.json` are excluded from exported `game_data/` and `.pck` player bundles by `scripts/export_project.py`.
+  - `assets/concepts/entities/*` (e.g., `hero.png`, `source: create_art`, generated via CreateArt / Google Gemini `gemini-3.1-flash-image-preview`), `.forge/` (including `.forge/ledger.jsonl`), `*.sheet.png`, `*.blueprint.json`, `*.inspect.json`, `*.skin.png`, `*.whitebox.png`, `*.whitebox_parts.png`, `*.painted.png`, and `*.projection.json` are excluded from exported `game_data/` and `.pck` player bundles by `scripts/export_project.py`.
+- **Phase A Adaptive Media Router & Pixel Refinement**:
+  - The 4-tier adaptive media router logs generation provenance to `<project>/.forge/ledger.jsonl`, and deterministic Pillow + NumPy pixel refinement (`tools/assets/pixel_refine.py`) post-processes pixel-art textures without runtime AI generation.
+- **OpenGame GCD (`opengame.io/gcd`) Legal Boundary**:
+  - OpenGame GCD assets are **excluded** from this repository, runtime templates, plugins, and engine asset catalogs, and are usable only externally by creators in independent closed-source games.
 
 ---
 
