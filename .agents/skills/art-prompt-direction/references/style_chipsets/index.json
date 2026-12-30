@@ -1,0 +1,29 @@
+{
+  "version": "1.0",
+  "chipsets": [
+    {
+      "id": "sunlit-cedar-voxel",
+      "title": "Sunlit Cedar Voxel",
+      "summary": "Warm cedar wood, terracotta clay, sunlit sage foliage, matte painted voxel surfaces, 1:2.5 chunky proportions.",
+      "file": "sunlit-cedar-voxel.md"
+    },
+    {
+      "id": "crisp-minecraft-voxel",
+      "title": "Crisp Minecraft Voxel",
+      "summary": "Sharp orthogonal 16 px/m pixel-faced cuboid blocks, clean zero-bevel silhouettes, vivid readable colors.",
+      "file": "crisp-minecraft-voxel.md"
+    },
+    {
+      "id": "cozy-storybook-lowpoly",
+      "title": "Cozy Storybook Low-Poly",
+      "summary": "Hand-painted warm storybook low-poly shapes with soft bevels, pastel-warm daylight palette, charming proportions.",
+      "file": "cozy-storybook-lowpoly.md"
+    },
+    {
+      "id": "dark-dungeon-voxel",
+      "title": "Dark Dungeon Voxel",
+      "summary": "Weathered slate, wrought iron, obsidian voxel surfaces with high-contrast silhouettes and restrained amber/crimson rune glows.",
+      "file": "dark-dungeon-voxel.md"
+    }
+  ]
+}

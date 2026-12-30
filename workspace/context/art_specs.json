@@ -1,0 +1,90 @@
+{
+  "format": "eg-art-specs",
+  "version": 1,
+  "items": {
+    "player": {
+      "asset_kind": "entity_concept",
+      "view_mode": "single_3d",
+      "archetype": "frontier explorer hero (Hero)",
+      "silhouette": "1:2.5 chunky voxel hero with broad shoulders and neat boots",
+      "outfit_gear": "warm indigo field tunic, terracotta leather belt and satchel, cedar-trimmed shoulder pad, sturdy brown frontier boots",
+      "palette": "warm indigo (#3B5B8C), terracotta leather (#C85A32), cedar brown (#8C583A), cream linen (#F2E6D0)",
+      "materials": "matte woven fabric, oiled leather, painted cedar wood, brushed copper",
+      "signature_props": "compact copper-tipped frontier pickaxe held at side",
+      "mood": "determined, approachable frontier adventurer",
+      "extra_notes": "",
+      "manual_override": false,
+      "custom_prompt": ""
+    },
+    "pixel_companion": {
+      "asset_kind": "entity_concept",
+      "view_mode": "single_3d",
+      "archetype": "compact hovering helper bot (Pixel Companion)",
+      "silhouette": "compact floating cubic automaton with stubby side thrusters",
+      "outfit_gear": "cedar wood and brushed brass casing, warm amber glowing lantern visor, tiny wooden leaf antenna",
+      "palette": "cedar brown (#8C583A), brushed brass (#D4A24E), warm amber glow (#F4B942), sage leaf accent (#6B8E4E)",
+      "materials": "carved cedar panels, matte brass trim, soft emissive amber glass",
+      "signature_props": "glowing lantern visor",
+      "mood": "friendly, curious, loyal companion",
+      "extra_notes": "",
+      "manual_override": false,
+      "custom_prompt": ""
+    },
+    "village_elder": {
+      "asset_kind": "entity_concept",
+      "view_mode": "single_3d",
+      "archetype": "camp village elder NPC",
+      "silhouette": "steady robed voxel elder with wide-brimmed straw hat",
+      "outfit_gear": "weathered sage and cedar-trim cloak, cream linen shirt and full blocky beard, woven straw hat",
+      "palette": "sunlit sage (#6B8E4E), cedar brown (#8C583A), cream linen (#F2E6D0), warm straw (#DFC27D)",
+      "materials": "coarse woven wool, natural straw, carved oak wood",
+      "signature_props": "carved oak walking staff with small amber charm",
+      "mood": "welcoming, wise, grounded",
+      "extra_notes": "",
+      "manual_override": false,
+      "custom_prompt": ""
+    },
+    "meadow_slime": {
+      "asset_kind": "entity_concept",
+      "view_mode": "single_3d",
+      "archetype": "bouncy meadow cube slime creature",
+      "silhouette": "chunky rounded-edge voxel cube slime with subtle squash base",
+      "outfit_gear": "semi-translucent emerald-sage gel body with tiny floating meadow blossoms inside",
+      "palette": "emerald sage (#64A86B), sunlit lime (#A4D96C), cream flower specks (#F7F0DC)",
+      "materials": "matte-satin stylized jelly voxel with crisp blocky highlights",
+      "signature_props": "none",
+      "mood": "playful, harmless wildlife",
+      "extra_notes": "",
+      "manual_override": false,
+      "custom_prompt": ""
+    },
+    "forest_goblin": {
+      "asset_kind": "entity_concept",
+      "view_mode": "single_3d",
+      "archetype": "wiry forest goblin raider",
+      "silhouette": "hunched agile voxel goblin with pointed blocky ears",
+      "outfit_gear": "tattered terracotta loincloth, leather wrist bracers, rope shoulder strap",
+      "palette": "mossy olive green (#5F7D42), terracotta cloth (#C85A32), weathered leather (#6E4730)",
+      "materials": "matte skin, rough hide leather, chipped bone",
+      "signature_props": "crooked bone-tipped dagger",
+      "mood": "mischievous, hostile forest scavenger",
+      "extra_notes": "",
+      "manual_override": false,
+      "custom_prompt": ""
+    },
+    "stone_golem": {
+      "asset_kind": "entity_concept",
+      "view_mode": "single_3d",
+      "archetype": "highland granite stone golem construct",
+      "silhouette": "broad-shouldered towering voxel monolith with heavy blocky fists",
+      "outfit_gear": "interlocking granite armor plates, mossy shoulder slabs, dark slate joints",
+      "palette": "highland granite (#7E858C), dark slate (#424950), forest moss (#5E7D4A), glowing amber coal runes (#F29D35)",
+      "materials": "chiseled matte stone, rough moss, subtle glowing amber core runes",
+      "signature_props": "glowing amber coal-core chest runes",
+      "mood": "imposing, ancient highland guardian",
+      "extra_notes": "",
+      "manual_override": false,
+      "custom_prompt": ""
+    }
+  }
+}

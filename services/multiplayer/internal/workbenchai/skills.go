@@ -133,6 +133,7 @@ func routeSkillsForRequest(sector, userPrompt string) []string {
 			skill    string
 		}{
 			{[]string{"brief", "concept", "pitch", "chipset", "genre", "玩法", "立项", "策划"}, "game-concept-and-brief"},
+			{[]string{"prompt", "style", "palette", "turnaround", "concept art", "提示词", "画风", "风格圣经", "三视图", "概念图", "人设", "配色"}, "art-prompt-direction"},
 			{[]string{"audio", "sfx", "sound", "music", "ambient"}, "game-audio-workflow"},
 			{[]string{"vfx", "particle", "shader", "glow", "effect"}, "game-vfx-workflow"},
 			{[]string{"ui", "hud", "menu", "button", "dialog", "interface"}, "game-ui-workflow"},

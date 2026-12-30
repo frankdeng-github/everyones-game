@@ -271,6 +271,15 @@
 
             <!-- Step 1: CreateArt Concept -->
             <div id="ent3d-step-1" class="step-panel">
+              <div class="prompt-style-bar" id="ent3d-style-bar">
+                <label class="prompt-style-label">
+                  <span>风格圣经</span>
+                  <select id="ent3d-style-chipset" aria-label="选择项目风格芯片"></select>
+                </label>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-ent3d-apply-style">套用风格</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-ent3d-ai-style">AI 访谈定画风</button>
+              </div>
+
               <div class="concept-preview-row">
                 <img id="ent3d-concept-img" class="concept-thumb" alt="角色概念图">
                 <div class="concept-actions">
@@ -283,9 +292,43 @@
                   </label>
                 </div>
               </div>
+
+              <div class="prompt-view-row">
+                <span class="prompt-view-label">视角模式</span>
+                <div class="filter-pills prompt-view-pills" id="ent3d-view-mode-group" role="group" aria-label="3D 概念图视角模式">
+                  <button type="button" class="pill active" data-view-mode="single_3d">单图 3D 建模图 (1:1)</button>
+                  <button type="button" class="pill" data-view-mode="turnaround_sheet">三视图参考 (16:9)</button>
+                  <button type="button" class="pill" data-view-mode="whitebox_paint">白模 5 视图涂装 (16:9)</button>
+                </div>
+              </div>
+              <div id="ent3d-view-warning" class="provider-hint-box warn" hidden></div>
+
+              <details id="ent3d-spec-drawer" class="prompt-spec-drawer">
+                <summary>角色设定槽位（服装 / 武器 / 配色 / 气质）</summary>
+                <div class="prompt-spec-grid">
+                  <label class="step-field"><span>定位 / 原型</span><input type="text" id="ent3d-spec-archetype" placeholder="例如：frontier explorer hero"></label>
+                  <label class="step-field"><span>体型与剪影</span><input type="text" id="ent3d-spec-silhouette" placeholder="例如：1:2.5 chunky voxel hero"></label>
+                  <label class="step-field"><span>服装与护具</span><input type="text" id="ent3d-spec-outfit" placeholder="例如：indigo tunic, leather belt"></label>
+                  <label class="step-field"><span>配色方案</span><input type="text" id="ent3d-spec-palette" placeholder="例如：indigo, terracotta, cedar"></label>
+                  <label class="step-field"><span>材质质感</span><input type="text" id="ent3d-spec-materials" placeholder="例如：matte cloth, painted wood"></label>
+                  <label class="step-field"><span>武器 / 配饰</span><input type="text" id="ent3d-spec-props" placeholder="例如：copper-tipped pickaxe"></label>
+                  <label class="step-field prompt-spec-span2"><span>气质氛围</span><input type="text" id="ent3d-spec-mood" placeholder="例如：determined, approachable"></label>
+                </div>
+                <div class="prompt-spec-actions">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-ent3d-save-spec">保存设定</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-ent3d-ai-grill">AI 访谈精修此角色</button>
+                </div>
+              </details>
+
               <label class="step-field">
-                <span>3D 造型提示词（用于 CreateArt 概念图 & 外部 3D API）</span>
-                <textarea id="ent3d-concept-prompt" rows="3"></textarea>
+                <div class="prompt-head-row">
+                  <span>3D 造型提示词（用于 CreateArt 概念图 &amp; 外部 3D API）</span>
+                  <div class="prompt-head-badges">
+                    <span class="prompt-source-badge" id="ent3d-prompt-source-badge">自动编译</span>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-ent3d-reset-prompt" hidden>恢复自动编译</button>
+                  </div>
+                </div>
+                <textarea id="ent3d-concept-prompt" rows="4"></textarea>
               </label>
               <button type="button" class="btn btn-amber btn-sm" id="btn-ent3d-ai-design">让左侧 AI 设计体素蓝图造型</button>
             </div>
@@ -297,6 +340,7 @@
                 <select id="ent3d-provider" aria-label="选择 3D 生成引擎"></select>
               </label>
               <div id="ent3d-provider-hint" class="provider-hint-box" hidden></div>
+              <div id="ent3d-step2-view-warn" class="provider-hint-box warn" hidden></div>
               <div id="ent3d-voxel-options" class="step-subbox">
                 <label class="step-field">
                   <span>体素原型风格</span>
@@ -551,8 +595,12 @@
             <span class="art-badge" id="art-badge-createart">CreateArt :43215 · 检测中</span>
             <span class="art-badge" id="art-badge-extension">Chrome 伴随插件 · 检测中</span>
             <span class="art-badge" id="art-badge-godot">Godot MCP :18085 · 检测中</span>
+            <span class="art-badge" id="art-style-summary">风格圣经: 加载中</span>
           </div>
-          <a href="http://127.0.0.1:43215" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">打开 CreateArt 控制台 ↗</a>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-art-ai-style">AI 访谈定画风</button>
+            <a href="http://127.0.0.1:43215" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">打开 CreateArt 控制台 ↗</a>
+          </div>
         </div>
 
         <div class="section-head">

@@ -3,6 +3,180 @@ import { VoxelViewer3D } from "./viewer3d.js";
 
 let viewer = null;
 let status3d = { blender_available: false, providers: [], entities: {} };
+let promptState = {
+  viewMode: "single_3d",
+  manualOverride: false,
+  customPrompt: "",
+  chipsetId: "sunlit-cedar-voxel",
+  compileTimer: null,
+};
+
+function currentProjectId() {
+  return state.activeProjectId || "sample_project";
+}
+
+function collectSpecFromUI() {
+  return {
+    asset_kind: "entity_concept",
+    view_mode: promptState.viewMode,
+    archetype: el("ent3d-spec-archetype")?.value.trim() || "",
+    silhouette: el("ent3d-spec-silhouette")?.value.trim() || "",
+    outfit_gear: el("ent3d-spec-outfit")?.value.trim() || "",
+    palette: el("ent3d-spec-palette")?.value.trim() || "",
+    materials: el("ent3d-spec-materials")?.value.trim() || "",
+    signature_props: el("ent3d-spec-props")?.value.trim() || "",
+    mood: el("ent3d-spec-mood")?.value.trim() || "",
+    manual_override: promptState.manualOverride,
+    custom_prompt: promptState.manualOverride ? (el("ent3d-concept-prompt")?.value || "") : "",
+  };
+}
+
+function updateViewModeUI(warnings = []) {
+  document.querySelectorAll("#ent3d-view-mode-group [data-view-mode]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-view-mode") === promptState.viewMode);
+  });
+  const warnBox = el("ent3d-view-warning");
+  if (warnBox) {
+    if (Array.isArray(warnings) && warnings.length > 0) {
+      warnBox.textContent = warnings[0];
+      warnBox.hidden = false;
+    } else {
+      warnBox.textContent = "";
+      warnBox.hidden = true;
+    }
+  }
+  const badge = el("ent3d-prompt-source-badge");
+  const resetBtn = el("btn-ent3d-reset-prompt");
+  if (badge) {
+    badge.textContent = promptState.manualOverride
+      ? "已手动微调"
+      : `自动编译 · ${promptState.chipsetId || "sunlit-cedar-voxel"}`;
+    badge.classList.toggle("manual", promptState.manualOverride);
+  }
+  if (resetBtn) {
+    resetBtn.hidden = !promptState.manualOverride;
+  }
+  updateStep2ViewWarning();
+}
+
+function updateStep2ViewWarning() {
+  const warn = el("ent3d-step2-view-warn");
+  const pid = el("ent3d-provider")?.value || "local_voxel_blender";
+  if (!warn) return;
+  const isSingleImgApi = pid === "tripo3d" || pid === "meshy" || pid === "hunyuan3d" || pid === "trellis";
+  if (isSingleImgApi && promptState.viewMode === "turnaround_sheet") {
+    warn.textContent = "";
+    const msg = document.createElement("span");
+    msg.textContent = "当前概念图处于「三视图参考」模式，直接喂给单图生 3D API 容易生成粘连模型。";
+    const fixBtn = document.createElement("button");
+    fixBtn.type = "button";
+    fixBtn.className = "btn btn-ghost btn-sm";
+    fixBtn.style.marginLeft = "8px";
+    fixBtn.textContent = "切回单图 3D 模式";
+    fixBtn.addEventListener("click", () => {
+      promptState.viewMode = "single_3d";
+      compilePromptPreview();
+    });
+    warn.append(msg, fixBtn);
+    warn.hidden = false;
+  } else {
+    warn.textContent = "";
+    warn.hidden = true;
+  }
+}
+
+async function loadStyleChipsets() {
+  try {
+    const res = await fetch("/api/v1/workbench/art/style-chipsets");
+    if (!res.ok) return;
+    const data = await res.json();
+    const sel = el("ent3d-style-chipset");
+    if (!sel || !Array.isArray(data.chipsets)) return;
+    const prev = sel.value;
+    sel.textContent = "";
+    data.chipsets.forEach((c) => {
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = c.title || c.id;
+      sel.appendChild(opt);
+    });
+    if (prev && Array.from(sel.options).some((o) => o.value === prev)) {
+      sel.value = prev;
+    }
+  } catch (err) {
+    console.debug("loadStyleChipsets failed", err);
+  }
+}
+
+async function loadEntityPromptSpec(ent) {
+  if (!ent) return;
+  try {
+    const url = `/api/v1/workbench/art/prompt/specs?project_id=${encodeURIComponent(currentProjectId())}&asset_id=${encodeURIComponent(ent.key)}&kind=entity_concept`;
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.ok) return;
+    const spec = data.spec || {};
+    promptState.viewMode = data.view_mode || spec.view_mode || "single_3d";
+    promptState.manualOverride = !!data.manual_override;
+    promptState.customPrompt = spec.custom_prompt || "";
+    promptState.chipsetId = data.style_bible?.chipset_id || "sunlit-cedar-voxel";
+
+    const chipSel = el("ent3d-style-chipset");
+    if (chipSel && Array.from(chipSel.options).some((o) => o.value === promptState.chipsetId)) {
+      chipSel.value = promptState.chipsetId;
+    }
+    if (el("ent3d-spec-archetype")) el("ent3d-spec-archetype").value = spec.archetype || "";
+    if (el("ent3d-spec-silhouette")) el("ent3d-spec-silhouette").value = spec.silhouette || "";
+    if (el("ent3d-spec-outfit")) el("ent3d-spec-outfit").value = spec.outfit_gear || "";
+    if (el("ent3d-spec-palette")) el("ent3d-spec-palette").value = spec.palette || "";
+    if (el("ent3d-spec-materials")) el("ent3d-spec-materials").value = spec.materials || "";
+    if (el("ent3d-spec-props")) el("ent3d-spec-props").value = spec.signature_props || "";
+    if (el("ent3d-spec-mood")) el("ent3d-spec-mood").value = spec.mood || "";
+
+    const promptEl = el("ent3d-concept-prompt");
+    if (promptEl && document.activeElement !== promptEl) {
+      promptEl.value = data.prompt || "";
+    }
+    updateViewModeUI(data.warnings || []);
+  } catch (err) {
+    console.debug("loadEntityPromptSpec failed", err);
+  }
+}
+
+async function compilePromptPreview() {
+  const ent = getSelectedEntity();
+  if (!ent) return;
+  try {
+    const res = await fetch("/api/v1/workbench/art/prompt/compile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: currentProjectId(),
+        asset_id: ent.key,
+        kind: "entity_concept",
+        view_mode: promptState.viewMode,
+        spec: collectSpecFromUI(),
+      }),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.ok) return;
+    promptState.chipsetId = data.style_bible?.chipset_id || promptState.chipsetId;
+    const promptEl = el("ent3d-concept-prompt");
+    if (promptEl && !promptState.manualOverride) {
+      promptEl.value = data.prompt || "";
+    }
+    updateViewModeUI(data.warnings || []);
+  } catch (err) {
+    console.debug("compilePromptPreview failed", err);
+  }
+}
+
+function scheduleCompilePreview() {
+  if (promptState.compileTimer) clearTimeout(promptState.compileTimer);
+  promptState.compileTimer = setTimeout(() => compilePromptPreview(), 220);
+}
 
 function getSelectedEntity() {
   const list = state.catalog.entities || [];
@@ -42,6 +216,7 @@ function updateProviderUI() {
       hint.hidden = false;
     }
   }
+  updateStep2ViewWarning();
 }
 
 export async function refresh3DStatus() {
@@ -79,11 +254,12 @@ export async function renderSelectedEntity3D() {
   if (title) title.textContent = `${ent.name} (${ent.key}) · ${slug}.glb`;
 
   const promptEl = el("ent3d-concept-prompt");
-  if (promptEl && document.activeElement !== promptEl) {
+  if (promptEl && document.activeElement !== promptEl && !promptEl.value) {
     promptEl.value =
       ent.art_prompt ||
-      `Voxel / blocky low-poly 3D character turnaround concept sheet for '${ent.name}' (${ent.key}), front and 3/4 view, neutral A-pose, crisp blocky proportions, clean solid background, no text.`;
+      `Single isolated full-body 3D game character '${ent.name}' (${ent.key}), centered, front 3/4 view, neutral A-pose, clean solid light-grey background.`;
   }
+  loadEntityPromptSpec(ent);
 
   const normH = el("ent3d-norm-height");
   if (normH) normH.value = String(ent.height ?? 1.6);
@@ -202,7 +378,92 @@ export function initEntity3D() {
     e.currentTarget.classList.toggle("active", !pip.hidden);
   });
 
-  // Step 1: CreateArt Concept
+  // Step 1: Style Bible, View Mode, Slots & CreateArt Concept
+  document.querySelectorAll("#ent3d-view-mode-group [data-view-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      promptState.viewMode = btn.getAttribute("data-view-mode") || "single_3d";
+      compilePromptPreview();
+    });
+  });
+
+  [
+    "ent3d-spec-archetype",
+    "ent3d-spec-silhouette",
+    "ent3d-spec-outfit",
+    "ent3d-spec-palette",
+    "ent3d-spec-materials",
+    "ent3d-spec-props",
+    "ent3d-spec-mood",
+  ].forEach((id) => {
+    el(id)?.addEventListener("input", scheduleCompilePreview);
+  });
+
+  el("ent3d-concept-prompt")?.addEventListener("input", () => {
+    promptState.manualOverride = true;
+    updateViewModeUI();
+  });
+
+  el("btn-ent3d-reset-prompt")?.addEventListener("click", () => {
+    promptState.manualOverride = false;
+    compilePromptPreview();
+  });
+
+  el("btn-ent3d-apply-style")?.addEventListener("click", async () => {
+    const chipset_id = el("ent3d-style-chipset")?.value || "sunlit-cedar-voxel";
+    const res = await fetch("/api/v1/workbench/art/style-chipsets/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: currentProjectId(), chipset_id }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      promptState.chipsetId = chipset_id;
+      showToast(`已套用风格圣经：${chipset_id}`);
+      await compilePromptPreview();
+    } else {
+      showToast(`套用风格失败：${data.error?.message || data.error || res.status}`);
+    }
+  });
+
+  el("btn-ent3d-save-spec")?.addEventListener("click", async () => {
+    const ent = getSelectedEntity();
+    if (!ent) return;
+    const res = await fetch(`/api/v1/workbench/art/prompt/specs/${encodeURIComponent(ent.key)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: currentProjectId(),
+        spec: collectSpecFromUI(),
+        sync_entity: currentProjectId() === "__repo__",
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      showToast(`已保存 ${ent.name} 的角色设定`);
+      await loadEntityPromptSpec(ent);
+    } else {
+      showToast(`保存设定失败：${data.error?.message || data.error || res.status}`);
+    }
+  });
+
+  el("btn-ent3d-ai-style")?.addEventListener("click", () => {
+    injectAIPrompt(
+      "请使用 art-prompt-direction 技能的 Workflow A：先读取当前项目 style.md 与可选风格芯片，向我提 1 轮 3-4 个带默认值的问题，确认后写入 workspace/context/style.md。",
+      "art",
+      "style"
+    );
+  });
+
+  el("btn-ent3d-ai-grill")?.addEventListener("click", () => {
+    const ent = getSelectedEntity();
+    if (!ent) return;
+    injectAIPrompt(
+      `请使用 art-prompt-direction 技能的 Workflow B：先调用 art_get_prompt_spec 读取角色「${ent.name}」(${ent.key}) 的当前设定与风格圣经，向我提 1 轮 2-4 个带默认值的问题，确认后调用 art_upsert_prompt_spec 更新该角色的结构化提示词设定。`,
+      "entities_3d",
+      ent.key
+    );
+  });
+
   el("btn-ent3d-concept-enqueue")?.addEventListener("click", async () => {
     const ent = getSelectedEntity();
     if (!ent) return;
@@ -210,7 +471,7 @@ export function initEntity3D() {
     const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/concept/enqueue`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, view_mode: promptState.viewMode }),
     });
     const data = await res.json().catch(() => ({}));
     showToast(res.ok ? `已推送 ${ent.name} 概念图到 CreateArt 伴随队列` : `推送失败：${data.error?.message || data.error || res.status}`);
@@ -240,7 +501,7 @@ export function initEntity3D() {
       const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/concept/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify({ prompt, view_mode: promptState.viewMode }),
       });
       const data = await res.json().catch(() => ({}));
       showToast(res.ok ? "概念图已生成并入库" : `生成失败：${data.error?.message || data.error || res.status}`);
@@ -393,5 +654,6 @@ export function initEntity3D() {
     }
   });
 
+  loadStyleChipsets();
   refresh3DStatus();
 }

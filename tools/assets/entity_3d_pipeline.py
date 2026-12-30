@@ -1020,7 +1020,12 @@ def generate_with_external_provider(
         raise ValueError(f"Unknown entity_key: {entity_key}")
     slug = _entity_model_slug(ent)
     concept_path = root / "assets" / "concepts" / "entities" / f"{slug}.png"
-    used_prompt = (prompt or ent.get("art_prompt") or f"voxel low-poly 3D game character {ent.get('name', entity_key)}").strip()
+    used_prompt = (prompt or ent.get("art_prompt") or "").strip()
+    if not used_prompt:
+        import prompt_compiler
+        used_prompt = prompt_compiler.compile_prompt(
+            root, entity_key, kind="entity_concept", view_mode="single_3d"
+        )["prompt"]
 
     raw_glb = generate_glb_with_provider(root, provider, used_prompt, concept_path if concept_path.is_file() else None, target_tris)
     with tempfile.NamedTemporaryFile(prefix=f"{slug}_", suffix=".glb", delete=False) as tf:

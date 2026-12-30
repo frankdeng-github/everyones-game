@@ -1168,3 +1168,108 @@ func TestRepoModeDisabledGuardsLegacyWritesAndHealthz(t *testing.T) {
 		t.Fatalf("expected 403 repo_mode_disabled on POST /chat/stream, got %d %v", chatResp.StatusCode, chatErr)
 	}
 }
+
+func TestWorkbenchArtPromptEndpointsProjectAndRepoGate(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := t.TempDir()
+	projDir := filepath.Join(t.TempDir(), "prompt-proj")
+	srv := NewServer(config.Config{WorkbenchRoot: repoRoot, StateDir: stateDir, EnableRepoMode: false}, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	createBody, _ := json.Marshal(map[string]string{
+		"id":       "prompt-test-proj",
+		"name":     "PromptTestProj",
+		"path":     projDir,
+		"template": "blank",
+	})
+	reqProj, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/projects", bytes.NewReader(createBody))
+	reqProj.Header.Set("Content-Type", "application/json")
+	reqProj.Header.Set("Origin", ts.URL)
+	respProj, err := http.DefaultClient.Do(reqProj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respProj.Body.Close()
+	if respProj.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/v1/projects = %d, want 201", respProj.StatusCode)
+	}
+
+	respChip, err := http.Get(ts.URL + "/api/v1/workbench/art/style-chipsets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respChip.Body.Close()
+	if respChip.StatusCode != http.StatusOK {
+		t.Fatalf("GET style-chipsets = %d, want 200", respChip.StatusCode)
+	}
+
+	reqPut, _ := http.NewRequest(
+		http.MethodPut,
+		ts.URL+"/api/v1/workbench/art/prompt/specs/player",
+		strings.NewReader(`{"project_id":"prompt-test-proj","spec":{"archetype":"forest scout"}}`),
+	)
+	reqPut.Header.Set("Content-Type", "application/json")
+	reqPut.Header.Set("Origin", ts.URL)
+	respPut, err := http.DefaultClient.Do(reqPut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respPut.Body.Close()
+	if respPut.StatusCode != http.StatusOK {
+		t.Fatalf("Project Mode PUT prompt spec = %d, want 200", respPut.StatusCode)
+	}
+
+	reqCompile, _ := http.NewRequest(
+		http.MethodPost,
+		ts.URL+"/api/v1/workbench/art/prompt/compile",
+		strings.NewReader(`{"project_id":"prompt-test-proj","asset_id":"player","view_mode":"turnaround_sheet"}`),
+	)
+	reqCompile.Header.Set("Content-Type", "application/json")
+	reqCompile.Header.Set("Origin", ts.URL)
+	respCompile, err := http.DefaultClient.Do(reqCompile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compOut map[string]any
+	_ = json.NewDecoder(respCompile.Body).Decode(&compOut)
+	_ = respCompile.Body.Close()
+	if respCompile.StatusCode != http.StatusOK || compOut["aspect_ratio"] != "16:9" {
+		t.Fatalf("POST compile = %d aspect_ratio=%v, want 200 / 16:9", respCompile.StatusCode, compOut["aspect_ratio"])
+	}
+
+	req404, _ := http.NewRequest(
+		http.MethodPut,
+		ts.URL+"/api/v1/workbench/art/prompt/specs/player",
+		strings.NewReader(`{"project_id":"does-not-exist","spec":{"archetype":"missing"}}`),
+	)
+	req404.Header.Set("Content-Type", "application/json")
+	req404.Header.Set("Origin", ts.URL)
+	resp404, err := http.DefaultClient.Do(req404)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp404.Body.Close()
+	if resp404.StatusCode != http.StatusNotFound {
+		t.Fatalf("Unknown project PUT prompt spec = %d, want 404", resp404.StatusCode)
+	}
+
+	reqRepoPut, _ := http.NewRequest(
+		http.MethodPut,
+		ts.URL+"/api/v1/workbench/art/prompt/specs/player",
+		strings.NewReader(`{"project_id":"__repo__","spec":{"archetype":"blocked"}}`),
+	)
+	reqRepoPut.Header.Set("Content-Type", "application/json")
+	reqRepoPut.Header.Set("Origin", ts.URL)
+	respRepoPut, err := http.DefaultClient.Do(reqRepoPut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respRepoPut.Body.Close()
+	if respRepoPut.StatusCode != http.StatusForbidden {
+		t.Fatalf("Repo Mode PUT prompt spec = %d, want 403", respRepoPut.StatusCode)
+	}
+}

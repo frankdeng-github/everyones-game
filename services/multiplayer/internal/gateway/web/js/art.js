@@ -1,4 +1,4 @@
-import { state, hooks, el, showToast } from "./state.js";
+import { state, hooks, el, showToast, injectAIPrompt } from "./state.js";
 
 let artGaps = [];
 let artFilter = "all";
@@ -104,6 +104,16 @@ export async function loadArtGaps() {
     }));
     renderArtGaps();
     renderArtStatusBadges();
+    const pid = encodeURIComponent(state.activeProjectId || "sample_project");
+    fetch(`/api/v1/workbench/art/prompt/specs?project_id=${pid}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
+        const badge = el("art-style-summary");
+        if (badge && info?.style_bible?.chipset_id) {
+          badge.textContent = `风格圣经: ${info.style_bible.chipset_id}`;
+        }
+      })
+      .catch(() => {});
   } catch (err) {
     showToast(`扫描美术缺口异常：${err.message}`);
   }
@@ -135,6 +145,13 @@ export function initArt() {
   el("btn-launch-editor").addEventListener("click", () => launchTarget("editor", false));
   el("btn-launch-play").addEventListener("click", () => launchTarget("play", false));
   el("btn-launch-rebuild").addEventListener("click", () => launchTarget("play", true));
+  el("btn-art-ai-style")?.addEventListener("click", () => {
+    injectAIPrompt(
+      "请使用 art-prompt-direction 技能的 Workflow A：先读取当前项目 style.md 与可选风格芯片，向我提 1 轮 3-4 个带默认值的问题，确认后写入 workspace/context/style.md。",
+      "art",
+      "style"
+    );
+  });
 
   el("select-active-map").addEventListener("change", async (e) => {
     const activeMap = e.target.value;

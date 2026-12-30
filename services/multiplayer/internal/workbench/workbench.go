@@ -93,6 +93,11 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/workbench/art/enqueue", s.handleArtEnqueue)
 	mux.HandleFunc("POST /api/v1/workbench/art/sync", s.handleArtSync)
 	mux.HandleFunc("POST /api/v1/workbench/art/generate", s.handleArtGenerate)
+	mux.HandleFunc("GET /api/v1/workbench/art/style-chipsets", s.handleListStyleChipsets)
+	mux.HandleFunc("POST /api/v1/workbench/art/style-chipsets/apply", s.handleApplyStyleChipset)
+	mux.HandleFunc("GET /api/v1/workbench/art/prompt/specs", s.handleGetPromptSpecs)
+	mux.HandleFunc("PUT /api/v1/workbench/art/prompt/specs/{asset_id}", s.handlePutPromptSpec)
+	mux.HandleFunc("POST /api/v1/workbench/art/prompt/compile", s.handleCompilePrompt)
 	mux.HandleFunc("GET /api/v1/workbench/godot/status", s.handleGodotStatus)
 	mux.HandleFunc("POST /api/v1/workbench/godot/reimport", s.handleGodotReimport)
 	mux.HandleFunc("POST /api/v1/workbench/map-preview", s.handleMapPreview)
@@ -1518,6 +1523,7 @@ type Service struct {
 	logger          *slog.Logger
 	ai              *workbenchai.Service
 	repoModeEnabled bool
+	projectResolver func(projectID string) (string, bool)
 }
 
 func (s *Service) SetRepoModeEnabled(enabled bool) {

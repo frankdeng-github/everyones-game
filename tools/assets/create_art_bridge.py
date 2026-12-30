@@ -47,6 +47,7 @@ _ABORTED_FINISH_REASONS = frozenset({
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sync_assets import atomic_write_bytes, find_pixelfixer, load_manifest, save_manifest  # noqa: E402
+import prompt_compiler
 import media_router  # noqa: E402
 import pixel_refine  # noqa: E402
 from phase_a_contracts import EXIT_ERROR, EXIT_OK  # noqa: E402
@@ -221,6 +222,7 @@ def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
             expected[spr] = {
                 "id": spr,
                 "name": ent.get("name", spr),
+                "entity_key": str(ent.get("key") or ""),
                 "kind": "entity_sprite",
                 "section": "sprites",
                 "group": "eg_sprites",
@@ -234,6 +236,7 @@ def _collect_expected_assets(root: Path) -> list[dict[str, Any]]:
                 expected[cid] = {
                     "id": cid,
                     "name": ent.get("name", model_slug),
+                    "entity_key": str(ent.get("key") or ""),
                     "kind": "entity_concept",
                     "section": "concepts",
                     "group": "eg_entity_concepts",
@@ -285,7 +288,17 @@ def scan_assets(root: Path, create_art_url: str | None = None) -> dict[str, Any]
             else:
                 status = "placeholder"
         counts[status] += 1
-        items.append({**asset, "key": asset["id"], "prompt": build_prompt(asset), "status": status, "source": source})
+        compiled = compile_item_prompt(asset, root=root)
+        items.append({
+            **asset,
+            "key": asset["id"],
+            "prompt": compiled["prompt"],
+            "aspect_ratio": compiled.get("aspect_ratio", "1:1"),
+            "view_mode": compiled.get("view_mode", "single_3d"),
+            "prompt_warnings": compiled.get("warnings", []),
+            "status": status,
+            "source": source,
+        })
 
     jobs: list[Any] = []
     if create_art_url:
@@ -330,40 +343,37 @@ _BLOCK_TEXTURE_VISUALS: dict[str, str] = {
 }
 
 
-def build_prompt(item: dict[str, Any]) -> str:
+def compile_item_prompt(
+    item: dict[str, Any],
+    root: Path | None = None,
+    view_mode: str | None = None,
+) -> dict[str, Any]:
     kind = item["kind"]
-    name = item.get("name") or item["id"]
-    if kind == "block_texture":
-        visual = _BLOCK_TEXTURE_VISUALS.get(item["id"])
-        face = (item.get("face") or "").strip()
-        face_label = f", {face} face" if face in ("top", "side", "bottom") else ""
-        if visual:
-            return (
-                f"HD-2D pixel art seamless 16x16 block texture for '{name}' ({item['id']}{face_label}): "
-                f"{visual}. Crisp pixel grid, rich shading, orthographic flat tile, no text, no border."
-            )
-        return (
-            f"HD-2D pixel art seamless 16x16 block texture for '{name}' ({item['id']}{face_label}), "
-            "strictly depict this specific material and color palette only, "
-            "crisp pixel grid, rich shading, orthographic flat tile, no text, no border."
-        )
-    if kind == "entity_sprite":
-        return (
-            f"HD-2D pixel art character sprite for '{name}' ({item['id']}), "
-            "16x24 proportions, front-facing idle pose, crisp pixel grid, solid flat background, no text."
-        )
-    if kind == "entity_concept":
+    target_root = root if root is not None else ROOT
+    visual_hint = _BLOCK_TEXTURE_VISUALS.get(item["id"]) if kind == "block_texture" else None
+    spec_override: dict[str, Any] | None = None
+    if kind == "entity_concept" and view_mode is None:
         custom = (item.get("custom_prompt") or "").strip()
         if custom:
-            return custom
-        return (
-            f"Voxel / blocky low-poly 3D character turnaround concept sheet for '{name}' ({item['id']}), "
-            "front and 3/4 view, neutral A-pose, crisp blocky proportions, clean solid background, no text."
-        )
-    return (
-        f"HD-2D pixel art 16x16 inventory item icon for '{name}' ({item['id']}), "
-        "centered silhouette, crisp pixel grid, solid flat background, no text."
+            spec_override = {"manual_override": True, "custom_prompt": custom}
+    return prompt_compiler.compile_prompt(
+        target_root,
+        item["id"],
+        kind=kind,
+        view_mode=view_mode,
+        spec_override=spec_override,
+        item_meta=item,
+        visual_hint=visual_hint,
+        repo_root=ROOT,
     )
+
+
+def build_prompt(
+    item: dict[str, Any],
+    root: Path | None = None,
+    view_mode: str | None = None,
+) -> str:
+    return compile_item_prompt(item, root=root, view_mode=view_mode)["prompt"]
 
 
 def _reference_files(root: Path, section: str | None = None, exclude_id: str | None = None) -> list[str]:
@@ -405,6 +415,7 @@ def enqueue_assets(
     include_placeholders: bool = False,
     job_name: str = "everyones-game-missing-art",
     prompt_overrides: dict[str, str] | None = None,
+    view_mode: str | None = None,
 ) -> dict[str, Any]:
     scan = scan_assets(root)
     selected: list[dict[str, Any]] = []
@@ -427,7 +438,8 @@ def enqueue_assets(
     items: list[dict[str, Any]] = []
     for item in selected:
         tw, th = int(item["target_size"][0]), int(item["target_size"][1])
-        aspect_ratio = "1:1" if tw == th else ("2:3" if (tw, th) == (16, 24) else None)
+        compiled = compile_item_prompt(item, root=root, view_mode=view_mode)
+        aspect_ratio = compiled.get("aspect_ratio") or ("1:1" if tw == th else ("2:3" if (tw, th) == (16, 24) else None))
         face = (item.get("face") or "").strip()
         if item["kind"] == "block_texture" and face in ("top", "side", "bottom"):
             title = f"{item['name']} - {face.capitalize()} ({item['id']})"
@@ -438,7 +450,7 @@ def enqueue_assets(
         entry: dict[str, Any] = {
             "key": item["id"],
             "title": title,
-            "prompt": overrides.get(item["id"]) or build_prompt(item),
+            "prompt": overrides.get(item["id"]) or compiled["prompt"],
             "groupKey": item["group"],
             "filenameStem": item["id"],
             "recommendedSize": f"{tw}x{th}",
@@ -794,13 +806,14 @@ def generate_single(
     palette_hex: list[str] | None = None,
     max_colors: int | None = None,
     reference_images: list[Path] | None = None,
+    view_mode: str | None = None,
 ) -> dict[str, Any]:
     scan_by_id = {item["id"]: item for item in scan_assets(root)["items"]}
     meta = scan_by_id.get(asset_id)
     if meta is None:
         raise ValueError(f"Unknown asset_id: {asset_id}")
 
-    used_prompt = prompt or build_prompt(meta)
+    used_prompt = prompt or build_prompt(meta, root=root, view_mode=view_mode)
 
     if route != "create_art":
         return _generate_via_route(
@@ -885,6 +898,7 @@ def main(argv: list[str] | None = None) -> int:
     p_enq.add_argument("--job-name", default="everyones-game-missing-art")
     p_enq.add_argument("--prompt", default=None)
     p_enq.add_argument("--prompts-json", default=None)
+    p_enq.add_argument("--view-mode", default=None)
 
     p_sync = sub.add_parser("sync")
     p_sync.add_argument("--root", type=Path, default=ROOT)
@@ -904,6 +918,7 @@ def main(argv: list[str] | None = None) -> int:
     p_gen.add_argument("--dry-run", action="store_true")
     p_gen.add_argument("--execute", action="store_true")
     p_gen.add_argument("--max-colors", type=int, default=None)
+    p_gen.add_argument("--view-mode", default=None)
 
     p_doc = sub.add_parser("doctor")
     p_doc.add_argument("--root", type=Path, default=ROOT)
@@ -930,7 +945,7 @@ def main(argv: list[str] | None = None) -> int:
                     overrides.update({str(k): str(v) for k, v in parsed_p.items() if v})
             if args.prompt and ids and len(ids) == 1:
                 overrides[ids[0]] = args.prompt
-            result = enqueue_assets(target_root, args.create_art_url, ids, args.include_placeholders, args.job_name, overrides)
+            result = enqueue_assets(target_root, args.create_art_url, ids, args.include_placeholders, args.job_name, overrides, view_mode=args.view_mode)
         elif args.command == "sync":
             result = sync_from_create_art(target_root, args.create_art_url, args.job_id, args.allow_unapproved)
         elif args.command == "import-texture":
@@ -948,6 +963,7 @@ def main(argv: list[str] | None = None) -> int:
                 route=args.route,
                 execute=execute_flag,
                 max_colors=args.max_colors,
+                view_mode=args.view_mode,
             )
     except Exception as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))

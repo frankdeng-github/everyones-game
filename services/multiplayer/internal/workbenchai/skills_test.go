@@ -116,3 +116,30 @@ func TestRouteSkillsBriefKeywords(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteSkillsArtPromptKeywords(t *testing.T) {
+	for _, kw := range []string{"prompt", "style", "turnaround", "提示词", "画风", "三视图"} {
+		skills := routeSkillsForRequest("", "help me with "+kw)
+		found := false
+		for _, s := range skills {
+			if s == "art-prompt-direction" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected art-prompt-direction for keyword %q, got %v", kw, skills)
+		}
+	}
+	entSkills := routeSkillsForRequest("entities_3d", "anything")
+	foundEnt := false
+	for _, s := range entSkills {
+		if s == "art-prompt-direction" {
+			foundEnt = true
+			break
+		}
+	}
+	if !foundEnt {
+		t.Fatalf("expected art-prompt-direction for entities_3d sector, got %v", entSkills)
+	}
+}
