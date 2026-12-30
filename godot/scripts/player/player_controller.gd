@@ -9,11 +9,21 @@ signal world_saved
 const ModelLoader = preload("res://scripts/entities/entity_model_loader.gd")
 
 const MOVE_SPEED: float = 6.5
-const JUMP_VELOCITY: float = 6.2
+# Peak ~1.27 m with GRAVITY=18 at 60 Hz: clears a full block like Minecraft.
+const JUMP_VELOCITY: float = 6.9
 const GRAVITY: float = 18.0
+# Jump forgiveness: a press shortly before landing, or shortly after walking off
+# an edge, still jumps.
+const JUMP_BUFFER_TIME: float = 0.15
+const COYOTE_TIME: float = 0.1
 const MOUSE_SENSITIVITY: float = 0.0025
 const THIRD_PERSON_PITCH_DEG: float = -38.0
 const THIRD_PERSON_DISTANCE: float = 7.5
+# Terrain has no physics colliders (RID renderer), so the SpringArm3D cannot see it;
+# the arm length is driven by a voxel raycast instead.
+const CAMERA_COLLISION_MARGIN: float = 0.3
+const CAMERA_HIDE_BODY_DISTANCE: float = 0.9
+const MODEL_TURN_SPEED: float = 14.0
 const REACH_DISTANCE: float = 5.5
 
 var is_first_person: bool = false
@@ -45,6 +55,12 @@ var _current_player_visual_type: String = "sprite_2d"
 var _current_player_model: String = "hero"
 var _latest_entities: Array = []
 var _audio_manager: Node
+var _jump_buffer: float = 0.0
+var _coyote_timer: float = 0.0
+var _camera_distance: float = THIRD_PERSON_DISTANCE
+var _camera_too_close: bool = false
+var _model_world_yaw: float = PI
+var _model_target_yaw: float = PI
 
 func _ready() -> void:
 	_load_player_config()
@@ -196,12 +212,15 @@ func _apply_player_visual(visual_type: String, model_key: String) -> void:
 			if _hero_model_root != null:
 				_hero_model_holder.add_child(_hero_model_root)
 		if _hero_model_root != null:
-			_hero_model_holder.visible = not is_first_person
+			_hero_model_holder.visible = _body_visible()
 			_hero_sprite.visible = false
 			return
 	_current_player_visual_type = visual_type
 	_hero_model_holder.visible = false
-	_hero_sprite.visible = not is_first_person
+	_hero_sprite.visible = _body_visible()
+
+func _body_visible() -> bool:
+	return not is_first_person and not _camera_too_close
 
 func _setup_camera_rig() -> void:
 	_spring_arm = SpringArm3D.new()
@@ -303,19 +322,87 @@ func _apply_camera_mode() -> void:
 		if _hero_model_holder != null:
 			_hero_model_holder.visible = false
 	else:
-		_spring_arm.spring_length = THIRD_PERSON_DISTANCE
 		_pitch = deg_to_rad(THIRD_PERSON_PITCH_DEG)
 		_spring_arm.rotation.x = _pitch
+		_camera_distance = THIRD_PERSON_DISTANCE
+		_spring_arm.spring_length = _desired_camera_distance()
+		_camera_distance = _spring_arm.spring_length
+		_model_world_yaw = _yaw + PI
+		_model_target_yaw = _model_world_yaw
 		_apply_player_visual(_current_player_visual_type, _current_player_model)
+
+func _process(delta: float) -> void:
+	_update_camera_collision(delta)
+	_update_model_facing(delta)
+
+# Pull the third-person camera in front of any voxel between it and the player,
+# otherwise it ends up inside terrain and back-face culling makes hills look see-through.
+func _update_camera_collision(delta: float) -> void:
+	if _spring_arm == null or is_first_person:
+		return
+	var target := _desired_camera_distance()
+	if target < _camera_distance:
+		_camera_distance = target
+	else:
+		_camera_distance = lerpf(_camera_distance, target, 1.0 - exp(-8.0 * delta))
+	_spring_arm.spring_length = _camera_distance
+	var too_close := _camera_distance < CAMERA_HIDE_BODY_DISTANCE
+	if too_close != _camera_too_close:
+		_camera_too_close = too_close
+		_apply_player_visual(_current_player_visual_type, _current_player_model)
+
+func _desired_camera_distance() -> float:
+	if _spring_arm == null or _world_node == null or not _world_node.has_method("raycast_voxel"):
+		return THIRD_PERSON_DISTANCE
+	var origin := _spring_arm.global_position
+	# SpringArm3D places its children along its local +Z axis.
+	var back := _spring_arm.global_transform.basis.z.normalized()
+	var hit: Dictionary = _world_node.raycast_voxel(origin.x, origin.y, origin.z, back.x, back.y, back.z, THIRD_PERSON_DISTANCE + CAMERA_COLLISION_MARGIN)
+	if not hit.get("hit", false):
+		return THIRD_PERSON_DISTANCE
+	return clampf(_ray_hit_distance(origin, back, hit) - CAMERA_COLLISION_MARGIN, 0.0, THIRD_PERSON_DISTANCE)
+
+# Distance along the ray to the voxel face that was hit (face plane on the normal axis).
+func _ray_hit_distance(origin: Vector3, dir: Vector3, hit: Dictionary) -> float:
+	var voxel := Vector3(float(hit.get("x", 0)), float(hit.get("y", 0)), float(hit.get("z", 0)))
+	var normal := Vector3(float(hit.get("nx", 0)), float(hit.get("ny", 0)), float(hit.get("nz", 0)))
+	for axis in range(3):
+		if normal[axis] != 0.0 and absf(dir[axis]) > 0.000001:
+			var plane: float = voxel[axis] + (1.0 if normal[axis] > 0.0 else 0.0)
+			return maxf(0.0, (plane - origin[axis]) / dir[axis])
+	return 0.0
+
+# The body follows the camera yaw, so the model keeps its own world-space facing and
+# turns toward the walk direction instead of strafing/moonwalking.
+func _update_model_facing(delta: float) -> void:
+	if _hero_model_holder == null:
+		return
+	_model_world_yaw = lerp_angle(_model_world_yaw, _model_target_yaw, 1.0 - exp(-MODEL_TURN_SPEED * delta))
+	_hero_model_holder.rotation.y = wrapf(_model_world_yaw - _yaw, -PI, PI)
+
+func _face_camera_forward() -> void:
+	_model_target_yaw = _yaw + PI
 
 func _physics_process(delta: float) -> void:
 	var use_rust_aabb := _world_node != null and _world_node.has_method("move_player_aabb")
 	var grounded := _on_ground if use_rust_aabb else is_on_floor()
-	if not grounded:
-		velocity.y -= GRAVITY * delta
-	elif not _ui_blocking and Input.is_action_just_pressed("jump"):
+	if grounded:
+		_coyote_timer = COYOTE_TIME
+	else:
+		_coyote_timer = maxf(0.0, _coyote_timer - delta)
+	_jump_buffer = maxf(0.0, _jump_buffer - delta)
+	if not _ui_blocking and Input.is_action_just_pressed("jump"):
+		_jump_buffer = JUMP_BUFFER_TIME
+	# Gravity is applied every tick, also when grounded: the Rust sweep only reports
+	# on_ground when it blocks a downward move, so skipping gravity made on_ground
+	# flip every other tick and swallowed about half of all jump presses.
+	velocity.y -= GRAVITY * delta
+	var wants_jump := _jump_buffer > 0.0 or (not _ui_blocking and Input.is_action_pressed("jump"))
+	if wants_jump and _coyote_timer > 0.0 and not _ui_blocking:
 		velocity.y = JUMP_VELOCITY
 		_on_ground = false
+		_jump_buffer = 0.0
+		_coyote_timer = 0.0
 		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 			_audio_manager.play_sfx("player_jump", -3.0)
 
@@ -337,6 +424,8 @@ func _physics_process(delta: float) -> void:
 		velocity.z = move_dir.z * _move_speed
 		if abs(input_dir.x) > 0.1:
 			_hero_sprite.flip_h = input_dir.x < 0.0
+		# Local move (x, 0, y) -> yaw whose rotated +Z (model front) points along it.
+		_model_target_yaw = _yaw + atan2(input_dir.x, input_dir.y)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, _move_speed)
 		velocity.z = move_toward(velocity.z, 0.0, _move_speed)
@@ -448,6 +537,7 @@ func _update_voxel_cursor() -> void:
 
 func _handle_left_click() -> void:
 	_attack_anim_timer = 0.28
+	_face_camera_forward()
 	if _world_node == null or not _world_node.has_method("send_command_json") or _camera == null:
 		return
 	var origin := _camera.global_position
@@ -541,6 +631,7 @@ func _send_voxel_action(is_dig: bool) -> void:
 		var item_key := hotbar_items[clamp(selected_hotbar_index, 0, hotbar_items.size() - 1)]
 		if item_key.is_empty():
 			return
+		_face_camera_forward()
 		_world_node.send_command_json(JSON.stringify({"type": "place_block", "x": p.x, "y": p.y, "z": p.z, "item_key": item_key}))
 		if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
 			_audio_manager.play_sfx_3d("block_place", Vector3(p.x + 0.5, p.y + 0.5, p.z + 0.5))

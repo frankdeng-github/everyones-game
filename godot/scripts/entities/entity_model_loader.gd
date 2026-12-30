@@ -96,8 +96,10 @@ static func _collect_parts(root: Node3D) -> Dictionary:
 	root.set_meta("_eg_parts", parts)
 	return parts
 
+# Distance covered per step (half a walk cycle). ~0.6x body height matches the
+# 0.65 rad leg swing of a hip-pivoted voxel leg, so feet do not skate.
 static func stride_for_height(entity_height: float) -> float:
-	return clampf(entity_height, 0.9, 2.4)
+	return clampf(entity_height * 0.6, 0.6, 1.6)
 
 static func advance_walk_phase(walk_phase: float, horiz_dist: float, entity_height: float = 1.8) -> float:
 	if horiz_dist <= 0.0001:
@@ -195,7 +197,12 @@ static func animate_model(
 	var phase := walk_phase if not is_nan(walk_phase) else (time * 8.0)
 	var swing := sin(phase) * 0.65 * weight
 	var idle_bob := sin(time * 2.5) * 0.025
-	var walk_bob := absf(sin(phase)) * 0.045
+	# Hips are lowest when the legs are spread (double support) and highest when
+	# they pass under the body; dropping the root keeps the feet near the ground.
+	var hip_height := 0.0
+	if parts["leg_l"] is Node3D:
+		hip_height = clampf((parts["leg_l"] as Node3D).position.y, 0.0, 2.0)
+	var walk_bob := -(1.0 - cos(swing)) * hip_height * 0.55
 
 	var torso = parts["torso"]
 	if torso is Node3D:
@@ -207,14 +214,14 @@ static func animate_model(
 
 	var arm_l = parts["arm_l"]
 	if arm_l is Node3D:
-		(arm_l as Node3D).rotation.x = -swing
+		(arm_l as Node3D).rotation.x = -swing * 0.8
 
 	var arm_r = parts["arm_r"]
 	if arm_r is Node3D:
 		if is_attacking:
 			(arm_r as Node3D).rotation.x = -1.35 + sin(time * 18.0) * 0.45
 		else:
-			(arm_r as Node3D).rotation.x = swing
+			(arm_r as Node3D).rotation.x = swing * 0.8
 
 	var leg_l = parts["leg_l"]
 	if leg_l is Node3D:

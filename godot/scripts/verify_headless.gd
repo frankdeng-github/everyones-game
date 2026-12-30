@@ -44,13 +44,13 @@ func _init() -> void:
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
-	if absf(model_loader.stride_for_height(1.8) - 1.8) >= 0.001 or absf(model_loader.stride_for_height(0.5) - 0.9) >= 0.001 or absf(model_loader.stride_for_height(3.5) - 2.4) >= 0.001:
+	if absf(model_loader.stride_for_height(1.8) - 1.08) >= 0.001 or absf(model_loader.stride_for_height(0.5) - 0.6) >= 0.001 or absf(model_loader.stride_for_height(3.5) - 1.6) >= 0.001:
 		printerr("[HEADLESS_VERIFY] FAIL: stride_for_height clamp mismatch")
 		hero_3d.queue_free()
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
-	if absf(model_loader.advance_walk_phase(0.0, 0.9, 1.8) - PI * 0.5) >= 0.001 or absf(model_loader.advance_walk_phase(0.25, 0.0, 1.8) - 0.25) >= 0.001:
+	if absf(model_loader.advance_walk_phase(0.0, 0.54, 1.8) - PI * 0.5) >= 0.001 or absf(model_loader.advance_walk_phase(0.25, 0.0, 1.8) - 0.25) >= 0.001:
 		printerr("[HEADLESS_VERIFY] FAIL: advance_walk_phase mismatch")
 		hero_3d.queue_free()
 		_cleanup_dir(save_dir)
