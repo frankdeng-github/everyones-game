@@ -636,3 +636,104 @@ fn player_at_sea_level_keeps_mountain_peak_and_lake_chunks_loaded() {
         );
     }
 }
+
+#[test]
+fn place_block_rejects_player_and_entity_overlap_until_jump_clears_voxel() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, Arc::clone(&reg), Box::new(server_tx));
+
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let grass_id = reg.block_id("grass").unwrap();
+    let planks_id = reg.block_id("planks").unwrap();
+    for z in 0..16 {
+        for x in 0..16 {
+            chunk.set(x, 9, z, grass_id);
+        }
+    }
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    srv.insert_chunk_for_test(dpos.clone(), chunk);
+    srv.tick(0.05);
+
+    let planks_initial = srv
+        .snapshot()
+        .inventory
+        .iter()
+        .find(|s| s.item_key == "planks")
+        .map(|s| s.count)
+        .unwrap_or(0);
+    assert!(planks_initial >= 2);
+
+    // Mid-jump with leg still inside (5, 10, 5): placement must be rejected without consuming planks.
+    client_tx.send(ClientPacket::Command(SimCommand::SetPlayerPos {
+        x: 4.80,
+        y: 10.35,
+        z: 5.40,
+    }));
+    client_tx.send(ClientPacket::Command(SimCommand::PlaceBlock {
+        x: 5,
+        y: 10,
+        z: 5,
+        item_key: "planks".to_string(),
+    }));
+    srv.tick(0.05);
+
+    assert_eq!(srv.get_chunk(&dpos).unwrap().get(5, 10, 5), 0);
+    let planks_after_reject = srv
+        .snapshot()
+        .inventory
+        .iter()
+        .find(|s| s.item_key == "planks")
+        .unwrap()
+        .count;
+    assert_eq!(planks_after_reject, planks_initial);
+
+    // Jump clears top of (5, 10, 5) (foot_y = 11.05): placement succeeds and consumes 1 plank.
+    client_tx.send(ClientPacket::Command(SimCommand::SetPlayerPos {
+        x: 5.50,
+        y: 11.05,
+        z: 5.50,
+    }));
+    client_tx.send(ClientPacket::Command(SimCommand::PlaceBlock {
+        x: 5,
+        y: 10,
+        z: 5,
+        item_key: "planks".to_string(),
+    }));
+    srv.tick(0.05);
+
+    assert_eq!(srv.get_chunk(&dpos).unwrap().get(5, 10, 5), planks_id);
+    let planks_after_ok = srv
+        .snapshot()
+        .inventory
+        .iter()
+        .find(|s| s.item_key == "planks")
+        .unwrap()
+        .count;
+    assert_eq!(planks_after_ok, planks_initial - 1);
+
+    // Living entity occupying (7, 10, 7) also blocks solid placement there.
+    client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+        entity_key: "meadow_slime".to_string(),
+        x: 7.5,
+        y: 10.0,
+        z: 7.5,
+    }));
+    client_tx.send(ClientPacket::Command(SimCommand::PlaceBlock {
+        x: 7,
+        y: 10,
+        z: 7,
+        item_key: "planks".to_string(),
+    }));
+    srv.tick(0.05);
+
+    assert_eq!(srv.get_chunk(&dpos).unwrap().get(7, 10, 7), 0);
+    let planks_after_entity_reject = srv
+        .snapshot()
+        .inventory
+        .iter()
+        .find(|s| s.item_key == "planks")
+        .unwrap()
+        .count;
+    assert_eq!(planks_after_entity_reject, planks_after_ok);
+}

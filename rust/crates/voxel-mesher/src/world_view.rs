@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use voxel_core::{
-    raycast_voxel, sweep_aabb, world_to_chunk_and_local, Aabb, ChunkData, ChunkPos, DimChunkPos,
-    DimensionId, RaycastHit, SweepResult, WorldVoxelPos,
+    aabb_intersects_voxel, depenetrate_aabb, raycast_voxel, sweep_aabb, world_to_chunk_and_local,
+    Aabb, ChunkData, ChunkPos, DimChunkPos, DimensionId, RaycastHit, SweepResult, WorldVoxelPos,
 };
 use voxel_core::{ClientPacket, ClientTransport, ServerPacket, SimCommand, WorldSnapshot};
 use voxel_schema::GameDataRegistry;
@@ -92,7 +92,7 @@ impl ClientWorld {
             };
         }
 
-        sweep_aabb(aabb, delta, |wx, wy, wz| {
+        let is_solid = |wx: i32, wy: i32, wz: i32| {
             let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(wx, wy, wz));
             let dpos = DimChunkPos::new(self.active_dimension.clone(), cpos);
             let Some(chunk) = self.chunks.get(&dpos) else {
@@ -100,7 +100,69 @@ impl ClientWorld {
             };
             let id = chunk.get(local.x as usize, local.y as usize, local.z as usize);
             self.registry.block(id).is_some_and(|b| b.solid)
-        })
+        };
+
+        let start = depenetrate_aabb(aabb, is_solid);
+        let mut res = sweep_aabb(start, delta, is_solid);
+        res.delta_applied[0] += start.min[0] - aabb.min[0];
+        res.delta_applied[1] += start.min[1] - aabb.min[1];
+        res.delta_applied[2] += start.min[2] - aabb.min[2];
+        res
+    }
+
+    pub fn can_place_item_at(
+        &self,
+        foot_pos: [f32; 3],
+        width: f32,
+        height: f32,
+        target: [i32; 3],
+        item_key: &str,
+    ) -> bool {
+        if !item_key.is_empty() {
+            let Some(item_def) = self.registry.item_by_id(item_key) else {
+                return false;
+            };
+            let Some(block_key) = item_def.place_block.as_deref() else {
+                return false;
+            };
+            let Some(block_id) = self.registry.block_id(block_key) else {
+                return false;
+            };
+            if !self.registry.block(block_id).is_some_and(|b| b.solid) {
+                return true;
+            }
+        }
+
+        let [tx, ty, tz] = target;
+        let player_aabb =
+            Aabb::from_foot_center(foot_pos[0], foot_pos[1], foot_pos[2], width, height);
+        if aabb_intersects_voxel(player_aabb, tx, ty, tz) {
+            return false;
+        }
+        if let Some(snap) = self.latest_snapshot.as_ref() {
+            for comp in &snap.companions {
+                let comp_aabb = Aabb::from_foot_center(comp.x, comp.y, comp.z, 0.5, 1.2);
+                if aabb_intersects_voxel(comp_aabb, tx, ty, tz) {
+                    return false;
+                }
+            }
+            for ent in &snap.entities {
+                if ent.hp <= 0.0 {
+                    continue;
+                }
+                let ent_aabb = Aabb::from_foot_center(
+                    ent.x,
+                    ent.y,
+                    ent.z,
+                    ent.width.max(0.2),
+                    ent.height.max(0.2),
+                );
+                if aabb_intersects_voxel(ent_aabb, tx, ty, tz) {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     pub fn reload_registry(&mut self, new_registry: Arc<GameDataRegistry>) {

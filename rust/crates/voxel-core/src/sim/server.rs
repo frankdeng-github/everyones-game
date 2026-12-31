@@ -7,9 +7,9 @@ use crate::container::{
     BlockEntityTicker, ContainerId, ContainerManager, ContainerTransferError, DueBlockTick,
 };
 use crate::{
-    extract_structure_from_voxels, preview::sample_column, world_to_chunk_and_local, ChunkData,
-    ChunkPos, DimChunkPos, DimensionId, GradientNoise, TerrainGenerator, WorldVoxelPos,
-    CHUNK_SIZE_I32,
+    aabb_intersects_voxel, extract_structure_from_voxels, preview::sample_column,
+    world_to_chunk_and_local, Aabb, ChunkData, ChunkPos, DimChunkPos, DimensionId, GradientNoise,
+    TerrainGenerator, WorldVoxelPos, CHUNK_SIZE_I32, PLAYER_COLLIDER_HEIGHT, PLAYER_COLLIDER_WIDTH,
 };
 use crate::{
     BeaconPosSnapshot, ClientPacket, CombatEvent, CompanionState, DialogueSnapshot,
@@ -908,6 +908,41 @@ impl IntegratedServer {
         }
     }
 
+    fn is_voxel_blocked_by_actor(&self, x: i32, y: i32, z: i32) -> bool {
+        let player_aabb = Aabb::from_foot_center(
+            self.player_pos[0],
+            self.player_pos[1],
+            self.player_pos[2],
+            PLAYER_COLLIDER_WIDTH,
+            PLAYER_COLLIDER_HEIGHT,
+        );
+        if aabb_intersects_voxel(player_aabb, x, y, z) {
+            return true;
+        }
+        for comp in &self.companions {
+            let cs = comp.snapshot();
+            let comp_aabb = Aabb::from_foot_center(cs.x, cs.y, cs.z, 0.5, 1.2);
+            if aabb_intersects_voxel(comp_aabb, x, y, z) {
+                return true;
+            }
+        }
+        for ent in &self.entities.entities {
+            if ent.hp <= 0.0 || ent.dimension != self.active_dimension {
+                continue;
+            }
+            let (w, h) = self
+                .registry
+                .entity_by_id(&ent.entity_key)
+                .map(|d| (d.width.max(0.2), d.height.max(0.2)))
+                .unwrap_or((0.6, 1.6));
+            let ent_aabb = Aabb::from_foot_center(ent.pos[0], ent.pos[1], ent.pos[2], w, h);
+            if aabb_intersects_voxel(ent_aabb, x, y, z) {
+                return true;
+            }
+        }
+        false
+    }
+
     fn cmd_place_block(&mut self, x: i32, y: i32, z: i32, item_key: &str) {
         let Some(item_def) = self.registry.item_by_id(item_key).cloned() else {
             self.transport.send(ServerPacket::Error {
@@ -927,6 +962,11 @@ impl IntegratedServer {
             });
             return;
         };
+        if self.registry.block(block_id).is_some_and(|b| b.solid)
+            && self.is_voxel_blocked_by_actor(x, y, z)
+        {
+            return;
+        }
         let dim = self.active_dimension.clone();
         let (bchunk, _) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
         self.ensure_chunk_loaded(&dim, bchunk);

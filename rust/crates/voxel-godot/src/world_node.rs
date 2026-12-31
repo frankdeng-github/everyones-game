@@ -729,6 +729,26 @@ impl WorldBridgeCore {
         dict
     }
 
+    pub(crate) fn can_place_item_at(
+        &self,
+        foot_pos: Vector3,
+        width: f32,
+        height: f32,
+        target: Vector3i,
+        item_key: &str,
+    ) -> bool {
+        let Some(cli) = self.client.as_ref() else {
+            return false;
+        };
+        cli.can_place_item_at(
+            [foot_pos.x, foot_pos.y, foot_pos.z],
+            width,
+            height,
+            [target.x, target.y, target.z],
+            item_key,
+        )
+    }
+
     pub(crate) fn apply_brush_box(&mut self, min: Vector3i, max: Vector3i, block_key: &str) -> i32 {
         let Some(srv) = self.server.as_mut() else {
             return 0;
@@ -1276,6 +1296,19 @@ macro_rules! define_world_bridge_class {
                 delta: Vector3,
             ) -> VarDictionary {
                 self.core.move_player_aabb(foot_pos, width, height, delta)
+            }
+
+            #[func]
+            pub fn can_place_item_at(
+                &self,
+                foot_pos: Vector3,
+                width: f32,
+                height: f32,
+                target: Vector3i,
+                item_key: GString,
+            ) -> bool {
+                self.core
+                    .can_place_item_at(foot_pos, width, height, target, &item_key.to_string())
             }
 
             #[func]

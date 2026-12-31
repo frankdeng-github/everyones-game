@@ -37,6 +37,8 @@ const CAMERA_HIDE_BODY_DISTANCE: float = 0.9
 const MODEL_TURN_SPEED: float = 14.0
 const REACH_DISTANCE: float = 6.5
 const ORBIT_DRAG_THRESHOLD_PX: float = 5.0
+const PLAYER_COLLIDER_WIDTH: float = 0.7
+const PLAYER_COLLIDER_HEIGHT: float = 1.75
 
 var is_first_person: bool = false
 var selected_hotbar_index: int = 0
@@ -742,7 +744,7 @@ func _physics_process(delta: float) -> void:
 	var prev_pos := global_position
 	var collided_horiz := false
 	if use_rust_aabb:
-		var res: Dictionary = _world_node.move_player_aabb(global_position, 0.7, 1.75, velocity * delta)
+		var res: Dictionary = _world_node.move_player_aabb(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, velocity * delta)
 		global_position = res.get("pos", global_position)
 		_on_ground = bool(res.get("on_ground", false))
 		if bool(res.get("collided_x", false)):
@@ -1090,6 +1092,9 @@ func _send_voxel_action(is_dig: bool) -> void:
 		var item_key := hotbar_items[clamp(selected_hotbar_index, 0, hotbar_items.size() - 1)]
 		if item_key.is_empty():
 			return
+		if _world_node.has_method("can_place_item_at") and not _world_node.can_place_item_at(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, p, item_key):
+			return
+		_sync_player_pos_to_sim(true)
 		var target_center := Vector3(float(p.x) + 0.5, float(p.y) + 0.5, float(p.z) + 0.5)
 		_face_world_point(target_center)
 		_world_node.send_command_json(JSON.stringify({"type": "place_block", "x": p.x, "y": p.y, "z": p.z, "item_key": item_key}))
