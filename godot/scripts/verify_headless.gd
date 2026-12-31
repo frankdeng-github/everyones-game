@@ -410,19 +410,19 @@ func _init() -> void:
 		quit(1)
 		return
 
-	var hit: Dictionary = world_node.raycast_voxel(8.5, 40.0, 8.5, 0.0, -1.0, 0.0, 60.0)
+	var hit: Dictionary = world_node.raycast_voxel(6.5, 40.0, 8.5, 0.0, -1.0, 0.0, 60.0)
 	if not hit.get("hit", false):
 		printerr("[HEADLESS_VERIFY] FAIL: raycast_voxel did not hit solid ground")
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
-	if str(hit.get("block_key", "")).is_empty() or not world_node.has_method("get_block_key_at") or str(world_node.get_block_key_at(int(hit.get("x", 8)), int(hit.get("y", 16)), int(hit.get("z", 8)))).is_empty():
+	if str(hit.get("block_key", "")).is_empty() or not world_node.has_method("get_block_key_at") or str(world_node.get_block_key_at(int(hit.get("x", 6)), int(hit.get("y", 16)), int(hit.get("z", 8)))).is_empty():
 		printerr("[HEADLESS_VERIFY] FAIL: raycast_voxel.block_key or get_block_key_at missing: %s" % str(hit))
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
 
-	var hx := int(hit.get("x", 8))
+	var hx := int(hit.get("x", 6))
 	var hy := int(hit.get("y", 16))
 	var hz := int(hit.get("z", 8))
 	world_node.send_command_json(JSON.stringify({"type": "break_block", "x": hx, "y": hy, "z": hz}))
@@ -847,6 +847,28 @@ func _init() -> void:
 			_cleanup_dir(save_dir)
 			quit(1)
 			return
+		if not world_node2.has_method("can_place_item_at"):
+			printerr("[HEADLESS_VERIFY] FAIL: world_node2 missing can_place_item_at")
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var block_target := Vector3i(8, fresh_y + 1, 8)
+		if world_node2.can_place_item_at(Vector3(7.80, float(fresh_y) + 1.35, 8.40), 0.7, 1.75, block_target, "planks"):
+			printerr("[HEADLESS_VERIFY] FAIL: can_place_item_at should reject mid-jump overlapping block placement")
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		if not world_node2.can_place_item_at(Vector3(8.50, float(fresh_y) + 2.02, 8.50), 0.7, 1.75, block_target, "planks"):
+			printerr("[HEADLESS_VERIFY] FAIL: can_place_item_at should allow placement once jump clears target voxel")
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
 
 	# M2 apply_brush_box / undo_edit / redo_edit assertions
 	if world_node2.has_method("apply_brush_box") and world_node2.has_method("undo_edit") and world_node2.has_method("redo_edit"):
@@ -866,6 +888,15 @@ func _init() -> void:
 		var h_set: Dictionary = world_node2.raycast_voxel(8.5, 40.0, 8.5, 0.0, -1.0, 0.0, 60.0)
 		if not h_set.get("hit", false) or int(h_set.get("y", -1)) != by:
 			printerr("[HEADLESS_VERIFY] FAIL: apply_brush_box did not place stone at (%d,%d,%d): %s" % [bx, by, bz, str(h_set)])
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var unstuck_res: Dictionary = world_node2.move_player_aabb(Vector3(7.80, float(by) + 0.35, 8.40), 0.7, 1.75, Vector3(0.0, -0.1, 0.0))
+		var unstuck_pos: Vector3 = unstuck_res.get("pos", Vector3(7.80, float(by) + 0.35, 8.40))
+		if unstuck_pos.x > 7.651 or unstuck_pos.y >= float(by) + 0.35:
+			printerr("[HEADLESS_VERIFY] FAIL: move_player_aabb did not depenetrate player stuck in block: %s" % str(unstuck_res))
 			root_node2.queue_free()
 			await process_frame
 			_cleanup_dir(save_dir)

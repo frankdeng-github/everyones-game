@@ -1,6 +1,7 @@
 use voxel_core::{
-    chunk_and_local_to_world, raycast_voxel, sweep_aabb, world_to_chunk_and_local, Aabb, ChunkData,
-    ChunkPos, DimChunkPos, DimensionId, WorldVoxelPos, CHUNK_SIZE,
+    aabb_intersects_voxel, chunk_and_local_to_world, depenetrate_aabb, is_aabb_colliding,
+    raycast_voxel, sweep_aabb, world_to_chunk_and_local, Aabb, ChunkData, ChunkPos, DimChunkPos,
+    DimensionId, WorldVoxelPos, CHUNK_SIZE, PLAYER_COLLIDER_HEIGHT, PLAYER_COLLIDER_WIDTH,
 };
 
 #[test]
@@ -430,5 +431,71 @@ fn biome_transitions_and_mountain_overrides_have_no_sheer_cliffs() {
         pool_h < sunlit.gen.sea_level,
         "sunlit_spring_pool ({pool_h}) should dip below sea_level ({})",
         sunlit.gen.sea_level
+    );
+}
+
+#[test]
+fn aabb_voxel_intersection_and_depenetration_prevent_jump_place_trap() {
+    let grounded = Aabb::from_foot_center(
+        8.5,
+        10.0,
+        8.5,
+        PLAYER_COLLIDER_WIDTH,
+        PLAYER_COLLIDER_HEIGHT,
+    );
+    assert!(!aabb_intersects_voxel(grounded, 8, 9, 8));
+    assert!(aabb_intersects_voxel(grounded, 8, 10, 8));
+    assert!(aabb_intersects_voxel(grounded, 8, 11, 8));
+    assert!(!aabb_intersects_voxel(grounded, 8, 12, 8));
+
+    let flush_beside = Aabb::from_foot_center(
+        8.0 - PLAYER_COLLIDER_WIDTH * 0.5,
+        10.0,
+        8.5,
+        PLAYER_COLLIDER_WIDTH,
+        PLAYER_COLLIDER_HEIGHT,
+    );
+    assert!(!aabb_intersects_voxel(flush_beside, 8, 10, 8));
+
+    let mid_jump_overlap = Aabb::from_foot_center(
+        7.80,
+        10.35,
+        8.40,
+        PLAYER_COLLIDER_WIDTH,
+        PLAYER_COLLIDER_HEIGHT,
+    );
+    assert!(aabb_intersects_voxel(mid_jump_overlap, 8, 10, 8));
+
+    let jump_apex = Aabb::from_foot_center(
+        8.5,
+        11.02,
+        8.5,
+        PLAYER_COLLIDER_WIDTH,
+        PLAYER_COLLIDER_HEIGHT,
+    );
+    assert!(!aabb_intersects_voxel(jump_apex, 8, 10, 8));
+
+    let is_solid = |x: i32, y: i32, z: i32| y == 9 || (x == 8 && y == 10 && z == 8);
+    let unstuck_side = depenetrate_aabb(mid_jump_overlap, is_solid);
+    assert!(!is_aabb_colliding(unstuck_side, is_solid));
+    assert!(
+        unstuck_side.max[0] <= 8.0,
+        "expected sideways depenetration to x <= 8.0, got {:?}",
+        unstuck_side
+    );
+
+    let late_landing = Aabb::from_foot_center(
+        8.5,
+        10.93,
+        8.5,
+        PLAYER_COLLIDER_WIDTH,
+        PLAYER_COLLIDER_HEIGHT,
+    );
+    let unstuck_top = depenetrate_aabb(late_landing, is_solid);
+    assert!(!is_aabb_colliding(unstuck_top, is_solid));
+    assert!(
+        unstuck_top.min[1] >= 11.0,
+        "expected upward depenetration to y >= 11.0, got {:?}",
+        unstuck_top
     );
 }

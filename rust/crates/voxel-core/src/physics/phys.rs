@@ -1,4 +1,11 @@
 const EPS: f32 = 1e-4;
+const DEPENETRATE_SKIN: f32 = 2e-4;
+const MAX_HORIZ_DEPENETRATE: f32 = 1.05;
+const MAX_UP_DEPENETRATE: f32 = 1.85;
+const MAX_DOWN_DEPENETRATE: f32 = 1.05;
+
+pub const PLAYER_COLLIDER_WIDTH: f32 = 0.7;
+pub const PLAYER_COLLIDER_HEIGHT: f32 = 1.75;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Aabb {
@@ -46,6 +53,119 @@ pub struct SweepResult {
     pub collided_y: bool,
     pub collided_z: bool,
     pub on_ground: bool,
+}
+
+#[inline]
+pub fn aabb_intersects_voxel(aabb: Aabb, vx: i32, vy: i32, vz: i32) -> bool {
+    let min_x = (aabb.min[0] + EPS).floor() as i32;
+    let max_x = (aabb.max[0] - EPS).floor() as i32;
+    let min_y = (aabb.min[1] + EPS).floor() as i32;
+    let max_y = (aabb.max[1] - EPS).floor() as i32;
+    let min_z = (aabb.min[2] + EPS).floor() as i32;
+    let max_z = (aabb.max[2] - EPS).floor() as i32;
+    vx >= min_x && vx <= max_x && vy >= min_y && vy <= max_y && vz >= min_z && vz <= max_z
+}
+
+fn push_unique_bounded(out: &mut Vec<f32>, val: f32, min_v: f32, max_v: f32) {
+    if !val.is_finite() || val < min_v || val > max_v {
+        return;
+    }
+    if !out.iter().any(|&v| (v - val).abs() < 1e-5) {
+        out.push(val);
+    }
+}
+
+/// Push an already-overlapping AABB out of solid voxels via the shortest collision-free offset.
+pub fn depenetrate_aabb<F>(aabb: Aabb, mut is_solid: F) -> Aabb
+where
+    F: FnMut(i32, i32, i32) -> bool,
+{
+    let min_x = (aabb.min[0] + EPS).floor() as i32;
+    let max_x = (aabb.max[0] - EPS).floor() as i32;
+    let min_y = (aabb.min[1] + EPS).floor() as i32;
+    let max_y = (aabb.max[1] - EPS).floor() as i32;
+    let min_z = (aabb.min[2] + EPS).floor() as i32;
+    let max_z = (aabb.max[2] - EPS).floor() as i32;
+
+    let mut dxs = vec![0.0f32];
+    let mut dys = vec![0.0f32];
+    let mut dzs = vec![0.0f32];
+    let mut any_solid = false;
+
+    for y in min_y..=max_y {
+        for z in min_z..=max_z {
+            for x in min_x..=max_x {
+                if !is_solid(x, y, z) {
+                    continue;
+                }
+                any_solid = true;
+                push_unique_bounded(
+                    &mut dxs,
+                    (x as f32) - aabb.max[0] - DEPENETRATE_SKIN,
+                    -MAX_HORIZ_DEPENETRATE,
+                    MAX_HORIZ_DEPENETRATE,
+                );
+                push_unique_bounded(
+                    &mut dxs,
+                    ((x + 1) as f32) - aabb.min[0] + DEPENETRATE_SKIN,
+                    -MAX_HORIZ_DEPENETRATE,
+                    MAX_HORIZ_DEPENETRATE,
+                );
+                let up = ((y + 1) as f32) - aabb.min[1];
+                push_unique_bounded(&mut dys, up, -MAX_DOWN_DEPENETRATE, MAX_UP_DEPENETRATE);
+                push_unique_bounded(
+                    &mut dys,
+                    up + DEPENETRATE_SKIN,
+                    -MAX_DOWN_DEPENETRATE,
+                    MAX_UP_DEPENETRATE,
+                );
+                push_unique_bounded(
+                    &mut dys,
+                    (y as f32) - aabb.max[1] - DEPENETRATE_SKIN,
+                    -MAX_DOWN_DEPENETRATE,
+                    MAX_UP_DEPENETRATE,
+                );
+                push_unique_bounded(
+                    &mut dzs,
+                    (z as f32) - aabb.max[2] - DEPENETRATE_SKIN,
+                    -MAX_HORIZ_DEPENETRATE,
+                    MAX_HORIZ_DEPENETRATE,
+                );
+                push_unique_bounded(
+                    &mut dzs,
+                    ((z + 1) as f32) - aabb.min[2] + DEPENETRATE_SKIN,
+                    -MAX_HORIZ_DEPENETRATE,
+                    MAX_HORIZ_DEPENETRATE,
+                );
+            }
+        }
+    }
+
+    if !any_solid {
+        return aabb;
+    }
+
+    let mut best: Option<(f32, Aabb)> = None;
+    for &dy in &dys {
+        for &dx in &dxs {
+            for &dz in &dzs {
+                if dx == 0.0 && dy == 0.0 && dz == 0.0 {
+                    continue;
+                }
+                let dist_sq = dx * dx + dy * dy + dz * dz;
+                let score = if dy > 0.0 { dist_sq - 1e-6 } else { dist_sq };
+                if best.is_some_and(|(bscore, _)| score >= bscore) {
+                    continue;
+                }
+                let cand = aabb.translate([dx, dy, dz]);
+                if !is_aabb_colliding(cand, &mut is_solid) {
+                    best = Some((score, cand));
+                }
+            }
+        }
+    }
+
+    best.map_or(aabb, |(_, resolved)| resolved)
 }
 
 pub fn is_aabb_colliding<F>(aabb: Aabb, mut is_solid: F) -> bool

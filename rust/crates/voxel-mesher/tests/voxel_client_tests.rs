@@ -466,3 +466,54 @@ fn vertical_side_face_uvs_place_texture_top_at_higher_y() {
     }
     assert_eq!(checked, 16);
 }
+
+#[test]
+fn client_world_blocks_overlapping_placement_and_depenetrates_stuck_player() {
+    let reg = Arc::new(load_registry());
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut cw = ClientWorld::new(Arc::clone(&reg), Box::new(client_tx));
+
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let grass = reg.block_id("grass").unwrap();
+    let planks = reg.block_id("planks").unwrap();
+    for x in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
+            chunk.set(x, 4, z, grass);
+        }
+    }
+    chunk.set(5, 5, 5, planks);
+    server_tx.send(ServerPacket::ChunkLoaded {
+        pos: dpos,
+        chunk: Arc::new(chunk),
+    });
+    cw.poll();
+
+    // Mid-jump overlapping (6, 5, 5): cannot place solid planks there.
+    assert!(!cw.can_place_item_at([5.80, 5.35, 5.40], 0.7, 1.75, [6, 5, 5], "planks"));
+    // Jumping clear above (6, 5, 5) (foot_y = 6.02): can place solid planks under feet.
+    assert!(cw.can_place_item_at([6.50, 6.02, 5.50], 0.7, 1.75, [6, 5, 5], "planks"));
+
+    // If the player is already partially overlapping planks at (5, 5, 5), sweep_player_aabb
+    // must push them out instead of freezing all axes.
+    let side_stuck = cw.sweep_player_aabb([4.80, 5.35, 5.40], 0.7, 1.75, [0.0, -0.1, 0.0]);
+    let resolved_x = side_stuck.min[0] + 0.35;
+    assert!(
+        resolved_x <= 4.65,
+        "expected player foot center pushed clear of x=5.0, got {resolved_x}"
+    );
+    assert!(
+        side_stuck.min[1] < 5.35,
+        "expected player to continue falling once pushed clear, got min_y={}",
+        side_stuck.min[1]
+    );
+
+    // Async pillar-jump landing slightly below top of (5, 5, 5) snaps cleanly onto y = 6.0.
+    let top_stuck = cw.sweep_player_aabb([5.50, 5.93, 5.50], 0.7, 1.75, [0.0, -0.1, 0.0]);
+    assert!(
+        (top_stuck.min[1] - 6.0).abs() < 1e-3,
+        "expected player to land on top of block y=6.0, got {}",
+        top_stuck.min[1]
+    );
+    assert!(top_stuck.on_ground);
+}

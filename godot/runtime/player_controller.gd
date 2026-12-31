@@ -362,6 +362,9 @@ func _place_target() -> void:
 		var px := int(hit.get("x", 0)) + int(hit.get("nx", 0))
 		var py := int(hit.get("y", 0)) + int(hit.get("ny", 0))
 		var pz := int(hit.get("z", 0)) + int(hit.get("nz", 0))
+		if world_bridge.has_method("can_place_item_at") and not world_bridge.can_place_item_at(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, Vector3i(px, py, pz), ""):
+			return
+		_sync_player_pos(true)
 		var bkey := str(hit.get("block_key", ""))
 		world_bridge.send_command_json(JSON.stringify({
 			"type": "place_voxel",
