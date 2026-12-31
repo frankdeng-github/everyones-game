@@ -693,14 +693,16 @@ impl WorldBridgeCore {
         width: f32,
         height: f32,
         delta: Vector3,
+        prevent_ledge_fall: bool,
     ) -> VarDictionary {
         let mut dict = VarDictionary::new();
         if let Some(cli) = self.client.as_ref() {
-            let res = cli.sweep_player_aabb(
+            let res = cli.sweep_player_aabb_ex(
                 [foot_pos.x, foot_pos.y, foot_pos.z],
                 width,
                 height,
                 [delta.x, delta.y, delta.z],
+                prevent_ledge_fall,
             );
             let new_foot = Vector3::new(
                 res.min[0] + width * 0.5,
@@ -1295,7 +1297,21 @@ macro_rules! define_world_bridge_class {
                 height: f32,
                 delta: Vector3,
             ) -> VarDictionary {
-                self.core.move_player_aabb(foot_pos, width, height, delta)
+                self.core
+                    .move_player_aabb(foot_pos, width, height, delta, false)
+            }
+
+            #[func]
+            pub fn move_player_aabb_ex(
+                &self,
+                foot_pos: Vector3,
+                width: f32,
+                height: f32,
+                delta: Vector3,
+                prevent_ledge_fall: bool,
+            ) -> VarDictionary {
+                self.core
+                    .move_player_aabb(foot_pos, width, height, delta, prevent_ledge_fall)
             }
 
             #[func]

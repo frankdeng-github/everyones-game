@@ -65,16 +65,9 @@ func _init() -> void:
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
-	model_loader.animate_model(hero_3d, 0.5, true, false, false, PI * 0.5, 1.0)
-	if absf(leg_l.rotation.x - 0.65) >= 0.01 or absf(leg_r.rotation.x + 0.65) >= 0.01:
-		printerr("[HEADLESS_VERIFY] FAIL: animate_model moving swing mismatch leg_l=%f leg_r=%f" % [leg_l.rotation.x, leg_r.rotation.x])
-		hero_3d.queue_free()
-		_cleanup_dir(save_dir)
-		quit(1)
-		return
-	model_loader.animate_model(hero_3d, 0.5, false, false, false, PI * 0.5, 0.0)
-	if absf(leg_l.rotation.x) >= 0.001 or absf(leg_r.rotation.x) >= 0.001:
-		printerr("[HEADLESS_VERIFY] FAIL: animate_model idle reset mismatch leg_l=%f leg_r=%f" % [leg_l.rotation.x, leg_r.rotation.x])
+	var model_stride: float = model_loader.stride_for_model(hero_3d, 1.8, 0.72)
+	if model_stride < 0.75 or model_stride > 1.0:
+		printerr("[HEADLESS_VERIFY] FAIL: stride_for_model out of realistic range: %f" % model_stride)
 		hero_3d.queue_free()
 		_cleanup_dir(save_dir)
 		quit(1)
@@ -82,11 +75,26 @@ func _init() -> void:
 	var arm_l := hero_3d.find_child("ArmL", true, false) as Node3D
 	var arm_r := hero_3d.find_child("ArmR", true, false) as Node3D
 	var torso_n := hero_3d.find_child("Torso", true, false) as Node3D
-	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", true, 7.5)
-	if arm_r == null or arm_l == null or arm_r.rotation.x >= -2.0 or arm_l.rotation.x <= 0.3 or leg_l.rotation.x >= -0.7 or leg_r.rotation.x <= 0.4:
-		printerr("[HEADLESS_VERIFY] FAIL: animate_model Mario jump pose mismatch arm_r=%f arm_l=%f leg_l=%f leg_r=%f" % [
+	var head_n := hero_3d.find_child("Head", true, false) as Node3D
+	model_loader.animate_model(hero_3d, 0.5, true, false, false, PI * 0.5, 1.0)
+	if absf(leg_l.rotation.x - 0.72) >= 0.02 or absf(leg_r.rotation.x + 0.72) >= 0.02 or (torso_n != null and absf(torso_n.rotation.y) < 0.03):
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model moving swing/torso twist mismatch leg_l=%f leg_r=%f torso_y=%f" % [leg_l.rotation.x, leg_r.rotation.x, torso_n.rotation.y if torso_n else 0.0])
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(hero_3d, 0.5, false, false, false, PI * 0.5, 0.0)
+	if absf(leg_l.rotation.x) >= 0.001 or absf(leg_r.rotation.x) >= 0.001 or (arm_l != null and arm_l.rotation.z <= 0.02):
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model idle pose mismatch leg_l=%f leg_r=%f arm_l.z=%f" % [leg_l.rotation.x, leg_r.rotation.x, arm_l.rotation.z if arm_l else 0.0])
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	# Natural restrained Minecraft-style jump (no overhead Mario punch) + smooth blend_delta check.
+	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", true, 7.0)
+	if arm_r == null or arm_l == null or arm_r.rotation.x <= -1.2 or leg_l.rotation.x >= -0.1 or leg_r.rotation.x <= 0.05:
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model natural jump pose mismatch arm_r=%f leg_l=%f leg_r=%f" % [
 			arm_r.rotation.x if arm_r else 0.0,
-			arm_l.rotation.x if arm_l else 0.0,
 			leg_l.rotation.x,
 			leg_r.rotation.x,
 		])
@@ -94,14 +102,40 @@ func _init() -> void:
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
-	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", false, 0.0)
-	if absf(arm_l.rotation.z) >= 0.001 or absf(arm_r.rotation.z) >= 0.001 or (torso_n != null and (absf(torso_n.rotation.y) >= 0.001 or absf(torso_n.rotation.z) >= 0.001)):
-		printerr("[HEADLESS_VERIFY] FAIL: animate_model grounded reset mismatch arm_l.z=%f arm_r.z=%f" % [arm_l.rotation.z, arm_r.rotation.z])
+	var jump_leg_l := leg_l.rotation.x
+	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", false, 0.0, 0.016)
+	if absf(leg_l.rotation.x) < 0.02 or absf(leg_l.rotation.x) >= absf(jump_leg_l):
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model blend_delta did not smoothly interpolate: prev=%f cur=%f" % [jump_leg_l, leg_l.rotation.x])
 		hero_3d.queue_free()
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
-	var head_n := hero_3d.find_child("Head", true, false) as Node3D
+	# Sneak crouch + unified action swing + head look-at checks.
+	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", false, 0.0, 0.0, {
+		"is_sneaking": true,
+		"swing_progress": 0.25,
+		"head_yaw": 0.45,
+		"head_pitch": -0.20,
+		"land_impact": 0.5,
+	})
+	if hero_3d.position.y >= -0.15 or (torso_n != null and torso_n.rotation.x < 0.35) or arm_r.rotation.x >= -1.0 or (head_n != null and absf(head_n.rotation.y - 0.45) > 0.02):
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model sneak/swing/head_aim mismatch root_y=%f torso_x=%f arm_r_x=%f head_y=%f" % [
+			hero_3d.position.y,
+			torso_n.rotation.x if torso_n else 0.0,
+			arm_r.rotation.x,
+			head_n.rotation.y if head_n else 0.0,
+		])
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	model_loader.animate_model(hero_3d, 0.5, false, false, false, 0.0, 0.0, "", false, 0.0)
+	if (torso_n != null and (absf(torso_n.rotation.y) >= 0.001 or absf(torso_n.rotation.z) >= 0.001)):
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model grounded reset mismatch torso=%s" % str(torso_n.rotation))
+		hero_3d.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
 	model_loader.animate_model(hero_3d, 0.25, true, false, false, 0.0, 1.0, "swim")
 	if hero_3d.rotation.x <= 1.0 or (head_n != null and head_n.rotation.x >= -0.5) or hero_3d.position.z >= -0.3:
 		printerr("[HEADLESS_VERIFY] FAIL: animate_model swim pose mismatch root_rx=%f head_rx=%f root_z=%f" % [hero_3d.rotation.x, head_n.rotation.x if head_n else 0.0, hero_3d.position.z])
@@ -118,7 +152,7 @@ func _init() -> void:
 		return
 	model_loader.animate_model(hero_3d, 0.25, true, false, false, 0.0, 0.65, "wade", true, 5.4)
 	if arm_r.rotation.x <= -1.5 or hero_3d.rotation != Vector3.ZERO:
-		printerr("[HEADLESS_VERIFY] FAIL: animate_model wade hop must not trigger Mario jump arm_r=%f root_rot=%s" % [arm_r.rotation.x, str(hero_3d.rotation)])
+		printerr("[HEADLESS_VERIFY] FAIL: animate_model wade hop must not trigger jump arm_r=%f root_rot=%s" % [arm_r.rotation.x, str(hero_3d.rotation)])
 		hero_3d.queue_free()
 		_cleanup_dir(save_dir)
 		quit(1)
@@ -897,6 +931,24 @@ func _init() -> void:
 		var unstuck_pos: Vector3 = unstuck_res.get("pos", Vector3(7.80, float(by) + 0.35, 8.40))
 		if unstuck_pos.x > 7.651 or unstuck_pos.y >= float(by) + 0.35:
 			printerr("[HEADLESS_VERIFY] FAIL: move_player_aabb did not depenetrate player stuck in block: %s" % str(unstuck_res))
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		if not world_node2.has_method("move_player_aabb_ex"):
+			printerr("[HEADLESS_VERIFY] FAIL: world_node2 missing move_player_aabb_ex")
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var ledge_pos := Vector3(8.5, float(by) + 1.0, 8.5)
+		for _step_i in range(20):
+			var lres: Dictionary = world_node2.move_player_aabb_ex(ledge_pos, 0.7, 1.75, Vector3(0.08, -0.05, 0.0), true)
+			ledge_pos = lres.get("pos", ledge_pos)
+		if ledge_pos.y < float(by) + 0.99 or ledge_pos.x > 9.351:
+			printerr("[HEADLESS_VERIFY] FAIL: move_player_aabb_ex sneak ledge guard fell off block: %s (by=%d)" % [str(ledge_pos), by])
 			root_node2.queue_free()
 			await process_frame
 			_cleanup_dir(save_dir)

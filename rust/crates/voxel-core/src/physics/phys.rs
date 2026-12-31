@@ -191,7 +191,66 @@ where
     false
 }
 
-pub fn sweep_aabb<F>(aabb: Aabb, delta: [f32; 3], mut is_solid: F) -> SweepResult
+fn find_landing_y<F>(cur: Aabb, next_min_y: f32, is_solid: &mut F) -> Option<f32>
+where
+    F: FnMut(i32, i32, i32) -> bool,
+{
+    let min_x = (cur.min[0] + EPS).floor() as i32;
+    let max_x = (cur.max[0] - EPS).floor() as i32;
+    let min_z = (cur.min[2] + EPS).floor() as i32;
+    let max_z = (cur.max[2] - EPS).floor() as i32;
+    let low_y = (next_min_y + EPS).floor() as i32;
+    let high_y = (cur.min[1] - EPS).floor() as i32;
+    if high_y < low_y {
+        return None;
+    }
+    for y in (low_y..=high_y).rev() {
+        for z in min_z..=max_z {
+            for x in min_x..=max_x {
+                if is_solid(x, y, z) {
+                    return Some((y + 1) as f32);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn clamp_ledge_step<F>(cur: Aabb, axis: usize, delta_axis: f32, is_solid: &mut F) -> f32
+where
+    F: FnMut(i32, i32, i32) -> bool,
+{
+    let mut lo = 0.0f32;
+    let mut hi = delta_axis;
+    for _ in 0..6 {
+        let mid = 0.5 * (lo + hi);
+        let mut step = [0.0f32; 3];
+        step[axis] = mid;
+        let cand = cur.translate(step);
+        if !is_aabb_colliding(cand, &mut *is_solid)
+            && is_aabb_colliding(cand.translate([0.0, -0.08, 0.0]), &mut *is_solid)
+        {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+pub fn sweep_aabb<F>(aabb: Aabb, delta: [f32; 3], is_solid: F) -> SweepResult
+where
+    F: FnMut(i32, i32, i32) -> bool,
+{
+    sweep_aabb_ex(aabb, delta, false, is_solid)
+}
+
+pub fn sweep_aabb_ex<F>(
+    aabb: Aabb,
+    delta: [f32; 3],
+    prevent_ledge_fall: bool,
+    mut is_solid: F,
+) -> SweepResult
 where
     F: FnMut(i32, i32, i32) -> bool,
 {
@@ -210,17 +269,37 @@ where
             collided_y = true;
             if delta[1] < 0.0 {
                 on_ground = true;
+                if let Some(land_y) = find_landing_y(cur, next.min[1], &mut is_solid) {
+                    let clamp_dy = land_y - cur.min[1];
+                    if clamp_dy <= 0.0 && clamp_dy >= delta[1] {
+                        let clamped = cur.translate([0.0, clamp_dy, 0.0]);
+                        if !is_aabb_colliding(clamped, &mut is_solid) {
+                            cur = clamped;
+                            applied[1] = clamp_dy;
+                        }
+                    }
+                }
             }
         }
     }
+
+    let guard_ledge = prevent_ledge_fall
+        && (on_ground || is_aabb_colliding(cur.translate([0.0, -0.08, 0.0]), &mut is_solid));
 
     // X axis
     let mut collided_x = false;
     if delta[0] != 0.0 {
         let next = cur.translate([delta[0], 0.0, 0.0]);
         if !is_aabb_colliding(next, &mut is_solid) {
-            cur = next;
-            applied[0] = delta[0];
+            if !guard_ledge || is_aabb_colliding(next.translate([0.0, -0.08, 0.0]), &mut is_solid) {
+                cur = next;
+                applied[0] = delta[0];
+            } else {
+                let safe_dx = clamp_ledge_step(cur, 0, delta[0], &mut is_solid);
+                cur = cur.translate([safe_dx, 0.0, 0.0]);
+                applied[0] = safe_dx;
+                collided_x = true;
+            }
         } else {
             collided_x = true;
         }
@@ -231,8 +310,15 @@ where
     if delta[2] != 0.0 {
         let next = cur.translate([0.0, 0.0, delta[2]]);
         if !is_aabb_colliding(next, &mut is_solid) {
-            cur = next;
-            applied[2] = delta[2];
+            if !guard_ledge || is_aabb_colliding(next.translate([0.0, -0.08, 0.0]), &mut is_solid) {
+                cur = next;
+                applied[2] = delta[2];
+            } else {
+                let safe_dz = clamp_ledge_step(cur, 2, delta[2], &mut is_solid);
+                cur = cur.translate([0.0, 0.0, safe_dz]);
+                applied[2] = safe_dz;
+                collided_z = true;
+            }
         } else {
             collided_z = true;
         }

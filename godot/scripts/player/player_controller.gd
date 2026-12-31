@@ -10,6 +10,18 @@ signal underwater_changed(is_underwater: bool)
 const ModelLoader = preload("res://scripts/entities/entity_model_loader.gd")
 
 const MOVE_SPEED: float = 6.5
+const SPRINT_SPEED_FACTOR: float = 1.32
+const SNEAK_SPEED_FACTOR: float = 0.35
+const GROUND_ACCEL: float = 42.0
+const GROUND_DECEL: float = 38.0
+const AIR_ACCEL: float = 16.0
+const AIR_DRAG: float = 6.0
+const DOUBLE_TAP_SPRINT_WINDOW: float = 0.28
+const BASE_FOV: float = 75.0
+const SPRINT_FOV: float = 83.0
+const BASE_EYE_HEIGHT: float = 1.35
+const SNEAK_EYE_DROP: float = 0.24
+const ACTION_SWING_DURATION: float = 0.24
 # Peak ~1.27 m with GRAVITY=18 at 60 Hz: clears a full block like Minecraft.
 const JUMP_VELOCITY: float = 6.9
 const GRAVITY: float = 18.0
@@ -60,8 +72,25 @@ var _player_height: float = 1.8
 var _footstep_dist: float = 0.0
 var _footstep_cooldown: float = 0.0
 var _attack_anim_timer: float = 0.0
+var _action_swing_timer: float = 0.0
+var _land_impact: float = 0.0
 var _on_ground: bool = false
 var _last_synced_pos: Vector3 = Vector3.INF
+var _prev_physics_pos: Vector3 = Vector3.ZERO
+var _curr_physics_pos: Vector3 = Vector3.ZERO
+var _cam_follow_y: float = 0.0
+var _cam_follow_initialized: bool = false
+var _eye_height: float = BASE_EYE_HEIGHT
+var _is_sprinting: bool = false
+var _is_sneaking: bool = false
+var _double_tap_sprinting: bool = false
+var _last_forward_tap_time: float = -10.0
+var _actual_horiz_speed: float = 0.0
+var _last_move_input: Vector2 = Vector2.ZERO
+var _last_wants_jump_held: bool = false
+var _last_wants_swim_down: bool = false
+var _head_target_yaw: float = 0.0
+var _head_target_pitch: float = 0.0
 var _ui_blocking: bool = false
 var _move_speed: float = MOVE_SPEED
 var _current_player_sprite: String = "hero"
@@ -104,12 +133,24 @@ func _ready() -> void:
 		if hud.has_signal("ui_blocking_changed"):
 			hud.connect("ui_blocking_changed", Callable(self, "_on_command_bar_toggled"))
 	_apply_camera_mode()
+	_reset_visual_interpolation()
 	call_deferred("_snap_to_surface")
+
+func _reset_visual_interpolation() -> void:
+	_prev_physics_pos = global_position
+	_curr_physics_pos = global_position
+	_cam_follow_y = global_position.y + _eye_height
+	_cam_follow_initialized = true
+	if _hero_model_holder != null:
+		_hero_model_holder.position = Vector3.ZERO
+	if _spring_arm != null:
+		_spring_arm.position = Vector3(0.0, _eye_height, 0.0)
 
 func _snap_to_surface() -> void:
 	if _world_node != null and _world_node.has_method("get_surface_height"):
 		var sy: int = _world_node.get_surface_height(int(floor(global_position.x)), int(floor(global_position.z)))
 		global_position.y = float(sy) + 1.5
+	_reset_visual_interpolation()
 	_sync_player_pos_to_sim(true)
 	_sync_hotbar_from_snapshot()
 
@@ -286,6 +327,7 @@ func _setup_camera_rig() -> void:
 
 	_camera = Camera3D.new()
 	_camera.name = "PlayerCamera"
+	_camera.fov = BASE_FOV
 	_camera.current = true
 	_spring_arm.add_child(_camera)
 
@@ -372,9 +414,15 @@ func teleport_to(target: Vector3) -> void:
 	_move_weight = 0.0
 	_footstep_dist = 0.0
 	_water_mode = "dry"
+	_is_sprinting = false
+	_is_sneaking = false
+	_double_tap_sprinting = false
+	_actual_horiz_speed = 0.0
+	_land_impact = 0.0
 	_shore_mantle_timer = 0.0
 	_shore_mantle_cooldown = 0.0
 	_last_horiz_collided = false
+	_reset_visual_interpolation()
 	_set_camera_underwater(false)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -405,6 +453,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					_rmb_dragging = true
 				if _rmb_dragging:
 					_apply_orbit_delta(event.relative)
+
+	if event.is_action_pressed("move_forward") and not event.is_echo():
+		var now_s := Time.get_ticks_msec() * 0.001
+		if now_s - _last_forward_tap_time <= DOUBLE_TAP_SPRINT_WINDOW:
+			_double_tap_sprinting = true
+		_last_forward_tap_time = now_s
 
 	if event.is_action_pressed("toggle_camera"):
 		is_first_person = not is_first_person
@@ -470,12 +524,150 @@ func _apply_camera_mode() -> void:
 		_model_world_yaw = _yaw + PI
 		_model_target_yaw = _model_world_yaw
 		_apply_player_visual(_current_player_visual_type, _current_player_model)
+	_cam_follow_y = global_position.y + _eye_height
+	_cam_follow_initialized = true
 	_sync_mouse_mode()
 
+func _trigger_action_swing() -> void:
+	_action_swing_timer = ACTION_SWING_DURATION
+	_attack_anim_timer = ACTION_SWING_DURATION
+
 func _process(delta: float) -> void:
+	_idle_time += delta
+	if _land_impact > 0.0:
+		_land_impact = maxf(0.0, _land_impact - delta * 6.5)
+	if _action_swing_timer > 0.0:
+		_action_swing_timer = maxf(0.0, _action_swing_timer - delta)
+	if _attack_anim_timer > 0.0:
+		_attack_anim_timer = maxf(0.0, _attack_anim_timer - delta)
+
+	var alpha := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+	var interp_pos := _prev_physics_pos.lerp(_curr_physics_pos, alpha)
+	var visual_offset := interp_pos - global_position
+	var target_eye := BASE_EYE_HEIGHT - (SNEAK_EYE_DROP if _is_sneaking else 0.0)
+	_eye_height = lerpf(_eye_height, target_eye, 1.0 - exp(-16.0 * delta))
+
+	if _spring_arm != null:
+		if is_first_person:
+			_cam_follow_y = interp_pos.y + _eye_height
+			_spring_arm.position = visual_offset + Vector3(0.0, _eye_height, 0.0)
+		else:
+			var desired_y := interp_pos.y + _eye_height
+			if not _cam_follow_initialized:
+				_cam_follow_y = desired_y
+				_cam_follow_initialized = true
+			else:
+				_cam_follow_y = lerpf(_cam_follow_y, desired_y, 1.0 - exp(-18.0 * delta))
+				_cam_follow_y = clampf(_cam_follow_y, desired_y - 0.45, desired_y + 0.45)
+			_spring_arm.position = Vector3(visual_offset.x, _cam_follow_y - global_position.y, visual_offset.z)
+
+	if _camera != null:
+		var wants_sprint_fov := _is_sprinting and _actual_horiz_speed > _move_speed * 0.6
+		var target_fov := SPRINT_FOV if wants_sprint_fov else BASE_FOV
+		_camera.fov = lerpf(_camera.fov, target_fov, 1.0 - exp(-10.0 * delta))
+
 	_update_camera_collision(delta)
+	_update_head_look_and_body_follow(interp_pos)
 	_update_model_facing(delta)
+
+	var active_swing_amp := 0.42 if _is_sneaking else (0.92 if _is_sprinting else 0.72)
+	var actually_moving := _actual_horiz_speed > 0.05
+	if _water_mode == "deep":
+		var swim_active := actually_moving or _last_move_input.length() > 0.01 or _last_wants_jump_held or _last_wants_swim_down
+		_move_weight = move_toward(_move_weight, 1.0 if swim_active else 0.0, delta * 8.0)
+	elif actually_moving:
+		_walk_phase = ModelLoader.advance_walk_phase_for_model(
+			_walk_phase,
+			_actual_horiz_speed * delta,
+			_hero_model_root,
+			_player_height,
+			active_swing_amp
+		)
+		var eff_ref_speed := _move_speed * SNEAK_SPEED_FACTOR if _is_sneaking else (
+			_move_speed * SPRINT_SPEED_FACTOR if _is_sprinting else (
+				_move_speed * WADE_SPEED_FACTOR if _water_mode == "shallow" else _move_speed
+			)
+		)
+		var speed_ratio := clampf(_actual_horiz_speed / maxf(eff_ref_speed, 0.1), 0.15, 1.0)
+		var target_weight := speed_ratio if _on_ground else speed_ratio * 0.55
+		_move_weight = move_toward(_move_weight, target_weight, delta * 14.0)
+	else:
+		_move_weight = move_toward(_move_weight, 0.0, delta * 12.0)
+
+	if _hero_model_holder != null:
+		_hero_model_holder.position = visual_offset
+	if _hero_sprite != null:
+		var sprite_y := 0.66 + (sin(_idle_time * 3.5) * 0.05 if _water_mode == "deep" else absf(sin(_walk_phase)) * 0.07 * _move_weight)
+		if _is_sneaking:
+			sprite_y -= 0.12
+		_hero_sprite.position = Vector3(visual_offset.x, visual_offset.y + sprite_y, visual_offset.z)
+
+	if _hero_model_root != null and _hero_model_holder != null and _hero_model_holder.visible:
+		var anim_override := ""
+		var airborne_for_anim := not _on_ground
+		if _water_mode == "deep":
+			airborne_for_anim = false
+			anim_override = "swim" if (_last_move_input.length() > 0.01 or _actual_horiz_speed > 0.35 or _last_wants_jump_held or _last_wants_swim_down) else "tread"
+		elif _water_mode == "shallow":
+			airborne_for_anim = false
+			anim_override = "wade"
+		var swing_prog := (1.0 - (_action_swing_timer / ACTION_SWING_DURATION)) if _action_swing_timer > 0.0 else 0.0
+		ModelLoader.animate_model(
+			_hero_model_root,
+			_idle_time,
+			_move_weight > 0.01,
+			_attack_anim_timer > 0.0,
+			false,
+			_walk_phase,
+			_move_weight,
+			anim_override,
+			airborne_for_anim,
+			velocity.y,
+			delta,
+			{
+				"is_sprinting": _is_sprinting,
+				"is_sneaking": _is_sneaking,
+				"swing_progress": swing_prog,
+				"land_impact": _land_impact,
+				"head_yaw": _head_target_yaw,
+				"head_pitch": _head_target_pitch,
+			}
+		)
+
 	_update_voxel_cursor()
+
+func _update_head_look_and_body_follow(interp_pos: Vector3) -> void:
+	if is_first_person or _ui_blocking or _is_mouse_over_hud() or _camera == null:
+		_head_target_yaw = 0.0
+		_head_target_pitch = 0.0
+		return
+	var ray := _get_aim_ray()
+	if ray.is_empty():
+		return
+	var origin: Vector3 = ray["origin"]
+	var dir: Vector3 = ray["dir"]
+	var aim_point := origin + dir * 10.0
+	var vhit := _get_target_voxel()
+	if not vhit.is_empty():
+		var vp: Vector3i = vhit["pos"]
+		aim_point = Vector3(float(vp.x) + 0.5, float(vp.y) + 0.5, float(vp.z) + 0.5)
+	var head_pos := interp_pos + Vector3(0.0, _eye_height + 0.12, 0.0)
+	var to_target := aim_point - head_pos
+	var horiz_len := Vector2(to_target.x, to_target.z).length()
+	if horiz_len < 0.05:
+		return
+	var aim_yaw := atan2(to_target.x, to_target.z)
+	var aim_pitch := -atan2(to_target.y, maxf(horiz_len, 0.15))
+	var rel_yaw := wrapf(aim_yaw - _model_world_yaw, -PI, PI)
+	if _last_move_input.length() <= 0.01 and _actual_horiz_speed < 0.15:
+		# Minecraft head-then-body lazy follow while standing still.
+		if absf(rel_yaw) > 0.85:
+			_model_target_yaw = aim_yaw - signf(rel_yaw) * 0.70
+		_head_target_yaw = clampf(rel_yaw, -0.90, 0.90)
+		_head_target_pitch = clampf(aim_pitch, -0.50, 0.45)
+	else:
+		_head_target_yaw = clampf(rel_yaw, -0.60, 0.60)
+		_head_target_pitch = clampf(aim_pitch, -0.40, 0.35)
 
 # Pull the third-person camera in front of any voxel between it and the player,
 # otherwise it ends up inside terrain and back-face culling makes hills look see-through.
@@ -606,6 +798,20 @@ func _is_swim_down_pressed() -> bool:
 		return true
 	return Input.is_key_pressed(KEY_SHIFT)
 
+func _is_sneak_pressed() -> bool:
+	if _ui_blocking:
+		return false
+	if InputMap.has_action("sneak") and Input.is_action_pressed("sneak"):
+		return true
+	return Input.is_key_pressed(KEY_SHIFT)
+
+func _is_sprint_pressed() -> bool:
+	if _ui_blocking:
+		return false
+	if InputMap.has_action("sprint") and Input.is_action_pressed("sprint"):
+		return true
+	return Input.is_key_pressed(KEY_CTRL)
+
 func _step_deep_water_movement(
 	delta: float,
 	input_dir: Vector2,
@@ -687,19 +893,28 @@ func _step_land_or_shallow_movement(
 		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 			_audio_manager.play_sfx("water_splash" if is_shallow else "player_jump", -5.0 if is_shallow else -3.0)
 
-	var target_speed := _move_speed * WADE_SPEED_FACTOR if _water_mode == "shallow" else _move_speed
+	var target_speed := _move_speed
+	if _water_mode == "shallow":
+		target_speed = _move_speed * (SNEAK_SPEED_FACTOR if _is_sneaking else WADE_SPEED_FACTOR)
+	elif _is_sneaking:
+		target_speed = _move_speed * SNEAK_SPEED_FACTOR
+	elif _is_sprinting:
+		target_speed = _move_speed * SPRINT_SPEED_FACTOR
+
+	var horiz := Vector2(velocity.x, velocity.z)
+	var target_horiz := Vector2(move_dir.x, move_dir.z) * target_speed if is_moving else Vector2.ZERO
+	var accel := (GROUND_ACCEL if is_moving else GROUND_DECEL) if grounded else (AIR_ACCEL if is_moving else AIR_DRAG)
+	horiz = horiz.move_toward(target_horiz, accel * delta)
+	velocity.x = horiz.x
+	velocity.z = horiz.y
 	if is_moving:
-		velocity.x = move_dir.x * target_speed
-		velocity.z = move_dir.z * target_speed
 		if abs(input_dir.x) > 0.1:
 			_hero_sprite.flip_h = input_dir.x < 0.0
 		# Local move (x, 0, y) -> yaw whose rotated +Z (model front) points along it.
 		_model_target_yaw = _yaw + atan2(input_dir.x, input_dir.y)
-	else:
-		velocity.x = move_toward(velocity.x, 0.0, target_speed)
-		velocity.z = move_toward(velocity.z, 0.0, target_speed)
 
 func _physics_process(delta: float) -> void:
+	_prev_physics_pos = global_position
 	var use_rust_aabb := _world_node != null and _world_node.has_method("move_player_aabb")
 	var grounded := _on_ground if use_rust_aabb else is_on_floor()
 	var prev_water_mode := _water_mode
@@ -731,10 +946,21 @@ func _physics_process(delta: float) -> void:
 		if Input.is_action_pressed("move_right"):
 			input_dir.x += 1.0
 
+	var forward_held := not _ui_blocking and Input.is_action_pressed("move_forward")
+	if not forward_held:
+		_double_tap_sprinting = false
+	_is_sneaking = _water_mode != "deep" and _is_sneak_pressed()
+	if _is_sneaking or _water_mode != "dry" or _last_horiz_collided:
+		_double_tap_sprinting = false
+	_is_sprinting = (not _is_sneaking) and _water_mode == "dry" and forward_held and (_is_sprint_pressed() or _double_tap_sprinting) and not _last_horiz_collided
+
 	var move_dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var is_moving := move_dir.length() > 0.01
 	var wants_jump_held := not _ui_blocking and Input.is_action_pressed("jump")
 	var wants_swim_down := _is_swim_down_pressed()
+	_last_move_input = input_dir
+	_last_wants_jump_held = wants_jump_held
+	_last_wants_swim_down = wants_swim_down
 
 	if _water_mode == "deep":
 		_step_deep_water_movement(delta, input_dir, move_dir, is_moving, wants_jump_held, wants_swim_down, surface_y)
@@ -742,9 +968,15 @@ func _physics_process(delta: float) -> void:
 		_step_land_or_shallow_movement(delta, grounded, input_dir, move_dir, is_moving, wants_jump_held)
 
 	var prev_pos := global_position
+	var pre_move_vy := velocity.y
 	var collided_horiz := false
 	if use_rust_aabb:
-		var res: Dictionary = _world_node.move_player_aabb(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, velocity * delta)
+		var prevent_ledge := _is_sneaking and grounded and _water_mode != "deep"
+		var res: Dictionary
+		if prevent_ledge and _world_node.has_method("move_player_aabb_ex"):
+			res = _world_node.move_player_aabb_ex(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, velocity * delta, true)
+		else:
+			res = _world_node.move_player_aabb(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, velocity * delta)
 		global_position = res.get("pos", global_position)
 		_on_ground = bool(res.get("on_ground", false))
 		if bool(res.get("collided_x", false)):
@@ -758,85 +990,51 @@ func _physics_process(delta: float) -> void:
 	else:
 		move_and_slide()
 		collided_horiz = is_on_wall()
+	_curr_physics_pos = global_position
 	_last_horiz_collided = collided_horiz
 
 	var post_grounded := _on_ground if use_rust_aabb else is_on_floor()
+	if not grounded and post_grounded and pre_move_vy < -2.2 and _water_mode != "deep":
+		_land_impact = maxf(_land_impact, clampf(absf(pre_move_vy) / 10.5, 0.25, 1.0))
+
 	var post_water := _sample_water_state()
 	_water_mode = str(post_water.get("mode", "dry"))
 	var horiz_dist := Vector2(global_position.x - prev_pos.x, global_position.z - prev_pos.z).length()
 	if horiz_dist > 2.5:
 		horiz_dist = 0.0
-	var actual_speed := horiz_dist / maxf(delta, 0.0001)
-	var stride := ModelLoader.stride_for_height(_player_height)
-	_idle_time += delta
+	_actual_horiz_speed = horiz_dist / maxf(delta, 0.0001)
+	var active_swing_amp := 0.42 if _is_sneaking else (0.92 if _is_sprinting else 0.72)
+	var stride := ModelLoader.stride_for_model(_hero_model_root, _player_height, active_swing_amp)
 	if _footstep_cooldown > 0.0:
 		_footstep_cooldown = maxf(0.0, _footstep_cooldown - delta)
 
 	var actually_moving := horiz_dist > 0.0005
 	if _water_mode == "deep":
 		if actually_moving or wants_jump_held or wants_swim_down:
-			_move_weight = move_toward(_move_weight, 1.0, delta * 8.0)
 			_swim_stroke_timer -= delta
 			if _swim_stroke_timer <= 0.0:
 				_swim_stroke_timer = 0.55
 				if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 					_audio_manager.play_sfx("water_splash", -11.0)
 		else:
-			_move_weight = move_toward(_move_weight, 0.0, delta * 8.0)
 			_swim_stroke_timer = 0.2
-	elif actually_moving:
-		_walk_phase = ModelLoader.advance_walk_phase(_walk_phase, horiz_dist, _player_height)
-		var eff_max_speed := _move_speed * WADE_SPEED_FACTOR if _water_mode == "shallow" else _move_speed
-		var speed_ratio := clampf(actual_speed / maxf(eff_max_speed, 0.1), 0.2, 1.0)
-		var target_weight := speed_ratio if post_grounded else speed_ratio * 0.35
-		_move_weight = move_toward(_move_weight, target_weight, delta * 12.0)
-		if post_grounded:
-			_footstep_dist += horiz_dist
-			if _footstep_dist >= stride:
-				_footstep_dist = fmod(_footstep_dist, stride)
-				if _footstep_cooldown <= 0.0:
-					_footstep_cooldown = 0.16
-					var ground_key: String = _get_footstep_block_key()
-					if _audio_manager != null and _audio_manager.has_method("play_block_sfx"):
-						_audio_manager.play_block_sfx(ground_key, "step", -8.0)
-					elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
-						_audio_manager.play_sfx("player_footstep", -8.0)
-	else:
-		_move_weight = move_toward(_move_weight, 0.0, delta * 10.0)
+	elif actually_moving and post_grounded and not _is_sneaking:
+		_footstep_dist += horiz_dist
+		if _footstep_dist >= stride:
+			_footstep_dist = fmod(_footstep_dist, stride)
+			if _footstep_cooldown <= 0.0:
+				_footstep_cooldown = 0.14 if _is_sprinting else 0.18
+				var ground_key: String = _get_footstep_block_key()
+				var step_db := -6.0 if _is_sprinting else -8.5
+				if _audio_manager != null and _audio_manager.has_method("play_block_sfx"):
+					_audio_manager.play_block_sfx(ground_key, "step", step_db)
+				elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
+					_audio_manager.play_sfx("player_footstep", step_db)
+	elif not actually_moving:
 		_footstep_dist = stride * 0.5
 
-	if _hero_sprite != null:
-		if _water_mode == "deep":
-			_hero_sprite.position.y = 0.66 + sin(_idle_time * 3.5) * 0.05
-		else:
-			_hero_sprite.position.y = 0.66 + absf(sin(_walk_phase)) * 0.07 * _move_weight
-
-	if _attack_anim_timer > 0.0:
-		_attack_anim_timer = maxf(0.0, _attack_anim_timer - delta)
-	if _hero_model_root != null and _hero_model_holder != null and _hero_model_holder.visible:
-		var anim_override := ""
-		var airborne_for_anim := not post_grounded
-		if _water_mode == "deep":
-			airborne_for_anim = false
-			anim_override = "swim" if (is_moving or actual_speed > 0.35 or wants_jump_held or wants_swim_down) else "tread"
-		elif _water_mode == "shallow":
-			airborne_for_anim = false
-			anim_override = "wade"
-		ModelLoader.animate_model(
-			_hero_model_root,
-			_idle_time,
-			_move_weight > 0.01,
-			_attack_anim_timer > 0.0,
-			false,
-			_walk_phase,
-			_move_weight,
-			anim_override,
-			airborne_for_anim,
-			velocity.y
-		)
 	_update_camera_underwater()
 	_sync_player_pos_to_sim(false)
-	_update_voxel_cursor()
 
 func _get_footstep_block_key() -> String:
 	if _world_node == null or not _world_node.has_method("get_block_key_at"):
@@ -962,7 +1160,7 @@ func _handle_left_click() -> void:
 			elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
 				_audio_manager.play_sfx("interact_chime", -3.0)
 			return
-		_attack_anim_timer = 0.28
+		_trigger_action_swing()
 		var attack_dir := (target_pos - eye_pos).normalized()
 		if attack_dir.length_squared() < 0.0001:
 			attack_dir = dir
@@ -980,7 +1178,7 @@ func _handle_left_click() -> void:
 		elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
 			_audio_manager.play_sfx_3d("combat_hit", target_pos)
 	else:
-		_attack_anim_timer = 0.28
+		_trigger_action_swing()
 		_send_voxel_action(true)
 
 func _raycast_entity_hit(origin: Vector3, dir: Vector3, max_dist: float, eye_pos: Vector3, max_reach: float, include_npcs: bool = false) -> Dictionary:
@@ -1064,6 +1262,7 @@ func _handle_interact() -> void:
 		var res_str: String = str(_world_node.trigger_block_interact(vp))
 		var res_parsed: Variant = JSON.parse_string(res_str)
 		if typeof(res_parsed) == TYPE_DICTIONARY and bool((res_parsed as Dictionary).get("ok", false)):
+			_trigger_action_swing()
 			var bcenter := Vector3(float(vp.x) + 0.5, float(vp.y) + 0.5, float(vp.z) + 0.5)
 			_face_world_point(bcenter)
 			if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
@@ -1095,6 +1294,7 @@ func _send_voxel_action(is_dig: bool) -> void:
 		if _world_node.has_method("can_place_item_at") and not _world_node.can_place_item_at(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, p, item_key):
 			return
 		_sync_player_pos_to_sim(true)
+		_trigger_action_swing()
 		var target_center := Vector3(float(p.x) + 0.5, float(p.y) + 0.5, float(p.z) + 0.5)
 		_face_world_point(target_center)
 		_world_node.send_command_json(JSON.stringify({"type": "place_block", "x": p.x, "y": p.y, "z": p.z, "item_key": item_key}))

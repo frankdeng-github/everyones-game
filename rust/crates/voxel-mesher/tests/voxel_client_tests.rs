@@ -517,3 +517,44 @@ fn client_world_blocks_overlapping_placement_and_depenetrates_stuck_player() {
     );
     assert!(top_stuck.on_ground);
 }
+
+#[test]
+fn sweep_player_aabb_ex_prevents_sneak_ledge_fall_and_clamps_landing() {
+    let reg = Arc::new(load_registry());
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut cw = ClientWorld::new(Arc::clone(&reg), Box::new(client_tx));
+
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let stone = reg.block_id("stone").unwrap();
+    chunk.set(5, 5, 5, stone);
+    server_tx.send(ServerPacket::ChunkLoaded {
+        pos: dpos,
+        chunk: Arc::new(chunk),
+    });
+    cw.poll();
+
+    // Flush landing onto (5, 5, 5) top surface y = 6.0.
+    let land = cw.sweep_player_aabb_ex([5.5, 6.06, 5.5], 0.7, 1.75, [0.0, -0.2, 0.0], false);
+    assert!(land.on_ground);
+    assert!((land.min[1] - 6.0).abs() < 1e-4);
+
+    // Sneaking off the single-block pillar keeps player on y = 6.0 without falling.
+    let mut foot = [5.5f32, 6.0, 5.5];
+    for _ in 0..25 {
+        let res = cw.sweep_player_aabb_ex(foot, 0.7, 1.75, [0.08, -0.05, 0.0], true);
+        foot = [res.min[0] + 0.35, res.min[1], res.min[2] + 0.35];
+        assert!(
+            res.on_ground,
+            "sneaking player should stay supported on ledge"
+        );
+        assert!((foot[1] - 6.0).abs() < 1e-4);
+    }
+    assert!(foot[0] <= 6.351 && foot[0] > 6.2);
+
+    // Releasing sneak allows stepping off into air.
+    let fall = cw.sweep_player_aabb_ex(foot, 0.7, 1.75, [0.25, -0.05, 0.0], false);
+    let next_foot = [fall.min[0] + 0.35, fall.min[1], fall.min[2] + 0.35];
+    let drop = cw.sweep_player_aabb_ex(next_foot, 0.7, 1.75, [0.0, -0.1, 0.0], false);
+    assert!(!drop.on_ground);
+}

@@ -120,7 +120,7 @@ func _process(delta: float) -> void:
 		_move_hold_timer = maxf(0.0, _move_hold_timer - delta)
 	var moving_now := horiz_dist > 0.0005 or _move_hold_timer > 0.0
 	if horiz_dist > 0.0005:
-		_walk_phase = ModelLoader.advance_walk_phase(_walk_phase, horiz_dist, _height)
+		_walk_phase = ModelLoader.advance_walk_phase_for_model(_walk_phase, horiz_dist, _model_root, _height)
 	_move_weight = move_toward(_move_weight, 1.0 if moving_now else 0.0, delta * 10.0)
 
 	if _pulse_timer > 0.0:
@@ -136,7 +136,7 @@ func _process(delta: float) -> void:
 
 	if _model_root != null and _model_holder != null and _model_holder.visible:
 		global_position = _render_pos
-		_model_holder.rotation.y = lerp_angle(_model_holder.rotation.y, _target_yaw, clampf(delta * 12.0, 0.0, 1.0))
+		_model_holder.rotation.y = lerp_angle(_model_holder.rotation.y, _target_yaw, 1.0 - exp(-12.0 * delta))
 		ModelLoader.animate_model(
 			_model_root,
 			_time,
@@ -144,7 +144,11 @@ func _process(delta: float) -> void:
 			_pulse_timer > 0.0,
 			false,
 			_walk_phase,
-			_move_weight
+			_move_weight,
+			"",
+			false,
+			0.0,
+			delta
 		)
 		return
 	var bob := sin(_time * bob_speed) * bob_amplitude

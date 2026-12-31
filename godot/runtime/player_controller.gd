@@ -5,6 +5,17 @@ signal hotbar_selected(slot_index: int)
 signal underwater_changed(is_underwater: bool)
 
 const MOVE_SPEED: float = 6.5
+const SPRINT_SPEED_FACTOR: float = 1.32
+const SNEAK_SPEED_FACTOR: float = 0.35
+const GROUND_ACCEL: float = 42.0
+const GROUND_DECEL: float = 38.0
+const AIR_ACCEL: float = 16.0
+const AIR_DRAG: float = 6.0
+const DOUBLE_TAP_SPRINT_WINDOW: float = 0.28
+const BASE_FOV: float = 75.0
+const SPRINT_FOV: float = 83.0
+const BASE_EYE_HEIGHT: float = 1.5
+const SNEAK_EYE_DROP: float = 0.24
 # Keep in sync with scripts/player/player_controller.gd.
 const JUMP_VELOCITY: float = 6.9
 const GRAVITY: float = 18.0
@@ -46,6 +57,14 @@ var _swim_stroke_timer: float = 0.0
 var _shore_mantle_timer: float = 0.0
 var _shore_mantle_cooldown: float = 0.0
 var _last_horiz_collided: bool = false
+var _is_sprinting: bool = false
+var _is_sneaking: bool = false
+var _double_tap_sprinting: bool = false
+var _last_forward_tap_time: float = -10.0
+var _actual_horiz_speed: float = 0.0
+var _eye_height: float = BASE_EYE_HEIGHT
+var _prev_physics_pos: Vector3 = Vector3.ZERO
+var _curr_physics_pos: Vector3 = Vector3.ZERO
 
 func _ready() -> void:
 	world_bridge = get_node_or_null(world_bridge_path)
@@ -56,8 +75,11 @@ func _ready() -> void:
 	if _camera == null:
 		_camera = Camera3D.new()
 		_camera.name = "Camera3D"
-		_camera.position = Vector3(0.0, 1.5, 0.0)
+		_camera.position = Vector3(0.0, BASE_EYE_HEIGHT, 0.0)
 		add_child(_camera)
+	_camera.fov = BASE_FOV
+	_prev_physics_pos = global_position
+	_curr_physics_pos = global_position
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	call_deferred("_snap_to_surface")
 
@@ -65,7 +87,21 @@ func _snap_to_surface() -> void:
 	if world_bridge != null and world_bridge.has_method("get_surface_height"):
 		var sy: int = world_bridge.get_surface_height(int(floor(global_position.x)), int(floor(global_position.z)))
 		global_position.y = float(sy) + 1.5
+	_prev_physics_pos = global_position
+	_curr_physics_pos = global_position
 	_sync_player_pos(true)
+
+func _process(delta: float) -> void:
+	var alpha := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+	var interp_pos := _prev_physics_pos.lerp(_curr_physics_pos, alpha)
+	var visual_offset := interp_pos - global_position
+	var target_eye := BASE_EYE_HEIGHT - (SNEAK_EYE_DROP if _is_sneaking else 0.0)
+	_eye_height = lerpf(_eye_height, target_eye, 1.0 - exp(-16.0 * delta))
+	if _camera != null:
+		_camera.position = visual_offset + Vector3(0.0, _eye_height, 0.0)
+		var wants_sprint_fov := _is_sprinting and _actual_horiz_speed > MOVE_SPEED * 0.6
+		var target_fov := SPRINT_FOV if wants_sprint_fov else BASE_FOV
+		_camera.fov = lerpf(_camera.fov, target_fov, 1.0 - exp(-10.0 * delta))
 
 func select_hotbar_slot(slot_idx: int) -> void:
 	var clamped := clampi(slot_idx, 0, 8)
@@ -82,6 +118,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _camera != null:
 			_camera.rotation.x = _pitch
 	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.is_action_pressed("move_forward"):
+			var now_s := Time.get_ticks_msec() * 0.001
+			if now_s - _last_forward_tap_time <= DOUBLE_TAP_SPRINT_WINDOW:
+				_double_tap_sprinting = true
+			_last_forward_tap_time = now_s
 		if event.keycode >= KEY_1 and event.keycode <= KEY_9:
 			select_hotbar_slot(event.keycode - KEY_1)
 		elif event.keycode == KEY_ESCAPE:
@@ -141,6 +182,16 @@ func _is_swim_down_pressed() -> bool:
 	if InputMap.has_action("swim_down") and Input.is_action_pressed("swim_down"):
 		return true
 	return Input.is_key_pressed(KEY_SHIFT)
+
+func _is_sneak_pressed() -> bool:
+	if InputMap.has_action("sneak") and Input.is_action_pressed("sneak"):
+		return true
+	return Input.is_key_pressed(KEY_SHIFT)
+
+func _is_sprint_pressed() -> bool:
+	if InputMap.has_action("sprint") and Input.is_action_pressed("sprint"):
+		return true
+	return Input.is_key_pressed(KEY_CTRL)
 
 func _step_deep_water_movement(
 	delta: float,
@@ -219,25 +270,36 @@ func _step_land_or_shallow_movement(
 		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 			_audio_manager.play_sfx("water_splash" if is_shallow else "player_jump", -5.0 if is_shallow else -3.0)
 
-	var target_speed := MOVE_SPEED * WADE_SPEED_FACTOR if _water_mode == "shallow" else MOVE_SPEED
-	if is_moving:
-		velocity.x = move_dir.x * target_speed
-		velocity.z = move_dir.z * target_speed
-		if _on_ground:
-			_footstep_timer -= delta
-			if _footstep_timer <= 0.0:
-				_footstep_timer = 0.38
-				var ground_key: String = _get_footstep_block_key()
-				if _audio_manager != null and _audio_manager.has_method("play_block_sfx"):
-					_audio_manager.play_block_sfx(ground_key, "step", -8.0)
-				elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
-					_audio_manager.play_sfx("player_footstep", -8.0)
-	else:
-		velocity.x = move_toward(velocity.x, 0.0, target_speed)
-		velocity.z = move_toward(velocity.z, 0.0, target_speed)
+	var target_speed := MOVE_SPEED
+	if _water_mode == "shallow":
+		target_speed = MOVE_SPEED * (SNEAK_SPEED_FACTOR if _is_sneaking else WADE_SPEED_FACTOR)
+	elif _is_sneaking:
+		target_speed = MOVE_SPEED * SNEAK_SPEED_FACTOR
+	elif _is_sprinting:
+		target_speed = MOVE_SPEED * SPRINT_SPEED_FACTOR
+
+	var horiz := Vector2(velocity.x, velocity.z)
+	var target_horiz := Vector2(move_dir.x, move_dir.z) * target_speed if is_moving else Vector2.ZERO
+	var accel := (GROUND_ACCEL if is_moving else GROUND_DECEL) if _on_ground else (AIR_ACCEL if is_moving else AIR_DRAG)
+	horiz = horiz.move_toward(target_horiz, accel * delta)
+	velocity.x = horiz.x
+	velocity.z = horiz.y
+
+	if is_moving and _on_ground and not _is_sneaking:
+		_footstep_timer -= delta
+		if _footstep_timer <= 0.0:
+			_footstep_timer = 0.28 if _is_sprinting else 0.38
+			var ground_key: String = _get_footstep_block_key()
+			var step_db := -6.0 if _is_sprinting else -8.5
+			if _audio_manager != null and _audio_manager.has_method("play_block_sfx"):
+				_audio_manager.play_block_sfx(ground_key, "step", step_db)
+			elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
+				_audio_manager.play_sfx("player_footstep", step_db)
+	elif not is_moving:
 		_footstep_timer = 0.0
 
 func _physics_process(delta: float) -> void:
+	_prev_physics_pos = global_position
 	_idle_time += delta
 	var prev_water_mode := _water_mode
 	var water_info := _sample_water_state()
@@ -267,19 +329,34 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_pressed("move_right"):
 		input_dir.x += 1.0
 
+	var forward_held := Input.is_action_pressed("move_forward")
+	if not forward_held:
+		_double_tap_sprinting = false
+	_is_sneaking = _water_mode != "deep" and _is_sneak_pressed()
+	if _is_sneaking or _water_mode != "dry" or _last_horiz_collided:
+		_double_tap_sprinting = false
+	_is_sprinting = (not _is_sneaking) and _water_mode == "dry" and forward_held and (_is_sprint_pressed() or _double_tap_sprinting) and not _last_horiz_collided
+
 	var move_dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var is_moving := move_dir.length() > 0.01
 	var wants_jump_held := Input.is_action_pressed("jump")
 	var wants_swim_down := _is_swim_down_pressed()
+	var grounded_before := _on_ground
 
 	if _water_mode == "deep":
 		_step_deep_water_movement(delta, move_dir, is_moving, wants_jump_held, wants_swim_down, surface_y)
 	else:
 		_step_land_or_shallow_movement(delta, move_dir, is_moving, wants_jump_held)
 
+	var prev_pos := global_position
 	var collided_horiz := false
 	if world_bridge != null and world_bridge.has_method("move_player_aabb"):
-		var res: Dictionary = world_bridge.move_player_aabb(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta)
+		var prevent_ledge := _is_sneaking and grounded_before and _water_mode != "deep"
+		var res: Dictionary
+		if prevent_ledge and world_bridge.has_method("move_player_aabb_ex"):
+			res = world_bridge.move_player_aabb_ex(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta, true)
+		else:
+			res = world_bridge.move_player_aabb(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta)
 		global_position = res.get("pos", global_position)
 		_on_ground = bool(res.get("on_ground", false))
 		if bool(res.get("collided_x", false)):
@@ -292,6 +369,9 @@ func _physics_process(delta: float) -> void:
 			collided_horiz = true
 	else:
 		global_position += velocity * delta
+	_curr_physics_pos = global_position
+	var horiz_dist := Vector2(global_position.x - prev_pos.x, global_position.z - prev_pos.z).length()
+	_actual_horiz_speed = (horiz_dist / maxf(delta, 0.0001)) if horiz_dist <= 2.5 else 0.0
 	_last_horiz_collided = collided_horiz
 	_update_camera_underwater()
 
