@@ -6,6 +6,66 @@
     "output": { "item": "planks", "count": 4 }
   },
   {
+    "key": "craft_sticks",
+    "name": "制作木棍",
+    "inputs": [{ "item": "planks", "count": 2 }],
+    "output": { "item": "stick", "count": 4 }
+  },
+  {
+    "key": "craft_wood_pickaxe",
+    "name": "制作木镐",
+    "inputs": [
+      { "item": "planks", "count": 3 },
+      { "item": "stick", "count": 2 }
+    ],
+    "output": { "item": "wood_pickaxe", "count": 1 }
+  },
+  {
+    "key": "craft_wood_axe",
+    "name": "制作木斧",
+    "inputs": [
+      { "item": "planks", "count": 3 },
+      { "item": "stick", "count": 2 }
+    ],
+    "output": { "item": "wood_axe", "count": 1 }
+  },
+  {
+    "key": "craft_wood_shovel",
+    "name": "制作木锹",
+    "inputs": [
+      { "item": "planks", "count": 1 },
+      { "item": "stick", "count": 2 }
+    ],
+    "output": { "item": "wood_shovel", "count": 1 }
+  },
+  {
+    "key": "craft_stone_pickaxe",
+    "name": "制作石镐",
+    "inputs": [
+      { "item": "cobblestone", "count": 3 },
+      { "item": "stick", "count": 2 }
+    ],
+    "output": { "item": "stone_pickaxe", "count": 1 }
+  },
+  {
+    "key": "craft_stone_axe",
+    "name": "制作石斧",
+    "inputs": [
+      { "item": "cobblestone", "count": 3 },
+      { "item": "stick", "count": 2 }
+    ],
+    "output": { "item": "stone_axe", "count": 1 }
+  },
+  {
+    "key": "craft_stone_shovel",
+    "name": "制作石锹",
+    "inputs": [
+      { "item": "cobblestone", "count": 1 },
+      { "item": "stick", "count": 2 }
+    ],
+    "output": { "item": "stone_shovel", "count": 1 }
+  },
+  {
     "key": "craft_camp_beacon",
     "name": "Craft Camp Beacon",
     "inputs": [

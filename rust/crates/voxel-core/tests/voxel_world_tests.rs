@@ -1,7 +1,8 @@
 use voxel_core::{
     aabb_intersects_voxel, chunk_and_local_to_world, depenetrate_aabb, is_aabb_colliding,
-    raycast_voxel, sweep_aabb, sweep_aabb_ex, world_to_chunk_and_local, Aabb, ChunkData, ChunkPos,
-    DimChunkPos, DimensionId, WorldVoxelPos, CHUNK_SIZE, PLAYER_COLLIDER_HEIGHT,
+    raycast_voxel, step_player_kinematics, sweep_aabb, sweep_aabb_ex, world_to_chunk_and_local,
+    Aabb, ChunkData, ChunkPos, DimChunkPos, DimensionId, PlayerKinematicsInput, WorldVoxelPos,
+    CHUNK_SIZE, MC_DEFAULT_SLIPPERINESS, MC_WALK_SPEED, PLAYER_COLLIDER_HEIGHT,
     PLAYER_COLLIDER_WIDTH,
 };
 
@@ -547,5 +548,143 @@ fn sweep_aabb_clamps_landing_surface_and_guards_sneak_ledge() {
         cur.min[0] > 5.9,
         "expected sneak to reach near edge, got {}",
         cur.min[0]
+    );
+}
+
+#[test]
+fn mc_kinematics_jump_arc_sprint_burst_and_step_height() {
+    let dt = 1.0f32 / 60.0;
+    let flat_floor = |_x: i32, y: i32, _z: i32| y <= 0;
+
+    // 1. Standing jump at 60 Hz matches MC Java 1.252 m peak and ~0.58-0.60 s airtime.
+    let mut pos = [5.5f32, 1.0, 5.5];
+    let mut vel = [0.0f32; 3];
+    let mut on_ground = true;
+    let mut peak_y = pos[1];
+    let mut airtime = 0.0f32;
+    for step in 0..80 {
+        let out = step_player_kinematics(
+            PlayerKinematicsInput {
+                foot_pos: pos,
+                velocity: vel,
+                wish_dir_xz: [0.0, 0.0],
+                width: PLAYER_COLLIDER_WIDTH,
+                height: PLAYER_COLLIDER_HEIGHT,
+                dt,
+                base_speed: MC_WALK_SPEED,
+                on_ground,
+                is_sprinting: false,
+                is_sneaking: false,
+                is_shallow_water: false,
+                jump_triggered: step == 0,
+                ground_slipperiness: MC_DEFAULT_SLIPPERINESS,
+            },
+            flat_floor,
+        );
+        pos = out.foot_pos;
+        vel = out.velocity;
+        on_ground = out.on_ground;
+        peak_y = peak_y.max(pos[1]);
+        airtime += dt;
+        if step > 2 && on_ground {
+            break;
+        }
+    }
+    let jump_height = peak_y - 1.0;
+    assert!(
+        (1.22..=1.28).contains(&jump_height),
+        "MC jump height expected ~1.252 m, got {jump_height:.4} m"
+    );
+    assert!(
+        (0.54..=0.64).contains(&airtime),
+        "MC jump airtime expected ~0.58-0.60 s, got {airtime:.4} s"
+    );
+    assert!((pos[1] - 1.0).abs() < 1e-4);
+
+    // 2. Sprint-jump surge travels substantially farther horizontally than a walk-jump.
+    let sim_jump_distance = |sprinting: bool| -> f32 {
+        let mut p = [0.5f32, 1.0, 0.5];
+        let mut v = [MC_WALK_SPEED * if sprinting { 1.3 } else { 1.0 }, 0.0, 0.0];
+        let mut g = true;
+        for step in 0..42 {
+            let out = step_player_kinematics(
+                PlayerKinematicsInput {
+                    foot_pos: p,
+                    velocity: v,
+                    wish_dir_xz: [1.0, 0.0],
+                    width: PLAYER_COLLIDER_WIDTH,
+                    height: PLAYER_COLLIDER_HEIGHT,
+                    dt,
+                    base_speed: MC_WALK_SPEED,
+                    on_ground: g,
+                    is_sprinting: sprinting,
+                    is_sneaking: false,
+                    is_shallow_water: false,
+                    jump_triggered: step == 0,
+                    ground_slipperiness: MC_DEFAULT_SLIPPERINESS,
+                },
+                flat_floor,
+            );
+            p = out.foot_pos;
+            v = out.velocity;
+            g = out.on_ground;
+            if step > 2 && g {
+                break;
+            }
+        }
+        p[0] - 0.5
+    };
+    let walk_dx = sim_jump_distance(false);
+    let sprint_dx = sim_jump_distance(true);
+    assert!(
+        sprint_dx > walk_dx + 0.9,
+        "sprint-jump ({sprint_dx:.3} m) should outdistance walk-jump ({walk_dx:.3} m) by >0.9 m"
+    );
+
+    // 3. Auto step-height (0.6 m): 0.5 m ledge auto-steps up, 1.0 m full block blocks horizontal travel.
+    let low_ledge = |x: i32, y: i32, _z: i32| y < 0 || (x == 6 && y == 0);
+    let step_up = step_player_kinematics(
+        PlayerKinematicsInput {
+            foot_pos: [5.63, 0.5, 5.5],
+            velocity: [MC_WALK_SPEED, 0.0, 0.0],
+            wish_dir_xz: [1.0, 0.0],
+            width: PLAYER_COLLIDER_WIDTH,
+            height: PLAYER_COLLIDER_HEIGHT,
+            dt,
+            base_speed: MC_WALK_SPEED,
+            on_ground: true,
+            is_sprinting: false,
+            is_sneaking: false,
+            is_shallow_water: false,
+            jump_triggered: false,
+            ground_slipperiness: MC_DEFAULT_SLIPPERINESS,
+        },
+        low_ledge,
+    );
+    assert!(step_up.stepped_up, "expected 0.5 m ledge to auto step-up");
+    assert!((step_up.foot_pos[1] - 1.0).abs() < 1e-4);
+
+    let full_block_wall = |x: i32, y: i32, _z: i32| y <= 0 || (x == 6 && y == 1);
+    let blocked = step_player_kinematics(
+        PlayerKinematicsInput {
+            foot_pos: [5.63, 1.0, 5.5],
+            velocity: [MC_WALK_SPEED, 0.0, 0.0],
+            wish_dir_xz: [1.0, 0.0],
+            width: PLAYER_COLLIDER_WIDTH,
+            height: PLAYER_COLLIDER_HEIGHT,
+            dt,
+            base_speed: MC_WALK_SPEED,
+            on_ground: true,
+            is_sprinting: false,
+            is_sneaking: false,
+            is_shallow_water: false,
+            jump_triggered: false,
+            ground_slipperiness: MC_DEFAULT_SLIPPERINESS,
+        },
+        full_block_wall,
+    );
+    assert!(
+        !blocked.stepped_up && blocked.collided_x,
+        "1.0 m full block must not auto step-up"
     );
 }

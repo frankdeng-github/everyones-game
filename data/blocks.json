@@ -8,7 +8,8 @@
     "hardness": 0.0,
     "light_emission": 0,
     "textures": { "top": "air", "side": "air", "bottom": "air" },
-    "drop_item": null
+    "drop_item": null,
+    "replaceable": true
   },
   {
     "id": 1,
@@ -20,6 +21,7 @@
     "light_emission": 0,
     "textures": { "top": "grass_top", "side": "grass_side", "bottom": "dirt" },
     "drop_item": "dirt",
+    "preferred_tool": "shovel",
     "sound_group": "earth"
   },
   {
@@ -32,6 +34,7 @@
     "light_emission": 0,
     "textures": { "top": "dirt", "side": "dirt", "bottom": "dirt" },
     "drop_item": "dirt",
+    "preferred_tool": "shovel",
     "sound_group": "earth"
   },
   {
@@ -44,6 +47,9 @@
     "light_emission": 0,
     "textures": { "top": "stone", "side": "stone", "bottom": "stone" },
     "drop_item": "cobblestone",
+    "preferred_tool": "pickaxe",
+    "requires_tool": true,
+    "min_harvest_tier": 1,
     "sound_group": "stone"
   },
   {
@@ -52,10 +58,11 @@
     "name": "Oak Log",
     "solid": true,
     "transparent": false,
-    "hardness": 1.2,
+    "hardness": 2.0,
     "light_emission": 0,
     "textures": { "top": "oak_log_top", "side": "oak_log_side", "bottom": "oak_log_top" },
     "drop_item": "oak_log",
+    "preferred_tool": "axe",
     "sound_group": "wood"
   },
   {
@@ -76,10 +83,12 @@
     "name": "Sand",
     "solid": true,
     "transparent": false,
-    "hardness": 0.4,
+    "hardness": 0.5,
     "light_emission": 0,
     "textures": { "top": "sand", "side": "sand", "bottom": "sand" },
     "drop_item": "sand",
+    "preferred_tool": "shovel",
+    "gravity_fall": true,
     "sound_group": "sand"
   },
   {
@@ -92,6 +101,7 @@
     "light_emission": 0,
     "textures": { "top": "water", "side": "water", "bottom": "water" },
     "drop_item": null,
+    "replaceable": true,
     "sound_group": "water"
   },
   {
@@ -100,10 +110,11 @@
     "name": "Oak Planks",
     "solid": true,
     "transparent": false,
-    "hardness": 1.0,
+    "hardness": 2.0,
     "light_emission": 0,
     "textures": { "top": "planks", "side": "planks", "bottom": "planks" },
     "drop_item": "planks",
+    "preferred_tool": "axe",
     "sound_group": "wood"
   },
   {
@@ -112,10 +123,13 @@
     "name": "Cobblestone",
     "solid": true,
     "transparent": false,
-    "hardness": 1.5,
+    "hardness": 2.0,
     "light_emission": 0,
     "textures": { "top": "cobblestone", "side": "cobblestone", "bottom": "cobblestone" },
     "drop_item": "cobblestone",
+    "preferred_tool": "pickaxe",
+    "requires_tool": true,
+    "min_harvest_tier": 1,
     "sound_group": "stone"
   },
   {
@@ -124,10 +138,13 @@
     "name": "Coal Ore",
     "solid": true,
     "transparent": false,
-    "hardness": 2.0,
+    "hardness": 3.0,
     "light_emission": 0,
     "textures": { "top": "coal_ore", "side": "coal_ore", "bottom": "coal_ore" },
     "drop_item": "coal",
+    "preferred_tool": "pickaxe",
+    "requires_tool": true,
+    "min_harvest_tier": 1,
     "sound_group": "stone"
   },
   {
@@ -136,10 +153,11 @@
     "name": "Camp Beacon",
     "solid": true,
     "transparent": false,
-    "hardness": 1.0,
+    "hardness": 1.5,
     "light_emission": 12,
     "textures": { "top": "camp_beacon_top", "side": "camp_beacon_side", "bottom": "planks" },
     "drop_item": "camp_beacon",
+    "preferred_tool": "axe",
     "sound_group": "wood",
     "sounds": {
       "place": "beacon_chime",

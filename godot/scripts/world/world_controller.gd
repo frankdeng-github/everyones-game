@@ -14,18 +14,27 @@ const CHUNK_SIZE: int = 16
 
 const CompanionVisualScript = preload("res://scripts/companions/companion_visual.gd")
 const EntityVisualScript = preload("res://scripts/entities/entity_visual.gd")
+const DroppedItemVisualScript = preload("res://scripts/world/dropped_item_visual.gd")
+const BlockBreakFxScript = preload("res://scripts/world/block_break_fx.gd")
 
 var world_node: Node
+var _audio_manager: Node
 var _beacon_lights: Dictionary = {} # Vector3i -> OmniLight3D
 var _terrain_material: ShaderMaterial
 var _water_material: ShaderMaterial
 var _companions: Dictionary = {} # int -> CompanionVisual
 var _entities: Dictionary = {} # int -> EntityVisual
+var _dropped_items: Dictionary = {} # int -> DroppedItemVisual
+var _break_fx: Node3D
 var _entity_snapshots: Array = []
 
 func _ready() -> void:
 	_setup_world_node()
 	_setup_material()
+	_audio_manager = get_node_or_null("../AudioManager")
+	_break_fx = BlockBreakFxScript.new()
+	_break_fx.name = "BlockBreakFx"
+	add_child(_break_fx)
 	if world_node != null and world_node.has_method("set_chunk_material") and _terrain_material != null:
 		world_node.set_chunk_material(_terrain_material)
 	if world_node != null and world_node.has_method("set_water_material") and _water_material != null:
@@ -241,6 +250,53 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 				_beacon_lights[existing_key].queue_free()
 				_beacon_lights.erase(existing_key)
 
+	if _break_fx != null and _break_fx.has_method("set_mining_state"):
+		var mining_data = parsed.get("mining", null)
+		if typeof(mining_data) == TYPE_DICTIONARY and bool(mining_data.get("active", false)):
+			var mp := Vector3i(int(mining_data.get("x", 0)), int(mining_data.get("y", 0)), int(mining_data.get("z", 0)))
+			_break_fx.set_mining_state(true, mp, int(mining_data.get("stage", 0)))
+		else:
+			_break_fx.set_mining_state(false, Vector3i.ZERO, -1)
+
+	if parsed.has("recent_break_events") and typeof(parsed["recent_break_events"]) == TYPE_ARRAY:
+		for bev in parsed["recent_break_events"]:
+			if typeof(bev) != TYPE_DICTIONARY:
+				continue
+			var bp := Vector3i(int(bev.get("x", 0)), int(bev.get("y", 0)), int(bev.get("z", 0)))
+			var bkey := str(bev.get("block_key", "stone"))
+			if _break_fx != null and _break_fx.has_method("emit_break_burst"):
+				_break_fx.emit_break_burst(bp, bkey)
+			var bcenter := Vector3(float(bp.x) + 0.5, float(bp.y) + 0.5, float(bp.z) + 0.5)
+			if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
+				_audio_manager.play_block_sfx_3d(bkey, "break", bcenter)
+			elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+				_audio_manager.play_sfx_3d("block_break", bcenter)
+
+	if parsed.has("dropped_items") and typeof(parsed["dropped_items"]) == TYPE_ARRAY:
+		var active_drop_ids: Dictionary = {}
+		for d in parsed["dropped_items"]:
+			if typeof(d) != TYPE_DICTIONARY:
+				continue
+			var did := int(d.get("id", 0))
+			active_drop_ids[did] = true
+			var dvis: Node3D
+			if _dropped_items.has(did):
+				dvis = _dropped_items[did]
+			else:
+				dvis = DroppedItemVisualScript.new()
+				dvis.name = "DroppedItem_%d" % did
+				add_child(dvis)
+				_dropped_items[did] = dvis
+			dvis.apply_snapshot(d)
+		for existing_did in _dropped_items.keys():
+			if not active_drop_ids.has(existing_did):
+				_dropped_items[existing_did].queue_free()
+				_dropped_items.erase(existing_did)
+
+	if int(parsed.get("recent_pickup_count", 0)) > 0:
+		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+			_audio_manager.play_sfx("ui_click", -2.0)
+
 func _on_sim_error(message: String) -> void:
 	push_warning("[OurWorldSim] " + message)
 
@@ -257,6 +313,8 @@ func get_translucent_chunk_count() -> int:
 	if world_node != null and world_node.has_method("get_translucent_chunk_count"):
 		return world_node.get_translucent_chunk_count()
 	return 0
+
+func get_chunk_count() -> int:
 	if world_node != null and world_node.has_method("get_chunk_count"):
 		return world_node.get_chunk_count()
 	return 0
@@ -268,3 +326,10 @@ func get_total_vertices() -> int:
 
 func get_beacon_light_count() -> int:
 	return _beacon_lights.size()
+
+func get_dropped_item_count() -> int:
+	return _dropped_items.size()
+
+func emit_mining_chips(voxel_pos: Vector3i, block_key: String) -> void:
+	if _break_fx != null and _break_fx.has_method("emit_mine_chips"):
+		_break_fx.emit_mine_chips(voxel_pos, block_key)

@@ -12,9 +12,9 @@ use crate::{
     TerrainGenerator, WorldVoxelPos, CHUNK_SIZE_I32, PLAYER_COLLIDER_HEIGHT, PLAYER_COLLIDER_WIDTH,
 };
 use crate::{
-    BeaconPosSnapshot, ClientPacket, CombatEvent, CompanionState, DialogueSnapshot,
-    HotbarSlotSnapshot, InventorySlot, PerfStatsSnapshot, ServerPacket, ServerTransport,
-    SimCommand, WorldSnapshot, PROTOCOL_VERSION,
+    BeaconPosSnapshot, BlockBreakEvent, ClientPacket, CombatEvent, CompanionState,
+    DialogueSnapshot, HotbarSlotSnapshot, InventorySlot, MiningSnapshot, PerfStatsSnapshot,
+    ServerPacket, ServerTransport, SimCommand, WorldSnapshot, PROTOCOL_VERSION,
 };
 use voxel_schema::{
     BeaconSaveState, CompanionSaveState, DataFixer, GameDataRegistry, ItemStack, PlayerSaveState,
@@ -25,6 +25,8 @@ use crate::commands::{CommandDispatcher, CommandResult, ParsedCommand};
 use crate::companion::{CompanionBrain, DeterministicGatherBrain, WorldAccess};
 use crate::entities::{EntityManager, WorldPhysicsView};
 use crate::gen_pool::{GenPool, GenTask};
+use crate::items::{DroppedItemManager, ITEM_PICKUP_DELAY_BREAK};
+use crate::mining::{damage_item_stack, item_stack_damage, MiningState, MiningTickOutcome};
 use crate::storage_io::{StorageIo, StorageResult};
 use crate::tickets::{chunk_priority, ChunkTicketManager, TicketKind};
 
@@ -75,9 +77,14 @@ pub struct IntegratedServer {
     camp_stockpile: Vec<ItemStack>,
     companions: Vec<Box<dyn CompanionBrain>>,
     pub entities: EntityManager,
+    pub dropped_items: DroppedItemManager,
+    pub mining: MiningState,
+    pub keep_inventory: bool,
     pub containers: ContainerManager,
     pub block_ticker: BlockEntityTicker,
     recent_combat_events: Vec<CombatEvent>,
+    recent_break_events: Vec<BlockBreakEvent>,
+    recent_pickup_count: u16,
     active_dialogue: Option<DialogueSnapshot>,
     tick_count: u64,
     last_tick_ms: f32,
@@ -193,6 +200,8 @@ impl IntegratedServer {
             .unwrap_or(100.0);
         let mut player_hp = player_max_hp;
         let mut entities = EntityManager::new(effective_seed);
+        let mut dropped_items = DroppedItemManager::new(effective_seed);
+        let mut keep_inventory = false;
         let spawn_pos = player_pos;
 
         if let Some(meta) = loaded_meta {
@@ -200,6 +209,8 @@ impl IntegratedServer {
                 player_hp = hp.clamp(1.0, player_max_hp);
             }
             entities.load_from_save(&registry, &meta.entities);
+            dropped_items.load_from_save(&meta.dropped_items);
+            keep_inventory = meta.keep_inventory;
             active_dimension = DimensionId(meta.player.dimension.clone());
             player_pos = meta.player.position;
             selected_hotbar = meta.player.selected_hotbar.min(HOTBAR_SIZE - 1);
@@ -277,7 +288,12 @@ impl IntegratedServer {
             camp_stockpile,
             companions,
             entities,
+            dropped_items,
+            mining: MiningState::default(),
+            keep_inventory,
             recent_combat_events: Vec::new(),
+            recent_break_events: Vec::new(),
+            recent_pickup_count: 0,
             active_dialogue: None,
             tick_count,
             last_tick_ms: 0.0,
@@ -512,6 +528,8 @@ impl IntegratedServer {
         let clamped_dt = dt.clamp(0.0, 0.1);
         self.tick_count = self.tick_count.wrapping_add(1);
         self.recent_combat_events.clear();
+        self.recent_break_events.clear();
+        self.recent_pickup_count = 0;
 
         // 1. Drain inbound client packets
         let mut inbound = Vec::new();
@@ -686,6 +704,19 @@ impl IntegratedServer {
             if ent_res.player_damage > 0.0 {
                 self.player_hp -= ent_res.player_damage;
                 if self.player_hp <= 0.0 {
+                    let death_pos = self.player_pos;
+                    if !self.keep_inventory && !self.inventory.is_empty() {
+                        let dropped: Vec<ItemStack> = std::mem::take(&mut self.inventory);
+                        for stack in dropped {
+                            self.dropped_items.spawn_drop(
+                                self.active_dimension.clone(),
+                                [death_pos[0], death_pos[1] + 0.5, death_pos[2]],
+                                stack,
+                                ITEM_PICKUP_DELAY_BREAK,
+                            );
+                        }
+                    }
+                    self.mining.stop();
                     self.player_hp = self.player_max_hp;
                     self.player_pos = self.spawn_pos;
                     self.recent_combat_events.push(CombatEvent {
@@ -696,6 +727,7 @@ impl IntegratedServer {
                         target_pos: self.spawn_pos,
                         message: "Player respawned at spawn".to_string(),
                     });
+                    self.snapshot_dirty = true;
                 }
             }
             if !ent_res.combat_events.is_empty() {
@@ -703,6 +735,96 @@ impl IntegratedServer {
                 self.snapshot_dirty = true;
             }
             if ent_res.changed {
+                self.snapshot_dirty = true;
+            }
+        }
+
+        // 6b. Tick authoritative hold-to-mine progress
+        {
+            let target_block = if self.mining.active {
+                let [tx, ty, tz] = self.mining.target;
+                self.dimensions
+                    .get(&self.mining.dimension)
+                    .and_then(|dw| {
+                        let (cpos, lpos) = world_to_chunk_and_local(WorldVoxelPos::new(tx, ty, tz));
+                        dw.chunks
+                            .get(&cpos)
+                            .map(|c| c.get(lpos.x as usize, lpos.y as usize, lpos.z as usize))
+                    })
+                    .and_then(|bid| self.registry.block(bid))
+                    .cloned()
+            } else {
+                None
+            };
+            let held_item = self
+                .inventory
+                .get(self.selected_hotbar)
+                .and_then(|st| self.registry.item_by_id(st.item.as_str()))
+                .cloned();
+            match self.mining.tick(target_block.as_ref(), held_item.as_ref()) {
+                MiningTickOutcome::Idle => {}
+                MiningTickOutcome::Changed => {
+                    self.snapshot_dirty = true;
+                }
+                MiningTickOutcome::Completed {
+                    dimension,
+                    target: [tx, ty, tz],
+                    can_harvest,
+                    durability_cost,
+                } => {
+                    self.break_block_in_dim(dimension, tx, ty, tz, can_harvest);
+                    if durability_cost > 0 {
+                        self.damage_selected_tool(durability_cost);
+                    }
+                    self.snapshot_dirty = true;
+                }
+            }
+        }
+
+        // 6c. Tick dropped item entities (physics, buoyancy, merging, magnetic pickup)
+        {
+            let dim = self.active_dimension.clone();
+            let dw_opt = self.dimensions.get(&dim);
+            let registry = &self.registry;
+            let is_solid = |x: i32, y: i32, z: i32| -> bool {
+                let Some(dw) = dw_opt else {
+                    return false;
+                };
+                let (cpos, lpos) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+                let Some(chunk) = dw.chunks.get(&cpos) else {
+                    return false;
+                };
+                let bid = chunk.get(lpos.x as usize, lpos.y as usize, lpos.z as usize);
+                registry.block(bid).is_some_and(|b| b.solid)
+            };
+            let is_water = |x: i32, y: i32, z: i32| -> bool {
+                let Some(dw) = dw_opt else {
+                    return false;
+                };
+                let (cpos, lpos) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+                let Some(chunk) = dw.chunks.get(&cpos) else {
+                    return false;
+                };
+                let bid = chunk.get(lpos.x as usize, lpos.y as usize, lpos.z as usize);
+                registry
+                    .block(bid)
+                    .is_some_and(|b| !b.solid && b.transparent && b.id != 0)
+            };
+            let item_res = self.dropped_items.tick(
+                clamped_dt,
+                self.tick_count,
+                &dim,
+                self.player_pos,
+                registry,
+                is_solid,
+                is_water,
+            );
+            for stack in item_res.picked_up {
+                self.recent_pickup_count = self.recent_pickup_count.saturating_add(stack.count);
+                add_item_stack_exact(&mut self.inventory, &self.registry, stack);
+                self.snapshot_dirty = true;
+            }
+            if item_res.changed {
                 self.snapshot_dirty = true;
             }
         }
@@ -753,16 +875,26 @@ impl IntegratedServer {
         let hotbar = (0..HOTBAR_SIZE)
             .map(|slot| {
                 if let Some(st) = self.inventory.get(slot) {
+                    let max_dur = self
+                        .registry
+                        .item_by_id(st.item.as_str())
+                        .map(|d| d.max_durability)
+                        .filter(|&m| m > 0);
+                    let cur_dur = max_dur.map(|m| m.saturating_sub(item_stack_damage(st)));
                     HotbarSlotSnapshot {
                         slot,
                         item_key: Some(st.item.short_key().to_string()),
                         count: st.count,
+                        durability: cur_dur,
+                        max_durability: max_dur,
                     }
                 } else {
                     HotbarSlotSnapshot {
                         slot,
                         item_key: None,
                         count: 0,
+                        durability: None,
+                        max_durability: None,
                     }
                 }
             })
@@ -838,6 +970,24 @@ impl IntegratedServer {
             active_dialogue: self.active_dialogue.clone(),
             beacons,
             camp_stockpile,
+            mining: if self.mining.active && self.mining.progress > 0.0 {
+                Some(MiningSnapshot {
+                    active: true,
+                    x: self.mining.target[0],
+                    y: self.mining.target[1],
+                    z: self.mining.target[2],
+                    progress: self.mining.progress,
+                    stage: self.mining.stage,
+                })
+            } else {
+                None
+            },
+            dropped_items: self
+                .dropped_items
+                .snapshots(&self.registry, &self.active_dimension),
+            recent_break_events: self.recent_break_events.clone(),
+            recent_pickup_count: self.recent_pickup_count,
+            keep_inventory: self.keep_inventory,
             perf: PerfStatsSnapshot {
                 tick_ms: self.last_tick_ms,
                 loaded_chunks: self.loaded_chunk_count(),
@@ -891,13 +1041,44 @@ impl IntegratedServer {
         }
     }
 
-    fn cmd_break_block(&mut self, x: i32, y: i32, z: i32) {
-        let dim = self.active_dimension.clone();
+    fn damage_selected_tool(&mut self, amount: u16) {
+        if amount == 0 {
+            return;
+        }
+        let Some(stack) = self.inventory.get_mut(self.selected_hotbar) else {
+            return;
+        };
+        let max_dur = self
+            .registry
+            .item_by_id(stack.item.as_str())
+            .map(|d| d.max_durability)
+            .unwrap_or(0);
+        if max_dur == 0 {
+            return;
+        }
+        if damage_item_stack(stack, max_dur, amount) {
+            self.inventory.remove(self.selected_hotbar);
+        }
+    }
+
+    fn break_block_in_dim(&mut self, dim: DimensionId, x: i32, y: i32, z: i32, spawn_drop: bool) {
         let dw = self.dimensions.entry(dim.clone()).or_default();
-        if let Some((drop_item, delta)) = break_voxel(&self.registry, &dim, dw, x, y, z) {
+        if let Some((block_key, drop_item, delta)) = break_voxel(&self.registry, &dim, dw, x, y, z)
+        {
             self.transport.send(delta);
-            if let Some(item) = drop_item {
-                add_item_stack(&mut self.inventory, &item, 1);
+            self.recent_break_events
+                .push(BlockBreakEvent { x, y, z, block_key });
+            if spawn_drop {
+                if let Some(item) = drop_item {
+                    if let Ok(rid) = ResourceId::parse(&item) {
+                        self.dropped_items.spawn_drop(
+                            dim.clone(),
+                            [x as f32 + 0.5, y as f32 + 0.35, z as f32 + 0.5],
+                            ItemStack::new(rid, 1),
+                            ITEM_PICKUP_DELAY_BREAK,
+                        );
+                    }
+                }
             }
             if let Some(ticket_id) = dw.beacons.remove(&[x, y, z]) {
                 self.tickets.remove_ticket(ticket_id);
@@ -906,6 +1087,38 @@ impl IntegratedServer {
                 .unregister_block(WorldVoxelPos::new(x, y, z));
             self.snapshot_dirty = true;
         }
+    }
+
+    fn cmd_break_block(&mut self, x: i32, y: i32, z: i32) {
+        let dim = self.active_dimension.clone();
+        self.break_block_in_dim(dim, x, y, z, true);
+    }
+
+    fn cmd_drop_item(&mut self, slot: usize, whole_stack: bool, dir: Option<[f32; 3]>) {
+        if slot >= self.inventory.len() {
+            return;
+        }
+        let dropped_stack = if whole_stack || self.inventory[slot].count <= 1 {
+            self.inventory.remove(slot)
+        } else {
+            self.inventory[slot].count -= 1;
+            let mut single = self.inventory[slot].clone();
+            single.count = 1;
+            single
+        };
+        let toss_dir = dir.unwrap_or([0.0, 0.15, -1.0]);
+        let origin = [
+            self.player_pos[0],
+            self.player_pos[1] + 1.25,
+            self.player_pos[2],
+        ];
+        self.dropped_items.spawn_player_toss(
+            self.active_dimension.clone(),
+            origin,
+            toss_dir,
+            dropped_stack,
+        );
+        self.snapshot_dirty = true;
     }
 
     fn is_voxel_blocked_by_actor(&self, x: i32, y: i32, z: i32) -> bool {
@@ -968,8 +1181,20 @@ impl IntegratedServer {
             return;
         }
         let dim = self.active_dimension.clone();
-        let (bchunk, _) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+        let (bchunk, blocal) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
         self.ensure_chunk_loaded(&dim, bchunk);
+        if let Some(existing_id) = self
+            .dimensions
+            .get(&dim)
+            .and_then(|dw| dw.chunks.get(&bchunk))
+            .map(|c| c.get(blocal.x as usize, blocal.y as usize, blocal.z as usize))
+        {
+            if let Some(existing_def) = self.registry.block(existing_id) {
+                if existing_def.id != 0 && !existing_def.replaceable && existing_def.solid {
+                    return;
+                }
+            }
+        }
         if !consume_item_stack(&mut self.inventory, &item_def.key, 1) {
             self.transport.send(ServerPacket::Error {
                 message: format!("Insufficient {item_key}"),
@@ -1054,15 +1279,26 @@ impl IntegratedServer {
             &self.registry,
             self.active_preset.as_deref(),
         ) {
+            let drop_pos = hit
+                .events
+                .last()
+                .map(|e| [e.target_pos[0], e.target_pos[1] + 0.4, e.target_pos[2]])
+                .unwrap_or([
+                    self.player_pos[0],
+                    self.player_pos[1] + 0.5,
+                    self.player_pos[2],
+                ]);
             for (item_key, count) in hit.drops {
                 if let Ok(rid) = ResourceId::parse(&item_key) {
-                    if let Some(existing) = self.inventory.iter_mut().find(|s| s.item == rid) {
-                        existing.count = existing.count.saturating_add(count);
-                    } else {
-                        self.inventory.push(ItemStack::new(rid, count));
-                    }
+                    self.dropped_items.spawn_drop(
+                        self.active_dimension.clone(),
+                        drop_pos,
+                        ItemStack::new(rid, count),
+                        ITEM_PICKUP_DELAY_BREAK,
+                    );
                 }
             }
+            self.damage_selected_tool(1);
             self.recent_combat_events.extend(hit.events);
             self.snapshot_dirty = true;
         }
@@ -1118,10 +1354,55 @@ impl IntegratedServer {
             SimCommand::SelectHotbar { slot } => {
                 if slot < HOTBAR_SIZE {
                     self.selected_hotbar = slot;
+                    self.mining.on_slot_changed(slot);
                     self.snapshot_dirty = true;
                 }
             }
             SimCommand::BreakBlock { x, y, z } => self.cmd_break_block(x, y, z),
+            SimCommand::StartMining {
+                x,
+                y,
+                z,
+                on_ground,
+                eyes_underwater,
+            } => {
+                if self.mining.start(
+                    self.active_dimension.clone(),
+                    [x, y, z],
+                    self.selected_hotbar,
+                    on_ground,
+                    eyes_underwater,
+                ) {
+                    self.snapshot_dirty = true;
+                }
+            }
+            SimCommand::UpdateMining {
+                x,
+                y,
+                z,
+                on_ground,
+                eyes_underwater,
+            } => {
+                if self.mining.update(
+                    self.active_dimension.clone(),
+                    [x, y, z],
+                    self.selected_hotbar,
+                    on_ground,
+                    eyes_underwater,
+                ) {
+                    self.snapshot_dirty = true;
+                }
+            }
+            SimCommand::StopMining => {
+                if self.mining.stop() {
+                    self.snapshot_dirty = true;
+                }
+            }
+            SimCommand::DropItem {
+                slot,
+                whole_stack,
+                dir,
+            } => self.cmd_drop_item(slot, whole_stack, dir),
             SimCommand::PlaceBlock { x, y, z, item_key } => {
                 self.cmd_place_block(x, y, z, &item_key);
             }
@@ -1304,6 +1585,31 @@ impl IntegratedServer {
                 let count = self.entities.kill_non_npc_mobs(&self.registry);
                 self.snapshot_dirty = true;
                 CommandResult::ok(format!("Killed {count} mobs"))
+            }
+            ParsedCommand::GameRule { rule, value } => {
+                if rule.eq_ignore_ascii_case("keepinventory") {
+                    if let Some(val) = value {
+                        match val.to_ascii_lowercase().as_str() {
+                            "true" | "1" | "on" => {
+                                self.keep_inventory = true;
+                                self.snapshot_dirty = true;
+                                CommandResult::ok("Game rule keepInventory set to true")
+                            }
+                            "false" | "0" | "off" => {
+                                self.keep_inventory = false;
+                                self.snapshot_dirty = true;
+                                CommandResult::ok("Game rule keepInventory set to false")
+                            }
+                            _ => CommandResult::err(format!(
+                                "Invalid boolean '{val}' (use true or false)"
+                            )),
+                        }
+                    } else {
+                        CommandResult::ok(format!("keepInventory = {}", self.keep_inventory))
+                    }
+                } else {
+                    CommandResult::err(format!("Unknown gamerule: {rule}"))
+                }
             }
         }
     }
@@ -1516,7 +1822,42 @@ impl IntegratedServer {
             entities: self.entities.to_save_states(),
             beacons,
             camp_stockpile: self.camp_stockpile.clone(),
+            dropped_items: self.dropped_items.to_save_states(),
+            keep_inventory: self.keep_inventory,
         }
+    }
+}
+
+fn add_item_stack_exact(
+    inv: &mut Vec<ItemStack>,
+    registry: &GameDataRegistry,
+    mut stack: ItemStack,
+) {
+    if stack.count == 0 {
+        return;
+    }
+    let max_stack = registry
+        .item_by_id(stack.item.as_str())
+        .map(|d| d.max_stack)
+        .unwrap_or(64)
+        .max(1);
+    for slot in inv.iter_mut() {
+        if slot.can_stack_with(&stack) && slot.count < max_stack {
+            let room = max_stack - slot.count;
+            let add = room.min(stack.count);
+            slot.count += add;
+            stack.count -= add;
+            if stack.count == 0 {
+                return;
+            }
+        }
+    }
+    while stack.count > 0 {
+        let take = stack.count.min(max_stack);
+        let mut part = stack.clone();
+        part.count = take;
+        inv.push(part);
+        stack.count -= take;
     }
 }
 
@@ -1643,7 +1984,7 @@ fn break_voxel(
     x: i32,
     y: i32,
     z: i32,
-) -> Option<(Option<String>, ServerPacket)> {
+) -> Option<(String, Option<String>, ServerPacket)> {
     let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
     let arc_chunk = dw.chunks.get_mut(&cpos)?;
     let old_id = arc_chunk.get(local.x as usize, local.y as usize, local.z as usize);
@@ -1651,11 +1992,16 @@ fn break_voxel(
     if old_id == air_id {
         return None;
     }
+    let block_key = registry
+        .block(old_id)
+        .map(|b| b.key.clone())
+        .unwrap_or_else(|| "stone".to_string());
     let drop_item = registry.block(old_id).and_then(|b| b.drop_item.clone());
     let chunk_mut = Arc::make_mut(arc_chunk);
     chunk_mut.set(local.x as usize, local.y as usize, local.z as usize, air_id);
     dw.dirty_storage.insert(cpos);
     Some((
+        block_key,
         drop_item,
         ServerPacket::BlockDelta {
             pos: DimChunkPos::new(dim.clone(), cpos),
@@ -1691,7 +2037,8 @@ impl<'a> WorldAccess for ServerWorldAccess<'a> {
     }
 
     fn break_block_for_companion(&mut self, x: i32, y: i32, z: i32) -> Option<String> {
-        let (drop_item, delta) = break_voxel(self.registry, self.dim, self.dw, x, y, z)?;
+        let (_block_key, drop_item, delta) =
+            break_voxel(self.registry, self.dim, self.dw, x, y, z)?;
         self.deltas.push(delta);
         drop_item
     }

@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA_BLOCKS = ROOT / "data" / "blocks.json"
 TEX_DIR = ROOT / "assets" / "textures" / "blocks"
 SPRITE_DIR = ROOT / "assets" / "sprites"
+ICON_DIR = ROOT / "assets" / "icons" / "items"
 MANIFEST_PATH = ROOT / "assets" / "manifest.json"
 
 PALETTE = {
@@ -259,9 +260,72 @@ def make_golem_sprite(out_path: Path) -> None:
     img.save(out_path)
 
 
+def make_item_icon(name: str, out_path: Path) -> None:
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    handle = (118, 76, 40, 255)
+    handle_hi = (154, 104, 58, 255)
+    wood_head = (176, 132, 82, 255)
+    wood_edge = (112, 78, 42, 255)
+    stone_head = (138, 142, 150, 255)
+    stone_edge = (84, 88, 96, 255)
+    head_c, edge_c = (stone_head, stone_edge) if name.startswith("stone_") else (wood_head, wood_edge)
+
+    def draw_stick_diag(start: int = 2, end: int = 12) -> None:
+        for i in range(start, end + 1):
+            x, y = i, 15 - i
+            draw.point((x, y), fill=handle)
+            if x + 1 < 16:
+                draw.point((x + 1, y), fill=handle_hi)
+
+    if name == "stick":
+        draw_stick_diag(3, 12)
+    elif name.endswith("_pickaxe"):
+        draw_stick_diag(2, 11)
+        for px, py in [
+            (6, 2), (7, 2), (8, 2), (9, 2), (10, 2), (11, 3),
+            (12, 4), (13, 5), (13, 6), (13, 7), (13, 8), (13, 9),
+        ]:
+            draw.point((px, py), fill=edge_c)
+        for px, py in [
+            (7, 3), (8, 3), (9, 3), (10, 3), (11, 4), (12, 5), (12, 6), (12, 7), (12, 8),
+        ]:
+            draw.point((px, py), fill=head_c)
+    elif name.endswith("_axe"):
+        draw_stick_diag(2, 12)
+        draw.rectangle([7, 2, 12, 7], fill=edge_c)
+        draw.rectangle([8, 3, 11, 6], fill=head_c)
+        draw.rectangle([11, 4, 13, 8], fill=head_c)
+    elif name.endswith("_shovel"):
+        draw_stick_diag(2, 9)
+        draw.rectangle([9, 2, 14, 7], fill=edge_c)
+        draw.rectangle([10, 3, 13, 6], fill=head_c)
+    elif name.endswith("_sword"):
+        draw_stick_diag(2, 5)
+        for px, py in [(4, 9), (5, 10), (6, 11), (7, 12)]:
+            draw.point((px, py), fill=edge_c)
+        for i in range(6, 14):
+            x, y = i, 15 - i
+            draw.point((x, y), fill=head_c)
+            if x - 1 >= 0:
+                draw.point((x - 1, y), fill=edge_c)
+            if y + 1 < 16:
+                draw.point((x, y + 1), fill=edge_c)
+    elif name == "coal":
+        draw.polygon([(4, 11), (3, 7), (6, 4), (11, 4), (13, 8), (10, 12)], fill=(32, 34, 40, 255))
+        draw.polygon([(6, 6), (10, 6), (11, 8), (8, 10), (5, 8)], fill=(58, 62, 72, 255))
+    elif name == "slime_gel":
+        draw.ellipse([3, 4, 12, 13], fill=(96, 206, 104, 235), outline=(48, 124, 56, 255))
+        draw.rectangle([5, 6, 7, 8], fill=(176, 244, 178, 255))
+    elif name == "goblin_fang":
+        draw.polygon([(4, 12), (7, 4), (12, 3), (9, 10)], fill=(238, 232, 212, 255), outline=(146, 132, 110, 255))
+    img.save(out_path)
+
+
 def main() -> None:
     TEX_DIR.mkdir(parents=True, exist_ok=True)
     SPRITE_DIR.mkdir(parents=True, exist_ok=True)
+    ICON_DIR.mkdir(parents=True, exist_ok=True)
 
     blocks = json.loads(DATA_BLOCKS.read_text(encoding="utf-8"))
     tex_names = sorted({
@@ -312,16 +376,39 @@ def main() -> None:
         if old_item.get("source") in preserved_sources and old_item.get("name") in sprite_by_name:
             sprite_by_name[old_item["name"]] = old_item
 
+    starter_icon_names = [
+        "stick",
+        "wood_pickaxe",
+        "wood_axe",
+        "wood_shovel",
+        "stone_pickaxe",
+        "stone_axe",
+        "stone_shovel",
+    ]
+    starter_icons = []
+    for iname in starter_icon_names:
+        make_item_icon(iname, ICON_DIR / f"{iname}.png")
+        starter_icons.append({
+            "name": iname,
+            "path": f"assets/icons/items/{iname}.png",
+            "size": [16, 16],
+            "source": "starter",
+        })
+    icon_by_name = {item["name"]: item for item in starter_icons}
+    for old_item in existing.get("icons", []):
+        if old_item.get("source") in preserved_sources:
+            icon_by_name[old_item["name"]] = old_item
+
     save_manifest(
         ROOT,
         {
             "textures": list(tex_by_name.values()),
             "sprites": list(sprite_by_name.values()),
-            "icons": existing.get("icons", []),
+            "icons": list(icon_by_name.values()),
             "audio": existing.get("audio", []),
         },
     )
-    print(f"Generated {len(textures)} block textures and {len(starter_sprites)} sprites.")
+    print(f"Generated {len(textures)} block textures, {len(starter_sprites)} sprites, and {len(starter_icons)} item icons.")
 
 
 if __name__ == "__main__":

@@ -279,6 +279,8 @@ fn world_meta_and_data_fixer_migrations() {
             pos: [0, 21, 0],
         }],
         camp_stockpile: vec![ItemStack::new(ResourceId::parse("oak_log").unwrap(), 5)],
+        dropped_items: vec![],
+        keep_inventory: false,
     };
     WorldMetaSave::write_atomic(&root, &meta).unwrap();
     let loaded = DataFixer::load_world_meta(&root).unwrap().unwrap();

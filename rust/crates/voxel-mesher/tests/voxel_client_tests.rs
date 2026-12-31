@@ -3,7 +3,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use voxel_core::{
-    generate_chunk, ChunkData, ChunkPos, DimChunkPos, DimensionId, LocalVoxelPos, CHUNK_SIZE,
+    generate_chunk, ChunkData, ChunkPos, DimChunkPos, DimensionId, LocalVoxelPos,
+    PlayerKinematicsInput, CHUNK_SIZE, MC_DEFAULT_SLIPPERINESS, MC_WALK_SPEED,
 };
 use voxel_core::{LocalTransport, ServerPacket, ServerTransport};
 use voxel_mesher::{build_chunk_mesh, ChunkNeighborhood, ClientWorld};
@@ -557,4 +558,89 @@ fn sweep_player_aabb_ex_prevents_sneak_ledge_fall_and_clamps_landing() {
     let next_foot = [fall.min[0] + 0.35, fall.min[1], fall.min[2] + 0.35];
     let drop = cw.sweep_player_aabb_ex(next_foot, 0.7, 1.75, [0.0, -0.1, 0.0], false);
     assert!(!drop.on_ground);
+}
+
+#[test]
+fn client_world_step_player_kinematics_matches_mc_jump_and_slipperiness() {
+    let reg = Arc::new(load_registry());
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut cw = ClientWorld::new(Arc::clone(&reg), Box::new(client_tx));
+
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let stone = reg.block_id("stone").unwrap();
+    for x in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
+            chunk.set(x, 0, z, stone);
+        }
+    }
+    server_tx.send(ServerPacket::ChunkLoaded {
+        pos: dpos,
+        chunk: Arc::new(chunk),
+    });
+    cw.poll();
+
+    let dt = 1.0f32 / 60.0;
+    let mut pos = [8.5f32, 1.0, 8.5];
+    let mut vel = [0.0f32; 3];
+    let mut on_ground = true;
+    let mut peak_y = pos[1];
+    for step in 0..70 {
+        let out = cw.step_player_kinematics(PlayerKinematicsInput {
+            foot_pos: pos,
+            velocity: vel,
+            wish_dir_xz: [0.0, 0.0],
+            width: 0.7,
+            height: 1.75,
+            dt,
+            base_speed: MC_WALK_SPEED,
+            on_ground,
+            is_sprinting: false,
+            is_sneaking: false,
+            is_shallow_water: false,
+            jump_triggered: step == 0,
+            ground_slipperiness: MC_DEFAULT_SLIPPERINESS,
+        });
+        pos = out.foot_pos;
+        vel = out.velocity;
+        on_ground = out.on_ground;
+        peak_y = peak_y.max(pos[1]);
+        if step > 2 && on_ground {
+            break;
+        }
+    }
+    assert!(
+        (1.22..=1.28).contains(&(peak_y - 1.0)),
+        "ClientWorld jump peak expected ~1.252 m, got {}",
+        peak_y - 1.0
+    );
+    assert!(on_ground && (pos[1] - 1.0).abs() < 1e-4);
+
+    // Friction deceleration on stone brings moving velocity down rapidly.
+    let mut v = [MC_WALK_SPEED, 0.0, 0.0];
+    let mut p = [5.5f32, 1.0, 8.5];
+    for _ in 0..18 {
+        let out = cw.step_player_kinematics(PlayerKinematicsInput {
+            foot_pos: p,
+            velocity: v,
+            wish_dir_xz: [0.0, 0.0],
+            width: 0.7,
+            height: 1.75,
+            dt,
+            base_speed: MC_WALK_SPEED,
+            on_ground: true,
+            is_sprinting: false,
+            is_sneaking: false,
+            is_shallow_water: false,
+            jump_triggered: false,
+            ground_slipperiness: MC_DEFAULT_SLIPPERINESS,
+        });
+        p = out.foot_pos;
+        v = out.velocity;
+    }
+    assert!(
+        v[0] < 0.2,
+        "stone slipperiness should decelerate player cleanly, remaining vx={}",
+        v[0]
+    );
 }

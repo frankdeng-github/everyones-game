@@ -13,7 +13,19 @@ pub enum ItemKind {
     #[default]
     Material,
     Weapon,
+    Tool,
     Consumable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    #[default]
+    None,
+    Pickaxe,
+    Axe,
+    Shovel,
+    Sword,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default, JsonSchema)]
@@ -200,6 +212,10 @@ pub enum BlockComponent {
     },
 }
 
+fn default_slipperiness() -> f32 {
+    0.6
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BlockDef {
@@ -218,6 +234,18 @@ pub struct BlockDef {
     pub textures: BlockTextures,
     #[serde(default)]
     pub drop_item: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_tool: Option<ToolKind>,
+    #[serde(default)]
+    pub requires_tool: bool,
+    #[serde(default)]
+    pub min_harvest_tier: u8,
+    #[serde(default = "default_slipperiness")]
+    pub slipperiness: f32,
+    #[serde(default)]
+    pub replaceable: bool,
+    #[serde(default)]
+    pub gravity_fall: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound_group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -283,6 +311,14 @@ impl BlockDef {
     }
 }
 
+fn default_mining_speed() -> f32 {
+    1.0
+}
+
+fn default_attack_speed() -> f32 {
+    4.0
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ItemDef {
@@ -294,8 +330,22 @@ pub struct ItemDef {
     pub kind: Option<ItemKind>,
     #[serde(default)]
     pub attack_damage: f32,
+    #[serde(default = "default_attack_speed")]
+    pub attack_speed: f32,
     #[serde(default)]
     pub heal_amount: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_type: Option<ToolKind>,
+    #[serde(default = "default_mining_speed")]
+    pub mining_speed: f32,
+    #[serde(default)]
+    pub harvest_tier: u8,
+    #[serde(default)]
+    pub max_durability: u16,
+    #[serde(default)]
+    pub food_hunger: u8,
+    #[serde(default)]
+    pub food_saturation: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sounds: Option<ItemSoundOverrides>,
 }
@@ -306,8 +356,20 @@ impl ItemDef {
             k
         } else if self.place_block.is_some() {
             ItemKind::Block
+        } else if self.tool_type.is_some_and(|t| t != ToolKind::None) {
+            ItemKind::Tool
         } else {
             ItemKind::Material
+        }
+    }
+
+    pub fn resolved_tool_kind(&self) -> ToolKind {
+        if let Some(t) = self.tool_type {
+            t
+        } else if matches!(self.kind, Some(ItemKind::Weapon)) {
+            ToolKind::Sword
+        } else {
+            ToolKind::None
         }
     }
 }

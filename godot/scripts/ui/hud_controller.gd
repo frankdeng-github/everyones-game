@@ -22,6 +22,8 @@ var _hotbar_container: HBoxContainer
 var _hotbar_slots: Array[PanelContainer] = []
 var _hotbar_icons: Array[TextureRect] = []
 var _hotbar_counts: Array[Label] = []
+var _hotbar_dur_bgs: Array[ColorRect] = []
+var _hotbar_dur_fills: Array[ColorRect] = []
 var _crosshair: ColorRect
 var _underwater_overlay: ColorRect
 var _is_underwater: bool = false
@@ -339,9 +341,26 @@ func _build_ui() -> void:
 		count_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		overlay.add_child(count_lbl)
 
+		var dur_bg := ColorRect.new()
+		dur_bg.position = Vector2(6, 41)
+		dur_bg.size = Vector2(36, 4)
+		dur_bg.color = Color(0.08, 0.08, 0.08, 0.85)
+		dur_bg.visible = false
+		dur_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		overlay.add_child(dur_bg)
+
+		var dur_fill := ColorRect.new()
+		dur_fill.position = Vector2(0, 0)
+		dur_fill.size = Vector2(36, 4)
+		dur_fill.color = Color(0.28, 0.85, 0.32, 1.0)
+		dur_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		dur_bg.add_child(dur_fill)
+
 		_hotbar_slots.append(slot)
 		_hotbar_icons.append(icon)
 		_hotbar_counts.append(count_lbl)
+		_hotbar_dur_bgs.append(dur_bg)
+		_hotbar_dur_fills.append(dur_fill)
 
 	# Toast notification
 	_toast_panel = PanelContainer.new()
@@ -861,26 +880,47 @@ func _refresh_hotbar() -> void:
 		if typeof(entry) == TYPE_DICTIONARY:
 			inv_map[str(entry.get("item_key", ""))] = int(entry.get("count", 0))
 
+	var hotbar_snaps: Array = _snapshot_data.get("hotbar", []) if typeof(_snapshot_data.get("hotbar", null)) == TYPE_ARRAY else []
+
 	for i in range(mini(9, _hotbar_slots.size())):
 		var is_selected := (i == selected)
 		var style := _slot_style_selected if is_selected else (_slot_style_hover if i == _hovered_hotbar_slot else _slot_style_normal)
 		_hotbar_slots[i].add_theme_stylebox_override("panel", style)
 
+		var dur_bg := _hotbar_dur_bgs[i] if i < _hotbar_dur_bgs.size() else null
+		var dur_fill := _hotbar_dur_fills[i] if i < _hotbar_dur_fills.size() else null
+		var hb_entry: Dictionary = hotbar_snaps[i] if i < hotbar_snaps.size() and typeof(hotbar_snaps[i]) == TYPE_DICTIONARY else {}
+
 		if i < items.size():
 			var item_id: String = str(items[i])
 			_hotbar_icons[i].texture = UiCatalog.get_item_texture(item_id)
-			var cnt := int(inv_map.get(item_id, 0))
-			_hotbar_counts[i].text = str(cnt) if cnt > 0 else ""
+			var slot_cnt := int(hb_entry.get("count", inv_map.get(item_id, 0)))
+			_hotbar_counts[i].text = str(slot_cnt) if slot_cnt > 1 else ""
+			var cur_dur := int(hb_entry.get("durability", -1))
+			var max_dur := int(hb_entry.get("max_durability", 0))
+			if dur_bg != null and dur_fill != null:
+				if max_dur > 0 and cur_dur >= 0 and cur_dur < max_dur:
+					var ratio := clampf(float(cur_dur) / float(max_dur), 0.0, 1.0)
+					dur_bg.visible = true
+					dur_fill.size.x = maxf(2.0, 36.0 * ratio)
+					dur_fill.color = Color(0.28, 0.85, 0.32) if ratio > 0.5 else (Color(0.95, 0.78, 0.22) if ratio > 0.2 else Color(0.92, 0.26, 0.22))
+				else:
+					dur_bg.visible = false
 			if is_selected:
 				var display := UiCatalog.display_name(item_id)
 				var dmg := UiCatalog.get_attack_damage(item_id)
-				if UiCatalog.get_item_kind(item_id) == "weapon" and dmg > 0.0:
+				var ikind := UiCatalog.get_item_kind(item_id)
+				if (ikind == "weapon" or ikind == "tool") and max_dur > 0 and cur_dur >= 0:
+					_held_item_label.text = "%s · 耐久 %d/%d" % [display, cur_dur, max_dur]
+				elif ikind == "weapon" and dmg > 0.0:
 					_held_item_label.text = "%s · 攻击 %d" % [display, int(round(dmg))]
 				else:
 					_held_item_label.text = display
 		else:
 			_hotbar_icons[i].texture = null
 			_hotbar_counts[i].text = ""
+			if dur_bg != null:
+				dur_bg.visible = false
 
 func _populate_workbench() -> void:
 	for c in _recipe_list.get_children():

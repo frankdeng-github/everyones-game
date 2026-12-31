@@ -2,9 +2,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use voxel_core::{
-    aabb_intersects_voxel, depenetrate_aabb, raycast_voxel, sweep_aabb_ex,
-    world_to_chunk_and_local, Aabb, ChunkData, ChunkPos, DimChunkPos, DimensionId, RaycastHit,
-    SweepResult, WorldVoxelPos,
+    aabb_intersects_voxel, depenetrate_aabb, raycast_voxel, step_player_kinematics, sweep_aabb_ex,
+    world_to_chunk_and_local, Aabb, ChunkData, ChunkPos, DimChunkPos, DimensionId,
+    PlayerKinematicsInput, PlayerKinematicsOutput, RaycastHit, SweepResult, WorldVoxelPos,
+    MC_DEFAULT_SLIPPERINESS,
 };
 use voxel_core::{ClientPacket, ClientTransport, ServerPacket, SimCommand, WorldSnapshot};
 use voxel_schema::GameDataRegistry;
@@ -120,6 +121,59 @@ impl ClientWorld {
         res.delta_applied[1] += start.min[1] - aabb.min[1];
         res.delta_applied[2] += start.min[2] - aabb.min[2];
         res
+    }
+
+    pub fn step_player_kinematics(
+        &self,
+        mut input: PlayerKinematicsInput,
+    ) -> PlayerKinematicsOutput {
+        let foot_voxel = WorldVoxelPos::new(
+            input.foot_pos[0].floor() as i32,
+            input.foot_pos[1].floor() as i32,
+            input.foot_pos[2].floor() as i32,
+        );
+        let (foot_chunk, _) = world_to_chunk_and_local(foot_voxel);
+        let foot_dpos = DimChunkPos::new(self.active_dimension.clone(), foot_chunk);
+        if !self.chunks.contains_key(&foot_dpos) {
+            return PlayerKinematicsOutput {
+                foot_pos: input.foot_pos,
+                velocity: [0.0, 0.0, 0.0],
+                on_ground: true,
+                collided_x: false,
+                collided_y: true,
+                collided_z: false,
+                stepped_up: false,
+            };
+        }
+
+        // Sample slipperiness of the block beneath the player's feet.
+        let below_voxel = WorldVoxelPos::new(
+            input.foot_pos[0].floor() as i32,
+            (input.foot_pos[1] - 0.1).floor() as i32,
+            input.foot_pos[2].floor() as i32,
+        );
+        let (bcpos, blocal) = world_to_chunk_and_local(below_voxel);
+        let bdpos = DimChunkPos::new(self.active_dimension.clone(), bcpos);
+        if let Some(chunk) = self.chunks.get(&bdpos) {
+            let id = chunk.get(blocal.x as usize, blocal.y as usize, blocal.z as usize);
+            if let Some(bdef) = self.registry.block(id) {
+                if bdef.solid {
+                    input.ground_slipperiness = bdef.slipperiness;
+                } else {
+                    input.ground_slipperiness = MC_DEFAULT_SLIPPERINESS;
+                }
+            }
+        }
+
+        step_player_kinematics(input, |wx, wy, wz| {
+            let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(wx, wy, wz));
+            let dpos = DimChunkPos::new(self.active_dimension.clone(), cpos);
+            let Some(chunk) = self.chunks.get(&dpos) else {
+                return false;
+            };
+            let id = chunk.get(local.x as usize, local.y as usize, local.z as usize);
+            self.registry.block(id).is_some_and(|b| b.solid)
+        })
     }
 
     pub fn can_place_item_at(

@@ -35,7 +35,13 @@ fn dig_place_block_delta_and_inventory() {
     let mut srv = IntegratedServer::new(42, Arc::clone(&reg), Box::new(server_tx));
 
     let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
-    chunk.set(2, 5, 2, reg.block_id("stone").unwrap());
+    let stone_id = reg.block_id("stone").unwrap();
+    for x in 0..6 {
+        for z in 0..6 {
+            chunk.set(x, 4, z, stone_id);
+        }
+    }
+    chunk.set(2, 5, 2, stone_id);
     srv.insert_chunk_for_test(
         DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0)),
         chunk,
@@ -57,7 +63,29 @@ fn dig_place_block_delta_and_inventory() {
     }
     assert!(got_delta);
 
+    // Block breaks spawn a physical dropped item entity instead of teleporting into inventory.
+    let snap_drop = srv.snapshot();
+    assert!(
+        snap_drop
+            .dropped_items
+            .iter()
+            .any(|d| d.item_key == "cobblestone" && d.count == 1),
+        "expected cobblestone dropped item after BreakBlock, got {:?}",
+        snap_drop.dropped_items
+    );
+
+    // Walk over the dropped item and wait past the 10-tick pickup delay for magnetic pickup.
+    client_tx.send(ClientPacket::Command(SimCommand::SetPlayerPos {
+        x: 2.5,
+        y: 5.0,
+        z: 2.5,
+    }));
+    for _ in 0..16 {
+        srv.tick(0.05);
+    }
+
     let snap = srv.snapshot();
+    assert!(snap.dropped_items.is_empty());
     let cobble = snap
         .inventory
         .iter()
@@ -161,6 +189,7 @@ fn async_egr_region_and_world_meta_round_trip() {
             dir.clone(),
             Box::new(server_tx),
         );
+        assert!(srv.execute_command_direct("/setblock 3 7 4 air").ok);
         client_tx.send(ClientPacket::Command(SimCommand::PlaceBlock {
             x: 3,
             y: 7,
@@ -418,6 +447,19 @@ fn stone_sword_bonus_and_stone_golem_guaranteed_drop() {
     assert!(killed, "stone_golem should be killed");
     assert!(saw_loot_event, "stone_golem should emit loot_drop event");
 
+    // Walk over the physical mob drops and wait for the 10-tick pickup delay + magnetic pull.
+    let drop_snap = srv.snapshot();
+    if let Some(first_drop) = drop_snap.dropped_items.first() {
+        client_tx.send(ClientPacket::Command(SimCommand::SetPlayerPos {
+            x: first_drop.x,
+            y: first_drop.y,
+            z: first_drop.z,
+        }));
+    }
+    for _ in 0..20 {
+        srv.tick(0.05);
+    }
+
     let golem_def = reg.entity_by_id("stone_golem").expect("stone_golem def");
     let final_snap = srv.snapshot();
     for drop in golem_def.drops.iter().filter(|d| d.chance >= 1.0) {
@@ -434,6 +476,10 @@ fn hostile_attack_respawns_player_keeping_inventory() {
     let reg = load_registry();
     let (client_tx, server_tx) = LocalTransport::pair();
     let mut srv = IntegratedServer::new(42, reg, Box::new(server_tx));
+    assert!(
+        srv.execute_command_direct("/gamerule keepInventory true")
+            .ok
+    );
     client_tx.send(ClientPacket::Command(SimCommand::RunCommand {
         line: "/give stone_sword 1".to_string(),
     }));
@@ -736,4 +782,299 @@ fn place_block_rejects_player_and_entity_overlap_until_jump_clears_voxel() {
         .unwrap()
         .count;
     assert_eq!(planks_after_entity_reject, planks_after_ok);
+}
+
+#[test]
+fn hold_to_mine_tool_tiers_durability_penalties_and_cooldown() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, Arc::clone(&reg), Box::new(server_tx));
+
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let stone_id = reg.block_id("stone").unwrap();
+    let dirt_id = reg.block_id("dirt").unwrap();
+    for x in 0..8 {
+        for z in 0..8 {
+            chunk.set(x, 4, z, stone_id);
+        }
+    }
+    chunk.set(3, 5, 3, stone_id);
+    chunk.set(4, 5, 3, stone_id);
+    chunk.set(5, 5, 3, dirt_id);
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    srv.insert_chunk_for_test(dpos.clone(), chunk);
+    srv.tick(0.05);
+
+    // 1. Mining stone with bare hand (slot 8 empty): takes ~150 ticks and yields ZERO drop.
+    client_tx.send(ClientPacket::Command(SimCommand::SelectHotbar { slot: 8 }));
+    client_tx.send(ClientPacket::Command(SimCommand::StartMining {
+        x: 3,
+        y: 5,
+        z: 3,
+        on_ground: true,
+        eyes_underwater: false,
+    }));
+    for _ in 0..25 {
+        srv.tick(0.05);
+    }
+    assert_eq!(
+        srv.get_chunk(&dpos).unwrap().get(3, 5, 3),
+        stone_id,
+        "stone should NOT break in 25 ticks by bare hand"
+    );
+    let mid_mining = srv.snapshot().mining.expect("mining should be active");
+    assert!(mid_mining.progress > 0.1 && mid_mining.progress < 0.3);
+
+    for _ in 0..140 {
+        srv.tick(0.05);
+        if srv.get_chunk(&dpos).unwrap().get(3, 5, 3) == 0 {
+            break;
+        }
+    }
+    assert_eq!(srv.get_chunk(&dpos).unwrap().get(3, 5, 3), 0);
+    assert!(
+        srv.snapshot().dropped_items.is_empty(),
+        "mining stone without a pickaxe must NOT drop cobblestone"
+    );
+
+    // 2. Equip wood_pickaxe: stone breaks in ~23 ticks, drops cobblestone, wears 1 durability, and triggers 5-tick cooldown.
+    assert!(srv.execute_command_direct("/give wood_pickaxe 1").ok);
+    let pick_slot = srv
+        .snapshot()
+        .hotbar
+        .iter()
+        .position(|h| h.item_key.as_deref() == Some("wood_pickaxe"))
+        .expect("wood_pickaxe in hotbar");
+    client_tx.send(ClientPacket::Command(SimCommand::SelectHotbar {
+        slot: pick_slot,
+    }));
+    client_tx.send(ClientPacket::Command(SimCommand::StartMining {
+        x: 4,
+        y: 5,
+        z: 3,
+        on_ground: true,
+        eyes_underwater: false,
+    }));
+    let mut ticks_taken = 0u32;
+    for _ in 0..40 {
+        srv.tick(0.05);
+        ticks_taken += 1;
+        if srv.get_chunk(&dpos).unwrap().get(4, 5, 3) == 0 {
+            break;
+        }
+    }
+    assert_eq!(srv.get_chunk(&dpos).unwrap().get(4, 5, 3), 0);
+    assert!(
+        (20..=30).contains(&ticks_taken),
+        "wood_pickaxe stone break expected ~23 ticks (+cooldown), took {ticks_taken}"
+    );
+    let after_pick = srv.snapshot();
+    assert!(
+        after_pick
+            .dropped_items
+            .iter()
+            .any(|d| d.item_key == "cobblestone"),
+        "wood_pickaxe should drop cobblestone from stone"
+    );
+    let pick_snap = &after_pick.hotbar[pick_slot];
+    assert_eq!(pick_snap.durability, Some(58));
+    assert_eq!(pick_snap.max_durability, Some(59));
+
+    // 3. Airborne + underwater penalty slows dirt mining dramatically (0.2 * 0.2 = 0.04x).
+    client_tx.send(ClientPacket::Command(SimCommand::StartMining {
+        x: 5,
+        y: 5,
+        z: 3,
+        on_ground: false,
+        eyes_underwater: true,
+    }));
+    for _ in 0..5 {
+        srv.tick(0.05);
+    }
+    // Still inside 5-tick cooldown immediately after breaking (4,5,3), so progress stays 0 during cooldown.
+    assert!(srv.snapshot().mining.is_none());
+    for _ in 0..10 {
+        srv.tick(0.05);
+    }
+    let slow_prog = srv.snapshot().mining.map(|m| m.progress).unwrap_or(0.0);
+    assert!(
+        slow_prog > 0.0 && slow_prog < 0.1,
+        "airborne+underwater mining should progress slowly, got {slow_prog}"
+    );
+}
+
+#[test]
+fn dropped_item_toss_merge_replace_and_death_drop_gamerule() {
+    let dir = temp_dir("dropped_items_roundtrip");
+    let reg = load_registry();
+
+    // 1. Q tosses 1 item with 40-tick pickup delay, nearby toss merges, and save persists dropped items + keepInventory.
+    {
+        let (client_tx, server_tx) = LocalTransport::pair();
+        let mut srv = IntegratedServer::new_with_storage(
+            42,
+            Arc::clone(&reg),
+            dir.clone(),
+            Box::new(server_tx),
+        );
+        let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+        let stone_id = reg.block_id("stone").unwrap();
+        let water_id = reg.block_id("water").unwrap();
+        for x in 0..16 {
+            for z in 0..16 {
+                chunk.set(x, 4, z, stone_id);
+            }
+        }
+        chunk.set(6, 5, 6, water_id);
+        chunk.set(7, 5, 6, stone_id);
+        let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+        srv.insert_chunk_for_test(dpos.clone(), chunk);
+        client_tx.send(ClientPacket::Command(SimCommand::SetPlayerPos {
+            x: 2.5,
+            y: 5.0,
+            z: 2.5,
+        }));
+        srv.tick(0.05);
+
+        // Replaceable check: placing planks into water succeeds; placing into existing stone is rejected.
+        let planks_before = srv
+            .snapshot()
+            .inventory
+            .iter()
+            .find(|s| s.item_key == "planks")
+            .unwrap()
+            .count;
+        client_tx.send(ClientPacket::Command(SimCommand::PlaceBlock {
+            x: 6,
+            y: 5,
+            z: 6,
+            item_key: "planks".to_string(),
+        }));
+        client_tx.send(ClientPacket::Command(SimCommand::PlaceBlock {
+            x: 7,
+            y: 5,
+            z: 6,
+            item_key: "planks".to_string(),
+        }));
+        srv.tick(0.05);
+        assert_eq!(
+            srv.get_chunk(&dpos).unwrap().get(6, 5, 6),
+            reg.block_id("planks").unwrap()
+        );
+        assert_eq!(srv.get_chunk(&dpos).unwrap().get(7, 5, 6), stone_id);
+        let planks_after = srv
+            .snapshot()
+            .inventory
+            .iter()
+            .find(|s| s.item_key == "planks")
+            .unwrap()
+            .count;
+        assert_eq!(planks_after, planks_before - 1);
+
+        // Toss two single cobblestone items in the same direction -> merge into 1 stack of count 2.
+        let cobble_slot = srv
+            .snapshot()
+            .hotbar
+            .iter()
+            .position(|h| h.item_key.as_deref() == Some("cobblestone"))
+            .expect("cobblestone in hotbar");
+        client_tx.send(ClientPacket::Command(SimCommand::DropItem {
+            slot: cobble_slot,
+            whole_stack: false,
+            dir: Some([1.0, 0.1, 0.0]),
+        }));
+        client_tx.send(ClientPacket::Command(SimCommand::DropItem {
+            slot: cobble_slot,
+            whole_stack: false,
+            dir: Some([1.0, 0.1, 0.0]),
+        }));
+        for _ in 0..15 {
+            srv.tick(0.05);
+        }
+        let merged_snap = srv.snapshot();
+        let cobble_drops: Vec<_> = merged_snap
+            .dropped_items
+            .iter()
+            .filter(|d| d.item_key == "cobblestone")
+            .collect();
+        assert_eq!(
+            cobble_drops.len(),
+            1,
+            "nearby tossed cobblestone drops should merge: {cobble_drops:?}"
+        );
+        assert_eq!(cobble_drops[0].count, 2);
+
+        // Toggle gamerule and save.
+        assert!(!merged_snap.keep_inventory);
+        assert!(
+            srv.execute_command_direct("/gamerule keepInventory true")
+                .ok
+        );
+        assert!(srv.snapshot().keep_inventory);
+        assert!(srv.execute_command_direct("/save").ok);
+        std::thread::sleep(Duration::from_millis(80));
+    }
+
+    // Reload and verify dropped_items and keep_inventory survived persistence.
+    {
+        let (_client_tx2, server_tx2) = LocalTransport::pair();
+        let srv2 = IntegratedServer::new_with_storage(
+            42,
+            Arc::clone(&reg),
+            dir.clone(),
+            Box::new(server_tx2),
+        );
+        let snap2 = srv2.snapshot();
+        assert!(snap2.keep_inventory);
+        assert!(
+            snap2
+                .dropped_items
+                .iter()
+                .any(|d| d.item_key == "cobblestone" && d.count == 2),
+            "persisted dropped items should reload from world_meta.json"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 2. Default keepInventory=false drops inventory onto ground upon death.
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, reg, Box::new(server_tx));
+    assert!(!srv.snapshot().keep_inventory);
+    srv.player_hp = 1.0;
+    for _ in 0..20 {
+        srv.tick(0.05);
+        if srv.loaded_chunk_count() > 0 {
+            break;
+        }
+    }
+    let px = srv.player_pos[0];
+    let py = srv.player_pos[1];
+    let pz = srv.player_pos[2];
+    client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+        entity_key: "stone_golem".to_string(),
+        x: px + 0.4,
+        y: py,
+        z: pz,
+    }));
+    let mut died = false;
+    for _ in 0..40 {
+        srv.tick(0.05);
+        let s = srv.snapshot();
+        if s.recent_combat_events
+            .iter()
+            .any(|e| e.kind == "player_respawned")
+        {
+            died = true;
+            assert!(
+                s.inventory.is_empty(),
+                "default keepInventory=false should empty inventory on death"
+            );
+            assert!(
+                !s.dropped_items.is_empty(),
+                "default keepInventory=false should spawn physical death drops"
+            );
+            break;
+        }
+    }
+    assert!(died, "player should die and drop inventory");
 }

@@ -8,7 +8,10 @@ use voxel_core::editor::{
     export_region_to_structure, plan_brush_box, plan_brush_replace, plan_brush_sphere, EditBatch,
     EditHistory,
 };
-use voxel_core::{IntegratedServer, LocalTransport, SimCommand, WorldVoxelPos};
+use voxel_core::{
+    IntegratedServer, LocalTransport, PlayerKinematicsInput, SimCommand, WorldVoxelPos,
+    MC_DEFAULT_SLIPPERINESS,
+};
 use voxel_mesher::ClientWorld;
 use voxel_schema::{
     BlockComponent, ContainerLayoutDef, GameDataRegistry, ItemStack, TriggerGraphDef,
@@ -731,6 +734,64 @@ impl WorldBridgeCore {
         dict
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step_player_kinematics(
+        &self,
+        foot_pos: Vector3,
+        velocity: Vector3,
+        wish_dir: Vector3,
+        width: f32,
+        height: f32,
+        dt: f32,
+        base_speed: f32,
+        on_ground: bool,
+        is_sprinting: bool,
+        is_sneaking: bool,
+        is_shallow_water: bool,
+        jump_triggered: bool,
+    ) -> VarDictionary {
+        let mut dict = VarDictionary::new();
+        if let Some(cli) = self.client.as_ref() {
+            let res = cli.step_player_kinematics(PlayerKinematicsInput {
+                foot_pos: [foot_pos.x, foot_pos.y, foot_pos.z],
+                velocity: [velocity.x, velocity.y, velocity.z],
+                wish_dir_xz: [wish_dir.x, wish_dir.z],
+                width,
+                height,
+                dt,
+                base_speed,
+                on_ground,
+                is_sprinting,
+                is_sneaking,
+                is_shallow_water,
+                jump_triggered,
+                ground_slipperiness: MC_DEFAULT_SLIPPERINESS,
+            });
+            let _ = dict.insert(
+                "pos",
+                Vector3::new(res.foot_pos[0], res.foot_pos[1], res.foot_pos[2]),
+            );
+            let _ = dict.insert(
+                "vel",
+                Vector3::new(res.velocity[0], res.velocity[1], res.velocity[2]),
+            );
+            let _ = dict.insert("on_ground", res.on_ground);
+            let _ = dict.insert("collided_x", res.collided_x);
+            let _ = dict.insert("collided_y", res.collided_y);
+            let _ = dict.insert("collided_z", res.collided_z);
+            let _ = dict.insert("stepped_up", res.stepped_up);
+        } else {
+            let _ = dict.insert("pos", foot_pos);
+            let _ = dict.insert("vel", velocity);
+            let _ = dict.insert("on_ground", on_ground);
+            let _ = dict.insert("collided_x", false);
+            let _ = dict.insert("collided_y", false);
+            let _ = dict.insert("collided_z", false);
+            let _ = dict.insert("stepped_up", false);
+        }
+        dict
+    }
+
     pub(crate) fn can_place_item_at(
         &self,
         foot_pos: Vector3,
@@ -1312,6 +1373,39 @@ macro_rules! define_world_bridge_class {
             ) -> VarDictionary {
                 self.core
                     .move_player_aabb(foot_pos, width, height, delta, prevent_ledge_fall)
+            }
+
+            #[func]
+            #[allow(clippy::too_many_arguments)]
+            pub fn step_player_kinematics(
+                &self,
+                foot_pos: Vector3,
+                velocity: Vector3,
+                wish_dir: Vector3,
+                width: f32,
+                height: f32,
+                dt: f32,
+                base_speed: f32,
+                on_ground: bool,
+                is_sprinting: bool,
+                is_sneaking: bool,
+                is_shallow_water: bool,
+                jump_triggered: bool,
+            ) -> VarDictionary {
+                self.core.step_player_kinematics(
+                    foot_pos,
+                    velocity,
+                    wish_dir,
+                    width,
+                    height,
+                    dt,
+                    base_speed,
+                    on_ground,
+                    is_sprinting,
+                    is_sneaking,
+                    is_shallow_water,
+                    jump_triggered,
+                )
             }
 
             #[func]

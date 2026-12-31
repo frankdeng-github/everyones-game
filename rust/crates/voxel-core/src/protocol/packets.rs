@@ -21,6 +21,32 @@ pub enum SimCommand {
         y: i32,
         z: i32,
     },
+    StartMining {
+        x: i32,
+        y: i32,
+        z: i32,
+        #[serde(default = "default_true")]
+        on_ground: bool,
+        #[serde(default)]
+        eyes_underwater: bool,
+    },
+    UpdateMining {
+        x: i32,
+        y: i32,
+        z: i32,
+        #[serde(default = "default_true")]
+        on_ground: bool,
+        #[serde(default)]
+        eyes_underwater: bool,
+    },
+    StopMining,
+    DropItem {
+        slot: usize,
+        #[serde(default)]
+        whole_stack: bool,
+        #[serde(default)]
+        dir: Option<[f32; 3]>,
+    },
     PlaceBlock {
         x: i32,
         y: i32,
@@ -86,6 +112,41 @@ pub struct HotbarSlotSnapshot {
     pub slot: usize,
     pub item_key: Option<String>,
     pub count: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub durability: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_durability: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MiningSnapshot {
+    pub active: bool,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub progress: f32,
+    pub stage: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DroppedItemSnapshot {
+    pub id: u32,
+    pub item_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place_block: Option<String>,
+    pub count: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub age_ticks: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BlockBreakEvent {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub block_key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -201,7 +262,21 @@ pub struct WorldSnapshot {
     pub active_dialogue: Option<DialogueSnapshot>,
     pub beacons: Vec<BeaconPosSnapshot>,
     pub camp_stockpile: Vec<InventorySlot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mining: Option<MiningSnapshot>,
+    #[serde(default)]
+    pub dropped_items: Vec<DroppedItemSnapshot>,
+    #[serde(default)]
+    pub recent_break_events: Vec<BlockBreakEvent>,
+    #[serde(default)]
+    pub recent_pickup_count: u16,
+    #[serde(default)]
+    pub keep_inventory: bool,
     pub perf: PerfStatsSnapshot,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone)]

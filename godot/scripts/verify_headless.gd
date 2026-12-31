@@ -570,8 +570,27 @@ func _init() -> void:
 
 	var snap_after_kill = JSON.parse_string(world_node.get_snapshot_json())
 	var cobble_after := _count_item(snap_after_kill, "cobblestone")
+	var drops_after_kill: Array = snap_after_kill.get("dropped_items", [])
 	if cobble_after <= cobble_before:
-		printerr("[HEADLESS_VERIFY] FAIL: expected cobblestone > %d after stone_golem kill, got %d" % [cobble_before, cobble_after])
+		if drops_after_kill.is_empty() or wc.get_dropped_item_count() < 1:
+			printerr("[HEADLESS_VERIFY] FAIL: expected stone_golem kill to spawn dropped items, got drops=%d visuals=%d" % [drops_after_kill.size(), wc.get_dropped_item_count()])
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var drop_target := Vector3(golem_pos.x, golem_pos.y, golem_pos.z)
+		for d in drops_after_kill:
+			if typeof(d) == TYPE_DICTIONARY and str(d.get("item_key", "")) == "cobblestone":
+				drop_target = Vector3(float(d.get("x", golem_pos.x)), float(d.get("y", golem_pos.y)), float(d.get("z", golem_pos.z)))
+				break
+		player.teleport_to(drop_target)
+		world_node.send_command_json(JSON.stringify({"type": "set_player_pos", "x": drop_target.x, "y": drop_target.y, "z": drop_target.z}))
+		for step_i in range(20):
+			world_node.step(0.05)
+			await process_frame
+		snap_after_kill = JSON.parse_string(world_node.get_snapshot_json())
+		cobble_after = _count_item(snap_after_kill, "cobblestone")
+	if cobble_after <= cobble_before:
+		printerr("[HEADLESS_VERIFY] FAIL: expected cobblestone > %d after picking up stone_golem drop, got %d" % [cobble_before, cobble_after])
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
@@ -650,12 +669,21 @@ func _init() -> void:
 	player.global_position = Vector3(512.0, 24.0, 512.0)
 	world_node.execute_command("/tp 512 24 512")
 	for i in range(25):
+		if i < 6:
+			world_node.step(0.05)
 		await process_frame
 
 	var srv_chunks: int = world_node.get_server_loaded_chunk_count()
 	var cli_chunks: int = world_node.get_chunk_count()
 	if srv_chunks > 300 or cli_chunks > 300:
-		printerr("[HEADLESS_VERIFY] FAIL: chunk unload did not converge srv=%d cli=%d" % [srv_chunks, cli_chunks])
+		var dbg_snap = JSON.parse_string(world_node.get_snapshot_json())
+		printerr("[HEADLESS_VERIFY] FAIL: chunk unload did not converge srv=%d cli=%d ppos=%s tickets=%s beacons=%s" % [
+			srv_chunks,
+			cli_chunks,
+			str(dbg_snap.get("player_pos", [])),
+			str(dbg_snap.get("perf", {}).get("active_tickets", -1)),
+			str(dbg_snap.get("beacons", []).size()),
+		])
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
@@ -976,6 +1004,86 @@ func _init() -> void:
 			_cleanup_dir(save_dir)
 			quit(1)
 			return
+
+		# Phase 1 MC mechanics E2E: step_player_kinematics, start/stop mining cracks, Q-drop, /gamerule keepInventory
+		if not world_node2.has_method("step_player_kinematics"):
+			printerr("[HEADLESS_VERIFY] FAIL: world_node2 missing step_player_kinematics")
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var kpos := Vector3(8.5, float(by) + 1.0, 8.5)
+		var kvel := Vector3.ZERO
+		var kground := true
+		var kpeak := kpos.y
+		for kstep in range(70):
+			var kres: Dictionary = world_node2.step_player_kinematics(kpos, kvel, Vector3.ZERO, 0.7, 1.75, 1.0 / 60.0, 4.32, kground, false, false, false, kstep == 0)
+			kpos = kres.get("pos", kpos)
+			kvel = kres.get("vel", kvel)
+			kground = bool(kres.get("on_ground", false))
+			kpeak = maxf(kpeak, kpos.y)
+			if kstep > 2 and kground:
+				break
+		var kheight := kpeak - (float(by) + 1.0)
+		if kheight < 1.20 or kheight > 1.30:
+			printerr("[HEADLESS_VERIFY] FAIL: step_player_kinematics jump height expected ~1.25 m, got %f" % kheight)
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+
+		world_node2.send_command_json(JSON.stringify({"type": "start_mining", "x": bx, "y": by, "z": bz, "on_ground": true, "eyes_underwater": false}))
+		for _mstep in range(6):
+			world_node2.step(0.05)
+		var snap_mine = JSON.parse_string(world_node2.get_snapshot_json())
+		var mine_info = snap_mine.get("mining", null)
+		if typeof(mine_info) != TYPE_DICTIONARY or not bool(mine_info.get("active", false)) or float(mine_info.get("progress", 0.0)) <= 0.0:
+			printerr("[HEADLESS_VERIFY] FAIL: start_mining did not report active mining progress: %s" % str(mine_info))
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		world_node2.send_command_json(JSON.stringify({"type": "stop_mining"}))
+		world_node2.step(0.05)
+		var snap_mine_stop = JSON.parse_string(world_node2.get_snapshot_json())
+		if snap_mine_stop.get("mining", null) != null:
+			printerr("[HEADLESS_VERIFY] FAIL: stop_mining did not clear mining state: %s" % str(snap_mine_stop.get("mining")))
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+
+		var gr_on = JSON.parse_string(world_node2.execute_command("/gamerule keepInventory true"))
+		var snap_gr_on = JSON.parse_string(world_node2.get_snapshot_json())
+		var gr_off = JSON.parse_string(world_node2.execute_command("/gamerule keepInventory false"))
+		var snap_gr_off = JSON.parse_string(world_node2.get_snapshot_json())
+		if typeof(gr_on) != TYPE_DICTIONARY or not bool(gr_on.get("ok", false)) or not bool(snap_gr_on.get("keep_inventory", false)) or typeof(gr_off) != TYPE_DICTIONARY or not bool(gr_off.get("ok", false)) or bool(snap_gr_off.get("keep_inventory", true)):
+			printerr("[HEADLESS_VERIFY] FAIL: /gamerule keepInventory toggle mismatch on=%s off=%s" % [str(gr_on), str(gr_off)])
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+
+		var drops_before_q: int = snap_gr_off.get("dropped_items", []).size()
+		var planks_before_q := _count_item(snap_gr_off, "planks")
+		world_node2.send_command_json(JSON.stringify({"type": "drop_item", "slot": 0, "whole_stack": false, "dir": [1.0, 0.1, 0.0]}))
+		world_node2.step(0.05)
+		var snap_after_q = JSON.parse_string(world_node2.get_snapshot_json())
+		if snap_after_q.get("dropped_items", []).size() <= drops_before_q:
+			printerr("[HEADLESS_VERIFY] FAIL: drop_item did not spawn dropped item in snapshot")
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var planks_after_q := _count_item(snap_after_q, "planks")
+		if planks_after_q < planks_before_q:
+			world_node2.execute_command("/give planks %d" % (planks_before_q - planks_after_q))
 
 	# M2 reload_project_hot assertion
 	if world_node2.has_method("reload_project_hot"):

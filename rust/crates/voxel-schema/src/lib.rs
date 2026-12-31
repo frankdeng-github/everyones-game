@@ -35,9 +35,9 @@ pub use types::{
     EntityCategory, EntityDef, EntityFaction, EntitySoundOverrides, EntitySpawnRules,
     EntityVisualType, ItemDef, ItemKind, ItemSoundOverrides, LootDropDef, MapMarkerDef,
     MapMarkerKind, MapRegionOverride, MapRegionShape, RecipeDef, RecipeIngredient, SoundGroupDef,
-    StructureDef, WorkbenchState, WorldGenParams, WorldPresetDef,
+    StructureDef, ToolKind, WorkbenchState, WorldGenParams, WorldPresetDef,
 };
 pub use world_meta::{
-    BeaconSaveState, CompanionSaveState, EntitySaveState, PlayerSaveState, WorldMetaSave,
-    WORLD_META_FILE,
+    BeaconSaveState, CompanionSaveState, DroppedItemSaveState, EntitySaveState, PlayerSaveState,
+    WorldMetaSave, WORLD_META_FILE,
 };
