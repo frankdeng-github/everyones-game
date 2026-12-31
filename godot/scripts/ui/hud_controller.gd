@@ -564,17 +564,22 @@ func _build_ui() -> void:
 	_debug_label.add_theme_font_size_override("font_size", 12)
 	dbg_margin.add_child(_debug_label)
 
-	# F4 Visual & Game-Feel Live Tuning Lab (hidden by default; zero jargon on default HUD)
+	# Unified Game Menu (Esc) & Visual/Weather Tuning Lab (F4)
 	_visual_tuning_panel = VisualTuningPanelScript.new()
 	_visual_tuning_panel.name = "VisualTuningPanel"
-	_visual_tuning_panel.configure_mode(true, true)
+	_visual_tuning_panel.configure_mode(true, true, true)
 	_visual_tuning_panel.visible = false
 	_visual_tuning_panel.panel_closed.connect(func() -> void:
+		_menu_open = false
 		_visual_lab_open = false
 		_emit_blocking_state()
 	)
+	_visual_tuning_panel.resume_requested.connect(close_all_modals)
+	_visual_tuning_panel.save_world_requested.connect(_on_save_pressed)
+	_visual_tuning_panel.open_workbench_requested.connect(open_workbench)
+	_visual_tuning_panel.open_licenses_requested.connect(open_licenses)
 	_visual_tuning_panel.profile_saved.connect(func(_p: String) -> void:
-		show_toast("画面预设已保存")
+		show_toast("画面与天气预设已保存")
 	)
 	_root.add_child(_visual_tuning_panel)
 	call_deferred("_bind_visual_tuning_controller")
@@ -1413,8 +1418,11 @@ func _update_debug_panel() -> void:
 
 func _bind_visual_tuning_controller() -> void:
 	var venv := _get_visual_env()
-	if venv != null and _visual_tuning_panel != null and _visual_tuning_panel.has_method("bind_controller"):
-		_visual_tuning_panel.bind_controller(venv)
+	if _visual_tuning_panel != null:
+		if _visual_tuning_panel.has_method("bind_runtime_services"):
+			_visual_tuning_panel.bind_runtime_services(venv, _audio_manager, _our_world)
+		elif venv != null and _visual_tuning_panel.has_method("bind_controller"):
+			_visual_tuning_panel.bind_controller(venv)
 	_sync_quality_tier_ui()
 
 
@@ -1447,16 +1455,15 @@ func _on_quality_tier_selected(idx: int) -> void:
 
 
 func toggle_visual_tuning() -> void:
-	if _visual_lab_open:
-		_visual_lab_open = false
-		if _visual_tuning_panel != null:
-			_visual_tuning_panel.visible = false
-		_emit_blocking_state()
+	if _visual_lab_open and _visual_tuning_panel != null and _visual_tuning_panel.visible and int(_visual_tuning_panel.call("get_active_tab")) == 1:
+		close_all_modals()
 		return
 	close_all_modals()
 	_bind_visual_tuning_controller()
 	_visual_lab_open = true
 	if _visual_tuning_panel != null:
+		if _visual_tuning_panel.has_method("set_active_tab"):
+			_visual_tuning_panel.call("set_active_tab", 1)
 		_visual_tuning_panel.visible = true
 	_emit_blocking_state()
 
@@ -1490,10 +1497,15 @@ func toggle_workbench() -> void:
 
 func open_menu() -> void:
 	close_all_modals()
+	_bind_visual_tuning_controller()
 	_menu_open = true
 	_sync_audio_settings_ui()
 	_sync_quality_tier_ui()
-	if _menu_modal != null:
+	if _visual_tuning_panel != null:
+		if _visual_tuning_panel.has_method("set_active_tab"):
+			_visual_tuning_panel.call("set_active_tab", 0)
+		_visual_tuning_panel.visible = true
+	elif _menu_modal != null:
 		_menu_modal.visible = true
 	_emit_blocking_state()
 

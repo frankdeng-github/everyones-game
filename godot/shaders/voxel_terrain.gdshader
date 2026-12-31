@@ -15,6 +15,8 @@ uniform float micro_normal_strength : hint_range(0.0, 2.0) = 0.32;
 uniform float world_noise_strength : hint_range(0.0, 0.35) = 0.075;
 uniform float foliage_wind_strength : hint_range(0.0, 0.35) = 0.045;
 uniform float foliage_sss_strength : hint_range(0.0, 1.5) = 0.42;
+uniform float rain_wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float wet_ground_gloss : hint_range(0.0, 1.0) = 0.82;
 
 varying vec2 v_meta;
 varying vec3 v_world_pos;
@@ -92,14 +94,46 @@ void fragment() {
 		base_rgb *= clamp(vary, 0.82, 1.18);
 	}
 
+	// Rain wet-ground & sky-exposed puddles (indoor/cave voxels with low sky_occ stay dry).
+	float wet_mask = 0.0;
+	float puddle_mask = 0.0;
+	float ripple_glint = 0.0;
+	if (rain_wetness > 0.005 && wet_ground_gloss > 0.01) {
+		float sky_expose = smoothstep(0.58, 0.92, sky_occ);
+		wet_mask = rain_wetness * sky_expose * wet_ground_gloss;
+		if (wet_mask > 0.01) {
+			float is_top = smoothstep(0.45, 0.85, v_world_normal.y);
+			// Porous absorption darkens wet soil/grass/wood/stone organically.
+			base_rgb *= mix(1.0, 0.78, wet_mask * (0.55 + 0.45 * is_top));
+			if (is_top > 0.1) {
+				float pn = value_noise_2d(v_world_pos.xz * 0.28 + vec2(7.3, -4.1));
+				puddle_mask = smoothstep(0.50, 0.74, pn + wet_mask * 0.22) * wet_mask * is_top;
+				if (puddle_mask > 0.05) {
+					vec2 rcell = floor(v_world_pos.xz * 1.65);
+					vec2 ruv = fract(v_world_pos.xz * 1.65) - 0.5;
+					float rseed = hash21(rcell);
+					float rphase = fract(TIME * 1.35 + rseed * 6.283);
+					float rdist = length(ruv);
+					float ring = 1.0 - smoothstep(0.0, 0.065, abs(rdist - rphase * 0.46));
+					ripple_glint = ring * (1.0 - rphase) * puddle_mask;
+					base_rgb = mix(base_rgb, base_rgb * 0.86 + vec3(0.08, 0.11, 0.15) * max(daylight_factor, 0.22), puddle_mask * 0.45);
+					base_rgb += vec3(0.32, 0.38, 0.46) * ripple_glint * max(daylight_factor, 0.20);
+				}
+			}
+		}
+	}
+
 	ALBEDO = base_rgb * light_rgb * ao;
 	ALPHA = tex.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 
-	// Per-material stylized PBR response.
-	ROUGHNESS = mix(0.88, clamp(mat0.r, 0.08, 1.0), pbr_enabled);
+	// Per-material stylized PBR response (wet ground & puddles dramatically drop roughness).
+	float base_rough = mix(0.88, clamp(mat0.r, 0.08, 1.0), pbr_enabled);
+	float wet_rough = mix(base_rough, min(base_rough * 0.52, 0.34), wet_mask * 0.75);
+	ROUGHNESS = mix(wet_rough, 0.07, puddle_mask);
 	METALLIC = clamp(mat0.g, 0.0, 1.0) * pbr_enabled;
-	SPECULAR = mix(0.28, clamp(mat0.b, 0.0, 1.0), pbr_enabled);
+	float base_spec = mix(0.28, clamp(mat0.b, 0.0, 1.0), pbr_enabled);
+	SPECULAR = clamp(mix(mix(base_spec, 0.58, wet_mask * 0.65), 0.90, puddle_mask), 0.0, 1.0);
 
 	// Analytical orthonormal tangent basis for axis-aligned voxel faces (no vertex TANGENT required).
 	if (pbr_enabled > 0.01 && micro_normal_strength > 0.005) {
@@ -117,7 +151,9 @@ void fragment() {
 			wb = vec3(0.0, -1.0, 0.0);
 		}
 		vec3 nm = texture(block_normals, vec3(uv_tile, layer)).rgb * 2.0 - 1.0;
-		vec3 perturbed_world = normalize(wn + (wt * nm.x + wb * nm.y) * micro_normal_strength * pbr_enabled);
+		// Standing water in puddles smooths out micro-bumps for crisp mirror-like reflections.
+		float n_amt = micro_normal_strength * pbr_enabled * (1.0 - puddle_mask * 0.85);
+		vec3 perturbed_world = normalize(wn + (wt * nm.x + wb * nm.y) * n_amt);
 		NORMAL = normalize((VIEW_MATRIX * vec4(perturbed_world, 0.0)).xyz);
 	}
 

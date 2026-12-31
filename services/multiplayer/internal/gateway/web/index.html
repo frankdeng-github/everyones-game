@@ -122,6 +122,7 @@
         <button type="button" role="tab" id="tab-content" aria-selected="true">内容工坊</button>
         <button type="button" role="tab" id="tab-entities" aria-selected="false">角色与生物</button>
         <button type="button" role="tab" id="tab-maps" aria-selected="false">地图设计</button>
+        <button type="button" role="tab" id="tab-visuals" aria-selected="false">画面与天气</button>
         <button type="button" role="tab" id="tab-lobby" aria-selected="false">联机大厅</button>
         <button type="button" role="tab" id="tab-art" aria-selected="false">美术工坊</button>
         <button type="button" role="tab" id="tab-audio" aria-selected="false">音效工坊</button>
@@ -774,6 +775,183 @@
 
       <!-- Panel 7: Workspace Cards Board -->
       <div role="tabpanel" id="panel-cards" aria-labelledby="tab-cards" class="tabpanel" hidden></div>
+
+      <!-- Panel 8: Visuals & Weather Workshop -->
+      <div role="tabpanel" id="panel-visuals" aria-labelledby="tab-visuals" class="tabpanel" hidden>
+        <div class="section-head">
+          <div>
+            <h3>画面、天空与天气系统</h3>
+            <p class="muted" id="vis-source-badge">正在读取配置...</p>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-ask-ai-visuals">让 AI 调整</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-visuals-reload">重新读取</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-visuals-save">保存配置</button>
+          </div>
+        </div>
+
+        <div class="visuals-preview-card">
+          <div class="visuals-preview-bar">
+            <div class="btn-group">
+              <span class="muted">一键氛围预设：</span>
+              <button type="button" class="pill" data-vis-preset="sunlit_clear">☀ 阳光晴空</button>
+              <button type="button" class="pill" data-vis-preset="misty_rain">🌧 细雨林地</button>
+              <button type="button" class="pill" data-vis-preset="thunderstorm">⛈ 雷雨风暴</button>
+              <button type="button" class="pill" data-vis-preset="starry_night">✨ 澄澈星夜</button>
+            </div>
+            <div class="btn-group">
+              <span class="muted">预览天气：</span>
+              <button type="button" class="pill active" data-vis-preview-weather="">跟随默认</button>
+              <button type="button" class="pill" data-vis-preview-weather="clear">晴</button>
+              <button type="button" class="pill" data-vis-preview-weather="rain">雨</button>
+              <button type="button" class="pill" data-vis-preview-weather="thunder">雷暴</button>
+            </div>
+          </div>
+          <canvas id="visual-weather-canvas" class="visuals-canvas" width="640" height="200" aria-label="天空与天气实时预览画布"></canvas>
+          <div class="visuals-preview-controls">
+            <label class="visuals-inline-slider">
+              <span>预览时段</span>
+              <input type="range" id="vis-preview-time" min="0" max="100" value="18">
+              <strong id="vis-preview-time-val">晴朗正午</strong>
+            </label>
+            <label class="visuals-inline-slider">
+              <span>预览月相 (0-7)</span>
+              <input type="range" id="vis-preview-moon-phase" min="0" max="7" step="1" value="0">
+            </label>
+          </div>
+        </div>
+
+        <div class="card visuals-section-card">
+          <h4>一、天气与天空规则 (Minecraft 风格)</h4>
+          <div class="checkbox-row">
+            <label><input type="checkbox" id="vis-weather-enabled"> 启用天气系统</label>
+            <label><input type="checkbox" id="vis-weather-autocycle"> 自动天气循环</label>
+            <label><input type="checkbox" id="vis-weather-clouds"> 晴/雨 3D 体素云层</label>
+            <label><input type="checkbox" id="vis-weather-stars"> 黑夜像素星空</label>
+            <label><input type="checkbox" id="vis-weather-moon-phases"> 8 阶段月相循环</label>
+            <label><input type="checkbox" id="vis-weather-wet-ground"> 雨天地面湿润与水洼反光</label>
+            <label><input type="checkbox" id="vis-weather-lightning"> 雷暴闪电与闪光</label>
+          </div>
+          <div class="params-grid visuals-params-grid">
+            <label>
+              <span>默认初始天气</span>
+              <select id="vis-weather-default">
+                <option value="clear">晴天 (clear)</option>
+                <option value="rain">下雨 (rain)</option>
+                <option value="thunder">雷暴 (thunder)</option>
+              </select>
+            </label>
+            <label><span>晴天基准时长 (秒)</span><input type="number" id="vis-weather-clear-sec" min="10" max="86400" step="10"></label>
+            <label><span>雨天基准时长 (秒)</span><input type="number" id="vis-weather-rain-sec" min="10" max="86400" step="10"></label>
+            <label class="visuals-range-field">
+              <span>雷暴转化概率 <em id="vis-weather-thunder-chance-val">0.25</em></span>
+              <input type="range" id="vis-weather-thunder-chance" min="0" max="1" step="0.05">
+            </label>
+            <label class="visuals-range-field">
+              <span>云层高度 Y <em id="vis-weather-cloud-height-val">68</em></span>
+              <input type="range" id="vis-weather-cloud-height" min="28" max="160" step="2">
+            </label>
+            <label class="visuals-range-field">
+              <span>晴天云量覆盖率 <em id="vis-weather-cloud-cov-val">0.48</em></span>
+              <input type="range" id="vis-weather-cloud-cov" min="0" max="1" step="0.02">
+            </label>
+            <label class="visuals-range-field">
+              <span>云层飘移速度 <em id="vis-weather-cloud-speed-val">0.55</em></span>
+              <input type="range" id="vis-weather-cloud-speed" min="0" max="3" step="0.05">
+            </label>
+            <label class="visuals-range-field">
+              <span>夜空星星密度 <em id="vis-weather-star-density-val">0.78</em></span>
+              <input type="range" id="vis-weather-star-density" min="0" max="1.5" step="0.05">
+            </label>
+            <label class="visuals-range-field">
+              <span>降雨粒子密度 <em id="vis-weather-rain-intensity-val">1.00</em></span>
+              <input type="range" id="vis-weather-rain-intensity" min="0" max="2" step="0.05">
+            </label>
+            <label class="visuals-range-field">
+              <span>地面湿润与水洼强度 <em id="vis-weather-wet-gloss-val">0.82</em></span>
+              <input type="range" id="vis-weather-wet-gloss" min="0" max="1" step="0.02">
+            </label>
+          </div>
+        </div>
+
+        <div class="card visuals-section-card">
+          <h4>二、光影、调色、水体与手感预设</h4>
+          <div class="params-grid visuals-params-grid">
+            <label>
+              <span>默认画质档位</span>
+              <select id="vis-quality-tier">
+                <option value="low">流畅（低）</option>
+                <option value="medium">均衡（中）</option>
+                <option value="high">精致（高）</option>
+              </select>
+            </label>
+            <label>
+              <span>色调映射</span>
+              <select id="vis-tonemap">
+                <option value="agx">AgX（推荐）</option>
+                <option value="aces">ACES</option>
+                <option value="filmic">Filmic</option>
+                <option value="linear">Linear</option>
+              </select>
+            </label>
+            <label class="visuals-range-field">
+              <span>曝光 Exposure <em id="vis-exposure-val">1.06</em></span>
+              <input type="range" id="vis-exposure" min="0.4" max="2.2" step="0.02">
+            </label>
+            <label class="visuals-range-field">
+              <span>日光强度 <em id="vis-sun-energy-val">1.40</em></span>
+              <input type="range" id="vis-sun-energy" min="0.2" max="3.0" step="0.05">
+            </label>
+            <label class="visuals-range-field">
+              <span>阴影柔化 <em id="vis-shadow-softness-val">1.60</em></span>
+              <input type="range" id="vis-shadow-softness" min="0" max="4" step="0.1">
+            </label>
+            <label class="visuals-range-field">
+              <span>远景雾浓度 <em id="vis-fog-density-val">0.0018</em></span>
+              <input type="range" id="vis-fog-density" min="0" max="0.03" step="0.0005">
+            </label>
+            <label class="visuals-range-field">
+              <span>对比度 <em id="vis-contrast-val">1.10</em></span>
+              <input type="range" id="vis-contrast" min="0.7" max="1.5" step="0.01">
+            </label>
+            <label class="visuals-range-field">
+              <span>饱和度 <em id="vis-saturation-val">1.12</em></span>
+              <input type="range" id="vis-saturation" min="0.4" max="1.8" step="0.02">
+            </label>
+            <label class="visuals-range-field">
+              <span>色温 (冷↔暖) <em id="vis-color-temp-val">0.10</em></span>
+              <input type="range" id="vis-color-temp" min="-0.6" max="0.6" step="0.02">
+            </label>
+            <label class="visuals-range-field">
+              <span>自发光泛光强度 <em id="vis-bloom-intensity-val">0.85</em></span>
+              <input type="range" id="vis-bloom-intensity" min="0" max="1.5" step="0.02">
+            </label>
+            <label class="visuals-range-field">
+              <span>水体波浪幅度 <em id="vis-water-wave-val">0.055</em></span>
+              <input type="range" id="vis-water-wave" min="0" max="0.18" step="0.005">
+            </label>
+            <label class="visuals-range-field">
+              <span>水底焦散强度 <em id="vis-water-caustics-val">0.48</em></span>
+              <input type="range" id="vis-water-caustics" min="0" max="1.2" step="0.02">
+            </label>
+            <label class="visuals-range-field">
+              <span>草花实例化密度 <em id="vis-foliage-density-val">0.55</em></span>
+              <input type="range" id="vis-foliage-density" min="0" max="1" step="0.05">
+            </label>
+            <label class="visuals-range-field">
+              <span>角色菲涅尔边缘光 <em id="vis-rim-strength-val">0.48</em></span>
+              <input type="range" id="vis-rim-strength" min="0" max="1.2" step="0.02">
+            </label>
+            <label class="visuals-range-field">
+              <span>表现层顿帧 (ms) <em id="vis-hit-stop-val">48</em></span>
+              <input type="range" id="vis-hit-stop" min="0" max="120" step="2">
+            </label>
+          </div>
+          <div class="checkbox-row">
+            <label><input type="checkbox" id="vis-bloom-enabled"> 启用自发光泛光 (Bloom)</label>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 

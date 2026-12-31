@@ -176,3 +176,40 @@ fn overlay_and_project_loader_merge_partial_visual_profile() {
     );
     assert!((loaded.registry.visual_profile.post_process.exposure - 1.18).abs() < 1e-5);
 }
+
+#[test]
+fn weather_profile_defaults_validation_and_overlay_merge() {
+    let base = VisualProfileDef::default();
+    assert!(base.weather.enabled);
+    assert!(base.weather.clouds_enabled);
+    assert!(base.weather.stars_enabled);
+    assert!(base.weather.wet_ground_enabled);
+    assert!(base.validate().is_ok());
+
+    let patched = base
+        .merge_overlay_value(
+            &json!({
+                "weather": {
+                    "default_weather": "thunder",
+                    "cloud_height": 84.0,
+                    "star_density": 1.1,
+                    "wet_ground_gloss": 0.95
+                }
+            }),
+            "weather_overlay.json",
+        )
+        .expect("merge weather overlay");
+    assert_eq!(patched.weather.default_weather.as_str(), "thunder");
+    assert!((patched.weather.cloud_height - 84.0).abs() < 1e-4);
+    assert!((patched.weather.wet_ground_gloss - 0.95).abs() < 1e-4);
+
+    let bad = base.merge_overlay_value(
+        &json!({
+            "weather": {
+                "clear_duration_sec": 2
+            }
+        }),
+        "bad_weather.json",
+    );
+    assert!(bad.is_err());
+}

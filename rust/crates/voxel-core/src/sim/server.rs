@@ -23,7 +23,8 @@ use crate::{
 };
 use voxel_schema::{
     BeaconSaveState, CompanionSaveState, DataFixer, GameDataRegistry, ItemStack, PlayerSaveState,
-    ResourceId, StructureDef, WorldMetaSave, WorldPresetDef, CURRENT_SAVE_SCHEMA_VERSION,
+    ResourceId, StructureDef, WeatherKind, WorldMetaSave, WorldPresetDef,
+    CURRENT_SAVE_SCHEMA_VERSION,
 };
 
 use crate::commands::{CommandDispatcher, CommandResult, ParsedCommand};
@@ -96,6 +97,15 @@ pub struct IntegratedServer {
     pub survival: SurvivalState,
     pub keep_inventory: bool,
     pub day_time_ticks: u64,
+    pub day_count: u64,
+    pub weather: WeatherKind,
+    pub weather_remaining_ticks: u64,
+    pub do_weather_cycle: bool,
+    pub rain_strength: f32,
+    pub thunder_strength: f32,
+    lightning_cooldown_ticks: u32,
+    pub lightning_flash: f32,
+    pub lightning_pos: Option<[f32; 3]>,
     random_tick_rng: SplitMix64,
     pub containers: ContainerManager,
     pub block_ticker: BlockEntityTicker,
@@ -222,6 +232,19 @@ impl IntegratedServer {
         let mut survival = SurvivalState::new(player_pos);
         let mut keep_inventory = false;
         let mut day_time_ticks = DEFAULT_DAY_TIME_TICKS;
+        let wcfg = &registry.visual_profile.weather;
+        let mut weather = if wcfg.enabled {
+            wcfg.default_weather
+        } else {
+            WeatherKind::Clear
+        };
+        let mut do_weather_cycle = wcfg.enabled && wcfg.auto_cycle_enabled;
+        let mut weather_remaining_ticks = match weather {
+            WeatherKind::Clear => u64::from(wcfg.clear_duration_sec.max(10)) * 20,
+            WeatherKind::Rain | WeatherKind::Thunder => {
+                u64::from(wcfg.rain_duration_sec.max(10)) * 20
+            }
+        };
         let spawn_pos = player_pos;
 
         if let Some(meta) = loaded_meta {
@@ -242,6 +265,13 @@ impl IntegratedServer {
             dropped_items.load_from_save(&meta.dropped_items);
             keep_inventory = meta.keep_inventory;
             day_time_ticks = meta.day_time_ticks % DAY_LENGTH_TICKS;
+            if let Some(parsed_w) = WeatherKind::parse_loose(&meta.weather) {
+                weather = parsed_w;
+            }
+            if meta.weather_remaining_ticks > 0 {
+                weather_remaining_ticks = meta.weather_remaining_ticks;
+            }
+            do_weather_cycle = meta.do_weather_cycle;
             active_dimension = DimensionId(meta.player.dimension.clone());
             player_pos = meta.player.position;
             survival.reset_motion_anchor(player_pos);
@@ -297,6 +327,17 @@ impl IntegratedServer {
             DEFAULT_PLAYER_RADIUS_Y,
         );
 
+        let init_rain = if matches!(weather, WeatherKind::Rain | WeatherKind::Thunder) {
+            1.0
+        } else {
+            0.0
+        };
+        let init_thunder = if matches!(weather, WeatherKind::Thunder) {
+            1.0
+        } else {
+            0.0
+        };
+
         let mut srv = Self {
             seed: effective_seed,
             registry,
@@ -327,6 +368,15 @@ impl IntegratedServer {
             survival,
             keep_inventory,
             day_time_ticks,
+            day_count: tick_count / DAY_LENGTH_TICKS,
+            weather,
+            weather_remaining_ticks,
+            do_weather_cycle,
+            rain_strength: init_rain,
+            thunder_strength: init_thunder,
+            lightning_cooldown_ticks: 160,
+            lightning_flash: 0.0,
+            lightning_pos: None,
             random_tick_rng: SplitMix64::new(effective_seed ^ 0x94d0_49bb_1331_11eb),
             recent_combat_events: Vec::new(),
             recent_break_events: Vec::new(),
@@ -731,7 +781,12 @@ impl IntegratedServer {
         let start = Instant::now();
         let clamped_dt = dt.clamp(0.0, 0.1);
         self.tick_count = self.tick_count.wrapping_add(1);
-        self.day_time_ticks = (self.day_time_ticks + 1) % DAY_LENGTH_TICKS;
+        let next_day_ticks = self.day_time_ticks + 1;
+        if next_day_ticks >= DAY_LENGTH_TICKS {
+            self.day_count = self.day_count.wrapping_add(1);
+        }
+        self.day_time_ticks = next_day_ticks % DAY_LENGTH_TICKS;
+        self.tick_weather();
         if self.tick_count.is_multiple_of(20) {
             self.snapshot_dirty = true;
         }
@@ -1464,7 +1519,15 @@ impl IntegratedServer {
             recent_pickup_count: self.recent_pickup_count,
             keep_inventory: self.keep_inventory,
             day_time_ticks: self.day_time_ticks,
-            daylight_factor: daylight_factor_for_time(self.day_time_ticks),
+            daylight_factor: self.effective_daylight_factor(),
+            weather: self.weather.as_str().to_string(),
+            rain_strength: self.rain_strength,
+            thunder_strength: self.thunder_strength,
+            lightning_flash: self.lightning_flash,
+            lightning_pos: self.lightning_pos,
+            moon_phase: (self.day_count % 8) as u8,
+            weather_remaining_ticks: self.weather_remaining_ticks,
+            do_weather_cycle: self.do_weather_cycle,
             falling_blocks: self
                 .falling_blocks
                 .entities
@@ -2364,12 +2427,34 @@ impl IntegratedServer {
                 CommandResult::ok(format!("Time set to {} ticks", self.day_time_ticks))
             }
             ParsedCommand::TimeQuery => {
-                let factor = daylight_factor_for_time(self.day_time_ticks);
+                let factor = self.effective_daylight_factor();
                 CommandResult::ok(format!(
-                    "Time is {} / {} ticks (daylight={:.2})",
-                    self.day_time_ticks, DAY_LENGTH_TICKS, factor
+                    "Time is {} / {} ticks (daylight={:.2}, moon_phase={})",
+                    self.day_time_ticks,
+                    DAY_LENGTH_TICKS,
+                    factor,
+                    self.day_count % 8
                 ))
             }
+            ParsedCommand::WeatherSet {
+                weather,
+                duration_sec,
+            } => {
+                self.set_weather(weather, duration_sec);
+                CommandResult::ok(format!(
+                    "Weather set to {} ({}s)",
+                    weather.as_str(),
+                    self.weather_remaining_ticks / 20
+                ))
+            }
+            ParsedCommand::WeatherQuery => CommandResult::ok(format!(
+                "Weather is {} (rain={:.2}, thunder={:.2}, remaining={}s, cycle={})",
+                self.weather.as_str(),
+                self.rain_strength,
+                self.thunder_strength,
+                self.weather_remaining_ticks / 20,
+                self.do_weather_cycle
+            )),
             ParsedCommand::GameRule { rule, value } => {
                 if rule.eq_ignore_ascii_case("keepinventory") {
                     if let Some(val) = value {
@@ -2390,6 +2475,26 @@ impl IntegratedServer {
                         }
                     } else {
                         CommandResult::ok(format!("keepInventory = {}", self.keep_inventory))
+                    }
+                } else if rule.eq_ignore_ascii_case("doweathercycle") {
+                    if let Some(val) = value {
+                        match val.to_ascii_lowercase().as_str() {
+                            "true" | "1" | "on" => {
+                                self.do_weather_cycle = true;
+                                self.snapshot_dirty = true;
+                                CommandResult::ok("Game rule doWeatherCycle set to true")
+                            }
+                            "false" | "0" | "off" => {
+                                self.do_weather_cycle = false;
+                                self.snapshot_dirty = true;
+                                CommandResult::ok("Game rule doWeatherCycle set to false")
+                            }
+                            _ => CommandResult::err(format!(
+                                "Invalid boolean '{val}' (use true or false)"
+                            )),
+                        }
+                    } else {
+                        CommandResult::ok(format!("doWeatherCycle = {}", self.do_weather_cycle))
                     }
                 } else {
                     CommandResult::err(format!("Unknown gamerule: {rule}"))
@@ -2619,7 +2724,134 @@ impl IntegratedServer {
             dropped_items: self.dropped_items.to_save_states(),
             keep_inventory: self.keep_inventory,
             day_time_ticks: self.day_time_ticks,
+            weather: self.weather.as_str().to_string(),
+            weather_remaining_ticks: self.weather_remaining_ticks,
+            do_weather_cycle: self.do_weather_cycle,
         }
+    }
+
+    pub fn effective_daylight_factor(&self) -> f32 {
+        let base = daylight_factor_for_time(self.day_time_ticks);
+        let atten = 1.0 - self.rain_strength * 0.25 - self.thunder_strength * 0.20;
+        (base * atten).clamp(0.14, 1.0)
+    }
+
+    pub fn set_weather(&mut self, weather: WeatherKind, duration_sec: Option<u32>) {
+        self.weather = weather;
+        let wcfg = &self.registry.visual_profile.weather;
+        let secs = duration_sec.unwrap_or_else(|| match weather {
+            WeatherKind::Clear => wcfg.clear_duration_sec.max(10),
+            WeatherKind::Rain | WeatherKind::Thunder => wcfg.rain_duration_sec.max(10),
+        });
+        self.weather_remaining_ticks = u64::from(secs) * 20;
+        if matches!(weather, WeatherKind::Thunder) {
+            self.lightning_cooldown_ticks = self.lightning_cooldown_ticks.min(40);
+        } else {
+            self.lightning_flash = 0.0;
+            self.lightning_pos = None;
+        }
+        self.snapshot_dirty = true;
+    }
+
+    fn tick_weather(&mut self) {
+        let wcfg = self.registry.visual_profile.weather.clone();
+        if !wcfg.enabled {
+            if self.weather != WeatherKind::Clear
+                || self.rain_strength > 0.0
+                || self.thunder_strength > 0.0
+            {
+                self.weather = WeatherKind::Clear;
+                self.rain_strength = 0.0;
+                self.thunder_strength = 0.0;
+                self.lightning_flash = 0.0;
+                self.lightning_pos = None;
+                self.snapshot_dirty = true;
+            }
+            return;
+        }
+
+        if self.do_weather_cycle {
+            if self.weather_remaining_ticks > 0 {
+                self.weather_remaining_ticks -= 1;
+            }
+            if self.weather_remaining_ticks == 0 {
+                let next = match self.weather {
+                    WeatherKind::Clear => {
+                        let roll = (self.random_tick_rng.next_u64() % 1000) as f32 / 1000.0;
+                        if roll < wcfg.thunder_chance {
+                            WeatherKind::Thunder
+                        } else {
+                            WeatherKind::Rain
+                        }
+                    }
+                    WeatherKind::Rain | WeatherKind::Thunder => WeatherKind::Clear,
+                };
+                let base_sec = match next {
+                    WeatherKind::Clear => wcfg.clear_duration_sec.max(10),
+                    WeatherKind::Rain | WeatherKind::Thunder => wcfg.rain_duration_sec.max(10),
+                };
+                // Randomize cycle length ±30% for organic Minecraft-like rhythm.
+                let jitter_pct = 70 + (self.random_tick_rng.next_u64() % 61) as u32;
+                let secs = ((u64::from(base_sec) * u64::from(jitter_pct)) / 100).max(10) as u32;
+                self.set_weather(next, Some(secs));
+            }
+        }
+
+        let target_rain = match self.weather {
+            WeatherKind::Clear => 0.0,
+            WeatherKind::Rain | WeatherKind::Thunder => 1.0,
+        };
+        let target_thunder = match self.weather {
+            WeatherKind::Thunder => 1.0,
+            WeatherKind::Clear | WeatherKind::Rain => 0.0,
+        };
+        let prev_rain = self.rain_strength;
+        let prev_thunder = self.thunder_strength;
+        let prev_flash = self.lightning_flash;
+
+        self.rain_strength = step_toward(self.rain_strength, target_rain, 0.0125);
+        self.thunder_strength = step_toward(self.thunder_strength, target_thunder, 0.015);
+
+        if self.lightning_flash > 0.0 {
+            self.lightning_flash = (self.lightning_flash - 0.18).max(0.0);
+            if self.lightning_flash == 0.0 {
+                self.lightning_pos = None;
+            }
+        }
+        if self.thunder_strength > 0.5 && wcfg.lightning_enabled {
+            if self.lightning_cooldown_ticks > 0 {
+                self.lightning_cooldown_ticks -= 1;
+            } else {
+                let angle =
+                    (self.random_tick_rng.next_u64() % 360) as f32 * std::f32::consts::TAU / 360.0;
+                let dist = 24.0 + (self.random_tick_rng.next_u64() % 30) as f32;
+                self.lightning_pos = Some([
+                    self.player_pos[0] + angle.cos() * dist,
+                    self.player_pos[1],
+                    self.player_pos[2] + angle.sin() * dist,
+                ]);
+                self.lightning_flash = 1.0;
+                self.lightning_cooldown_ticks =
+                    140 + (self.random_tick_rng.next_u64() % 220) as u32;
+            }
+        }
+
+        if (self.rain_strength - prev_rain).abs() > 0.0001
+            || (self.thunder_strength - prev_thunder).abs() > 0.0001
+            || (self.lightning_flash - prev_flash).abs() > 0.0001
+        {
+            self.snapshot_dirty = true;
+        }
+    }
+}
+
+fn step_toward(cur: f32, target: f32, max_delta: f32) -> f32 {
+    if (target - cur).abs() <= max_delta {
+        target
+    } else if target > cur {
+        cur + max_delta
+    } else {
+        cur - max_delta
     }
 }
 

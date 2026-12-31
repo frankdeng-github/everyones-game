@@ -7,6 +7,7 @@ class_name VisualEnvironmentController
 signal profile_applied(profile: Dictionary)
 
 const GRAPHICS_SETTINGS_PATH: String = "user://graphics_settings.json"
+const VoxelSkyShader = preload("res://shaders/voxel_sky.gdshader")
 
 var _profile: Dictionary = {}
 var _base_profile: Dictionary = {}
@@ -33,11 +34,29 @@ var _last_sun_color: Color = Color.BLACK
 var _last_sun_energy: float = -1.0
 var _last_sun_shadow_tier: String = ""
 var _last_sun_shadow_blur: float = -1.0
+var _weather_name: String = "clear"
+var _rain_strength: float = 0.0
+var _thunder_strength: float = 0.0
+var _lightning_flash: float = 0.0
+var _moon_phase: int = 0
+var _rain_wetness: float = 0.0
+var _sky_shader_mat: ShaderMaterial = null
 
 
 func _ready() -> void:
 	_is_headless = DisplayServer.get_name().to_lower().contains("headless")
 	_load_user_graphics_settings()
+
+
+func _process(delta: float) -> void:
+	var wcfg: Dictionary = _profile.get("weather", {})
+	var wet_on := (not _bypass_polish) and bool(wcfg.get("enabled", true)) and bool(wcfg.get("wet_ground_enabled", true))
+	var target_wet := _rain_strength if wet_on else 0.0
+	var rate := 0.22 if target_wet > _rain_wetness else 0.075
+	if absf(_rain_wetness - target_wet) > 0.001:
+		_rain_wetness = move_toward(_rain_wetness, target_wet, delta * rate)
+		if _terrain_material != null:
+			_terrain_material.set_shader_parameter("rain_wetness", _rain_wetness)
 
 
 func setup(
@@ -171,6 +190,38 @@ func update_day_night(day_ticks: int, daylight: float) -> void:
 	_apply_day_night_lighting()
 
 
+func update_weather(weather_name: String, rain_strength: float, thunder_strength: float, lightning_flash: float, moon_phase: int) -> void:
+	_weather_name = weather_name
+	_rain_strength = clampf(rain_strength, 0.0, 1.0)
+	_thunder_strength = clampf(thunder_strength, 0.0, 1.0)
+	_lightning_flash = clampf(lightning_flash, 0.0, 1.0)
+	_moon_phase = moon_phase & 7
+	if _rain_strength >= 0.99 and _rain_wetness < 0.05:
+		# Snap faster when user explicitly switches weather via command/panel.
+		var wcfg: Dictionary = _profile.get("weather", {})
+		if bool(wcfg.get("enabled", true)) and bool(wcfg.get("wet_ground_enabled", true)):
+			_rain_wetness = maxf(_rain_wetness, 0.35)
+	_apply_day_night_lighting()
+	_apply_weather_uniforms()
+
+
+func get_weather_state() -> Dictionary:
+	return {
+		"weather": _weather_name,
+		"rain_strength": _rain_strength,
+		"thunder_strength": _thunder_strength,
+		"lightning_flash": _lightning_flash,
+		"moon_phase": _moon_phase,
+		"rain_wetness": _rain_wetness,
+	}
+
+
+func set_rain_wetness_immediate(wetness: float) -> void:
+	_rain_wetness = clampf(wetness, 0.0, 1.0)
+	if _terrain_material != null:
+		_terrain_material.set_shader_parameter("rain_wetness", _rain_wetness)
+
+
 func rebuild_terrain_support_textures(layers: PackedStringArray, block_images: Array[Image]) -> void:
 	_texture_layers = layers
 	_last_lut_sig = ""
@@ -290,8 +341,11 @@ func _apply_environment() -> void:
 					_loaded_hdri_path = resolved
 					_sky_colors_initialized = false
 	else:
-		if not (env.sky.sky_material is ProceduralSkyMaterial):
-			env.sky.sky_material = ProceduralSkyMaterial.new()
+		if _sky_shader_mat == null:
+			_sky_shader_mat = ShaderMaterial.new()
+			_sky_shader_mat.shader = VoxelSkyShader
+		if env.sky.sky_material != _sky_shader_mat:
+			env.sky.sky_material = _sky_shader_mat
 			_sky_colors_initialized = false
 		_loaded_hdri_path = ""
 
@@ -371,13 +425,14 @@ func _apply_environment() -> void:
 		env.ssil_intensity = 0.85
 		env.ssil_radius = 4.0
 
-	# Distance Fog + Optional Volumetric Fog.
+	# Distance Fog + Optional Volumetric Fog (thickens organically during rain/thunder).
 	var dist_fog := clampf(float(post.get("distance_fog_density", 0.0045)), 0.0, 0.1)
-	var want_fog := dist_fog > 0.0001
+	var eff_fog := dist_fog + _rain_strength * 0.0045 + _thunder_strength * 0.0035
+	var want_fog := eff_fog > 0.0001
 	if env.fog_enabled != want_fog:
 		env.fog_enabled = want_fog
-	env.fog_density = dist_fog
-	env.fog_sky_affect = 0.35
+	env.fog_density = eff_fog
+	env.fog_sky_affect = lerpf(0.35, 0.65, _rain_strength)
 
 	var vfog_on := _effective_bool(post, "volumetric_fog_enabled", false, false, true) and not _is_headless
 	if env.volumetric_fog_enabled != vfog_on:
@@ -427,7 +482,8 @@ func _apply_day_night_lighting() -> void:
 			_sun_light.light_color = final_sun
 		var e_day := clampf(float(lighting.get("sun_energy_day", 1.25)), 0.0, 8.0)
 		var e_night := clampf(float(lighting.get("sun_energy_night", 0.24)), 0.0, 4.0)
-		var energy := lerpf(e_night, e_day, t_day)
+		var rain_atten := 1.0 - _rain_strength * 0.42 - _thunder_strength * 0.25
+		var energy := lerpf(e_night, e_day, t_day) * maxf(rain_atten, 0.25) + _lightning_flash * 1.15
 		if absf(energy - _last_sun_energy) > 0.002:
 			_last_sun_energy = energy
 			_sun_light.light_energy = energy
@@ -441,9 +497,16 @@ func _apply_day_night_lighting() -> void:
 			_sun_light.directional_shadow_blend_splits = (tier != "low")
 			_sun_light.directional_shadow_max_distance = 72.0 if tier == "low" else (110.0 if tier == "medium" else 150.0)
 
-	var top_col := Color(0.03, 0.05, 0.12).lerp(Color(0.24, 0.54, 0.86), t_day)
-	var hor_col := Color(0.08, 0.11, 0.20).lerp(Color(0.75, 0.85, 0.94), t_day).lerp(dusk_col, dusk * 0.68)
-	var ground_bot := Color(0.16, 0.14, 0.12).lerp(Color(0.32, 0.28, 0.22), t_day)
+	var clear_top := Color(0.025, 0.045, 0.115).lerp(Color(0.24, 0.54, 0.86), t_day)
+	var clear_hor := Color(0.065, 0.095, 0.185).lerp(Color(0.75, 0.85, 0.94), t_day).lerp(dusk_col, dusk * 0.68)
+	var rain_top := Color(0.04, 0.055, 0.09).lerp(Color(0.32, 0.39, 0.47), t_day)
+	var rain_hor := Color(0.07, 0.09, 0.13).lerp(Color(0.52, 0.58, 0.64), t_day)
+	var thunder_top := Color(0.02, 0.03, 0.06).lerp(Color(0.18, 0.22, 0.29), t_day)
+	var thunder_hor := Color(0.04, 0.05, 0.09).lerp(Color(0.32, 0.36, 0.43), t_day)
+	var top_col := clear_top.lerp(rain_top, _rain_strength).lerp(thunder_top, _thunder_strength * 0.85)
+	var hor_col := clear_hor.lerp(rain_hor, _rain_strength).lerp(thunder_hor, _thunder_strength * 0.85)
+	var ground_bot := Color(0.14, 0.13, 0.12).lerp(Color(0.30, 0.27, 0.22), t_day).lerp(Color(0.16, 0.18, 0.21), _rain_strength * 0.6)
+	var sun_dir_vec := Vector3(cos(sun_angle) * 0.86, sin(sun_angle), cos(sun_angle) * 0.51).normalized()
 	if _world_env != null and _world_env.environment != null:
 		var env := _world_env.environment
 		# Deadband sky material writes to avoid triggering 20Hz Forward+ sky radiance cubemap rebakes.
@@ -452,13 +515,21 @@ func _apply_day_night_lighting() -> void:
 			or _color_delta(top_col, _last_sky_top) > 0.004
 			or _color_delta(hor_col, _last_sky_horizon) > 0.004
 			or _color_delta(ground_bot, _last_sky_ground_bottom) > 0.004
+			or _lightning_flash > 0.01
 		)
 		if sky_changed:
 			_sky_colors_initialized = true
 			_last_sky_top = top_col
 			_last_sky_horizon = hor_col
 			_last_sky_ground_bottom = ground_bot
-			if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
+			if env.sky != null and env.sky.sky_material == _sky_shader_mat and _sky_shader_mat != null:
+				_sky_shader_mat.set_shader_parameter("sky_top_color", top_col)
+				_sky_shader_mat.set_shader_parameter("sky_horizon_color", hor_col)
+				_sky_shader_mat.set_shader_parameter("ground_horizon_color", hor_col.darkened(0.22))
+				_sky_shader_mat.set_shader_parameter("ground_bottom_color", ground_bot)
+				_sky_shader_mat.set_shader_parameter("sun_dir", sun_dir_vec)
+				_sky_shader_mat.set_shader_parameter("daylight_factor", _daylight_factor)
+			elif env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
 				var psky := env.sky.sky_material as ProceduralSkyMaterial
 				psky.sky_top_color = top_col
 				psky.sky_horizon_color = hor_col
@@ -466,12 +537,45 @@ func _apply_day_night_lighting() -> void:
 				psky.ground_bottom_color = ground_bot
 			env.fog_light_color = hor_col
 			env.volumetric_fog_albedo = hor_col.lerp(Color.WHITE, 0.25)
+		elif env.sky != null and env.sky.sky_material == _sky_shader_mat and _sky_shader_mat != null:
+			_sky_shader_mat.set_shader_parameter("sun_dir", sun_dir_vec)
+			_sky_shader_mat.set_shader_parameter("daylight_factor", _daylight_factor)
+
+		var dist_fog := clampf(float(post.get("distance_fog_density", 0.0045)), 0.0, 0.1)
+		if not _bypass_polish:
+			env.fog_density = dist_fog + _rain_strength * 0.0045 + _thunder_strength * 0.0035
 
 	if _terrain_material != null:
 		_terrain_material.set_shader_parameter("daylight_factor", _daylight_factor)
 	if _water_material != null:
 		_water_material.set_shader_parameter("daylight_factor", _daylight_factor)
 		_water_material.set_shader_parameter("sky_reflect_color", hor_col)
+
+
+func _apply_weather_uniforms() -> void:
+	var wcfg: Dictionary = _profile.get("weather", {})
+	var weather_on := (not _bypass_polish) and bool(wcfg.get("enabled", true))
+	var stars_on := 1.0 if (not _bypass_polish and bool(wcfg.get("stars_enabled", true))) else 0.0
+	var star_dens := clampf(float(wcfg.get("star_density", 0.78)), 0.0, 1.5)
+	var moon_ph_on := 1.0 if bool(wcfg.get("moon_phases_enabled", true)) else 0.0
+	var wet_gloss := clampf(float(wcfg.get("wet_ground_gloss", 0.82)), 0.0, 1.0) if (weather_on and bool(wcfg.get("wet_ground_enabled", true))) else 0.0
+	var eff_rain := _rain_strength if weather_on else 0.0
+	var eff_thunder := _thunder_strength if weather_on else 0.0
+	var eff_flash := _lightning_flash if (weather_on and bool(wcfg.get("lightning_enabled", true))) else 0.0
+
+	if _sky_shader_mat != null:
+		_sky_shader_mat.set_shader_parameter("rain_strength", eff_rain)
+		_sky_shader_mat.set_shader_parameter("thunder_strength", eff_thunder)
+		_sky_shader_mat.set_shader_parameter("lightning_flash", eff_flash)
+		_sky_shader_mat.set_shader_parameter("stars_enabled", stars_on)
+		_sky_shader_mat.set_shader_parameter("star_density", star_dens)
+		_sky_shader_mat.set_shader_parameter("moon_phases_enabled", moon_ph_on)
+		_sky_shader_mat.set_shader_parameter("moon_phase", _moon_phase)
+	if _terrain_material != null:
+		_terrain_material.set_shader_parameter("rain_wetness", _rain_wetness if weather_on else 0.0)
+		_terrain_material.set_shader_parameter("wet_ground_gloss", wet_gloss)
+	if _water_material != null:
+		_water_material.set_shader_parameter("rain_strength", eff_rain)
 
 
 static func _color_delta(a: Color, b: Color) -> float:
@@ -514,6 +618,7 @@ func _apply_shader_uniforms() -> void:
 			"tint_deep",
 			Color.from_string(str(wcfg.get("tint_deep", "#1C5E8A")), Color(0.110, 0.369, 0.541))
 		)
+	_apply_weather_uniforms()
 
 
 func _build_material_lut(layers: PackedStringArray) -> ImageTexture:
@@ -748,5 +853,24 @@ static func default_profile_dict() -> Dictionary:
 			"camera_damping": 14.0,
 			"dof_in_dialogue_enabled": true,
 			"dof_blur_amount": 0.08,
+		},
+		"weather": {
+			"enabled": true,
+			"default_weather": "clear",
+			"auto_cycle_enabled": true,
+			"clear_duration_sec": 600,
+			"rain_duration_sec": 240,
+			"thunder_chance": 0.25,
+			"clouds_enabled": true,
+			"cloud_height": 68.0,
+			"cloud_coverage": 0.48,
+			"cloud_speed": 0.55,
+			"stars_enabled": true,
+			"star_density": 0.78,
+			"moon_phases_enabled": true,
+			"rain_intensity": 1.0,
+			"wet_ground_enabled": true,
+			"wet_ground_gloss": 0.82,
+			"lightning_enabled": true,
 		},
 	}

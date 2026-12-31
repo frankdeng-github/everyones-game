@@ -9,6 +9,7 @@ import { initArt, loadArtGaps } from "./js/art.js";
 import { initAudio, loadAudioCatalog } from "./js/audio.js";
 import { initCards, loadWorkspaceCards, openWorkspaceCard } from "./js/cards.js";
 import { initActivity, loadFileActivity } from "./js/activity.js";
+import { initVisuals, loadVisualProfile } from "./js/visuals.js";
 
 function initTabs() {
   const tablist = document.querySelector(".studio-pane > .tablist");
@@ -30,6 +31,10 @@ function initTabs() {
       setActiveSector("maps");
       renderMapPreset();
       renderStructureEditor();
+    }
+    if (tab.id === "tab-visuals") {
+      setActiveSector("visuals");
+      loadVisualProfile();
     }
     if (tab.id === "tab-art") {
       setActiveSector("art");
@@ -180,6 +185,9 @@ async function loadProjects() {
     if (el("tab-audio")?.getAttribute("aria-selected") === "true") {
       await loadAudioCatalog();
     }
+    if (el("tab-visuals")?.getAttribute("aria-selected") === "true") {
+      await loadVisualProfile(true);
+    }
     await loadWorkspaceCards(state.activeProjectId);
     await loadFileActivity(state.activeProjectId, state.sessionId);
     await hooks.refreshProjectSessions();
@@ -207,6 +215,8 @@ async function applyDeepLink() {
     el("tab-cards")?.click();
   } else if (tab === "audio") {
     el("tab-audio")?.click();
+  } else if (tab === "visuals") {
+    el("tab-visuals")?.click();
   }
   const cardParam = params.get("card");
   if (cardParam) {
@@ -232,6 +242,7 @@ initArt();
 initAudio();
 initCards();
 initActivity();
+initVisuals();
 
 Promise.all([
   loadHealthz().then(() => loadProjects()).then(() => applyDeepLink()),

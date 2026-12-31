@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -316,5 +317,103 @@ func TestSoundGroupsAndProjectAudioBindings(t *testing.T) {
 	if len(boundByCue["smelter_open"]) == 0 || len(boundByCue["sword_stone_hit"]) == 0 || len(boundByCue["golem_hurt"]) == 0 || len(boundByCue["beacon_chime"]) == 0 {
 		t.Fatalf("expected reverse bound_to entries for smelter_open, sword_stone_hit, golem_hurt, beacon_chime; got smelter=%v sword=%v golem=%v beacon=%v",
 			boundByCue["smelter_open"], boundByCue["sword_stone_hit"], boundByCue["golem_hurt"], boundByCue["beacon_chime"])
+	}
+}
+
+func TestVisualProfileGetAndPut(t *testing.T) {
+	tmp := t.TempDir()
+	baseData := filepath.Join(tmp, "data")
+	projDir := filepath.Join(tmp, "projects", "demo")
+	if err := os.MkdirAll(baseData, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(baseData, "visual_profile.json"), []byte(`{
+  "schema_version": 1,
+  "preset_name": "sunlit_cedar",
+  "quality_tier": "medium",
+  "weather": {
+    "enabled": true,
+    "default_weather": "clear",
+    "cloud_height": 68.0
+  }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(tmp, t.TempDir(), nil, nil)
+	svc.SetProjectResolver(func(id string) (string, bool) {
+		if id == "demo" {
+			return projDir, true
+		}
+		return "", false
+	})
+	mux := http.NewServeMux()
+	svc.RegisterRoutes(mux)
+
+	// 1. GET merged profile for project demo
+	reqGet := httptest.NewRequest(http.MethodGet, "/api/v1/workbench/visual-profile?project_id=demo", nil)
+	reqGet.RemoteAddr = "127.0.0.1:54321"
+	recGet := httptest.NewRecorder()
+	mux.ServeHTTP(recGet, reqGet)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("expected 200 GET visual-profile, got %d: %s", recGet.Code, recGet.Body.String())
+	}
+
+	// 2. PUT invalid weather value -> 400
+	reqBad := httptest.NewRequest(http.MethodPut, "/api/v1/workbench/visual-profile", strings.NewReader(`{
+		"project_id": "demo",
+		"profile": { "weather": { "default_weather": "tornado" } }
+	}`))
+	reqBad.RemoteAddr = "127.0.0.1:54321"
+	recBad := httptest.NewRecorder()
+	mux.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid weather kind, got %d: %s", recBad.Code, recBad.Body.String())
+	}
+
+	// 3. PUT valid weather + cloud/star update -> persists to project visual_profile.json
+	reqPut := httptest.NewRequest(http.MethodPut, "/api/v1/workbench/visual-profile", strings.NewReader(`{
+		"project_id": "demo",
+		"profile": {
+			"quality_tier": "high",
+			"weather": {
+				"default_weather": "rain",
+				"cloud_height": 74.0,
+				"star_density": 1.15,
+				"wet_ground_gloss": 0.90
+			}
+		}
+	}`))
+	reqPut.RemoteAddr = "127.0.0.1:54321"
+	recPut := httptest.NewRecorder()
+	mux.ServeHTTP(recPut, reqPut)
+	if recPut.Code != http.StatusOK {
+		t.Fatalf("expected 200 PUT visual-profile, got %d: %s", recPut.Code, recPut.Body.String())
+	}
+
+	// 4. Re-GET confirms merged saved project fields
+	reqGet2 := httptest.NewRequest(http.MethodGet, "/api/v1/workbench/visual-profile?project_id=demo", nil)
+	reqGet2.RemoteAddr = "127.0.0.1:54321"
+	recGet2 := httptest.NewRecorder()
+	mux.ServeHTTP(recGet2, reqGet2)
+	if recGet2.Code != http.StatusOK {
+		t.Fatalf("expected 200 re-GET visual-profile, got %d", recGet2.Code)
+	}
+	var body struct {
+		HasOverride bool           `json:"has_project_override"`
+		Profile     map[string]any `json:"profile"`
+	}
+	if err := json.Unmarshal(recGet2.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !body.HasOverride {
+		t.Fatalf("expected has_project_override=true after PUT")
+	}
+	wMap, _ := body.Profile["weather"].(map[string]any)
+	if wMap["default_weather"] != "rain" || wMap["cloud_height"] != float64(74) {
+		t.Fatalf("unexpected persisted weather fields: %v", wMap)
 	}
 }

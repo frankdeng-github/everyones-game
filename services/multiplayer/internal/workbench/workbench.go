@@ -106,6 +106,8 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/workbench/art/prompt/specs/{asset_id}", s.handlePutPromptSpec)
 	mux.HandleFunc("POST /api/v1/workbench/art/prompt/compile", s.handleCompilePrompt)
 	mux.HandleFunc("GET /api/v1/workbench/audio/catalog", s.handleAudioCatalog)
+	mux.HandleFunc("GET /api/v1/workbench/visual-profile", s.handleGetVisualProfile)
+	mux.HandleFunc("PUT /api/v1/workbench/visual-profile", s.handlePutVisualProfile)
 	mux.HandleFunc("POST /api/v1/workbench/audio/generate", s.handleAudioGenerate)
 	mux.HandleFunc("POST /api/v1/workbench/audio/generate-starter", s.handleAudioGenerateStarter)
 	mux.HandleFunc("POST /api/v1/workbench/audio/upload/{name}", s.handleAudioUpload)

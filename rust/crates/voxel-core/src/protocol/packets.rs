@@ -330,6 +330,22 @@ pub struct WorldSnapshot {
     pub day_time_ticks: u64,
     #[serde(default = "default_daylight")]
     pub daylight_factor: f32,
+    #[serde(default = "default_weather_str")]
+    pub weather: String,
+    #[serde(default)]
+    pub rain_strength: f32,
+    #[serde(default)]
+    pub thunder_strength: f32,
+    #[serde(default)]
+    pub lightning_flash: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lightning_pos: Option<[f32; 3]>,
+    #[serde(default)]
+    pub moon_phase: u8,
+    #[serde(default)]
+    pub weather_remaining_ticks: u64,
+    #[serde(default = "default_true")]
+    pub do_weather_cycle: bool,
     #[serde(default)]
     pub falling_blocks: Vec<FallingBlockSnapshot>,
     pub perf: PerfStatsSnapshot,
@@ -341,6 +357,10 @@ fn default_true() -> bool {
 
 fn default_daylight() -> f32 {
     1.0
+}
+
+fn default_weather_str() -> String {
+    "clear".to_string()
 }
 
 #[derive(Debug, Clone)]

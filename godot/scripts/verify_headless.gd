@@ -445,14 +445,27 @@ func _init() -> void:
 		quit(1)
 		return
 
-	# F4 VisualTuningPanel floating resize/reset clamping, responsive font scaling & read-only foliage query check
-	vtp.call("set_floating_rect", Vector2(40.0, 40.0), Vector2(460.0, 400.0))
+	# Unified Esc/F4 panel tab switching, draggable UI scale slider (80%-250%) & weather command checks
+	vtp.call("set_ui_scale", 0.90, false)
 	var small_font_sz: int = int(vtp.call("get_body_font_size"))
+	vtp.call("set_ui_scale", 1.80, false)
+	var large_font_sz: int = int(vtp.call("get_body_font_size"))
 	vtp.call("set_floating_rect", Vector2(40.0, 40.0), Vector2(820.0, 620.0))
 	var resized_sz: Vector2 = vtp.size
-	var large_font_sz: int = int(vtp.call("get_body_font_size"))
 	if resized_sz.x < 400.0 or resized_sz.y < 340.0 or large_font_sz <= small_font_sz:
 		printerr("[HEADLESS_VERIFY] FAIL: VisualTuningPanel scaling mismatch size=%s font %d->%d" % [str(resized_sz), small_font_sz, large_font_sz])
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	vtp.call("set_active_tab", 0)
+	if int(vtp.call("get_active_tab")) != 0:
+		printerr("[HEADLESS_VERIFY] FAIL: Unified Esc/F4 panel failed to switch to game tab 0")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	vtp.call("set_active_tab", 1)
+	if int(vtp.call("get_active_tab")) != 1:
+		printerr("[HEADLESS_VERIFY] FAIL: Unified Esc/F4 panel failed to switch to visual tab 1")
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
@@ -463,6 +476,13 @@ func _init() -> void:
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
+	var weather_res = JSON.parse_string(world_node.execute_command("/weather rain 20"))
+	if typeof(weather_res) != TYPE_DICTIONARY or not bool(weather_res.get("ok", false)):
+		printerr("[HEADLESS_VERIFY] FAIL: /weather rain 20 failed: %s" % str(weather_res))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	world_node.execute_command("/weather clear")
 	var srv_before_spots: int = int(world_node.get_server_loaded_chunk_count())
 	var grass_spots: PackedVector3Array = world_node.call("get_loaded_surface_spots", 0, 0, 20, "grass")
 	var srv_after_spots: int = int(world_node.get_server_loaded_chunk_count())

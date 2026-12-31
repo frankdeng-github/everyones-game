@@ -287,6 +287,9 @@ fn world_meta_and_data_fixer_migrations() {
         dropped_items: vec![],
         keep_inventory: false,
         day_time_ticks: 1000,
+        weather: "clear".to_string(),
+        weather_remaining_ticks: 0,
+        do_weather_cycle: true,
     };
     WorldMetaSave::write_atomic(&root, &meta).unwrap();
     let loaded = DataFixer::load_world_meta(&root).unwrap().unwrap();

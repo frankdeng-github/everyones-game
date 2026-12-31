@@ -44,6 +44,97 @@ pub enum GiMode {
     Sdfgi,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WeatherKind {
+    #[default]
+    Clear,
+    Rain,
+    Thunder,
+}
+
+impl WeatherKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Rain => "rain",
+            Self::Thunder => "thunder",
+        }
+    }
+
+    pub fn parse_loose(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "clear" | "sun" | "sunny" => Some(Self::Clear),
+            "rain" | "rainy" => Some(Self::Rain),
+            "thunder" | "storm" | "thunderstorm" => Some(Self::Thunder),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WeatherProfile {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub default_weather: WeatherKind,
+    #[serde(default = "default_true")]
+    pub auto_cycle_enabled: bool,
+    #[serde(default = "default_clear_duration_sec")]
+    pub clear_duration_sec: u32,
+    #[serde(default = "default_rain_duration_sec")]
+    pub rain_duration_sec: u32,
+    #[serde(default = "default_thunder_chance")]
+    pub thunder_chance: f32,
+    #[serde(default = "default_true")]
+    pub clouds_enabled: bool,
+    #[serde(default = "default_cloud_height")]
+    pub cloud_height: f32,
+    #[serde(default = "default_cloud_coverage")]
+    pub cloud_coverage: f32,
+    #[serde(default = "default_cloud_speed")]
+    pub cloud_speed: f32,
+    #[serde(default = "default_true")]
+    pub stars_enabled: bool,
+    #[serde(default = "default_star_density")]
+    pub star_density: f32,
+    #[serde(default = "default_true")]
+    pub moon_phases_enabled: bool,
+    #[serde(default = "default_one")]
+    pub rain_intensity: f32,
+    #[serde(default = "default_true")]
+    pub wet_ground_enabled: bool,
+    #[serde(default = "default_wet_ground_gloss")]
+    pub wet_ground_gloss: f32,
+    #[serde(default = "default_true")]
+    pub lightning_enabled: bool,
+}
+
+impl Default for WeatherProfile {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_weather: WeatherKind::Clear,
+            auto_cycle_enabled: true,
+            clear_duration_sec: default_clear_duration_sec(),
+            rain_duration_sec: default_rain_duration_sec(),
+            thunder_chance: default_thunder_chance(),
+            clouds_enabled: true,
+            cloud_height: default_cloud_height(),
+            cloud_coverage: default_cloud_coverage(),
+            cloud_speed: default_cloud_speed(),
+            stars_enabled: true,
+            star_density: default_star_density(),
+            moon_phases_enabled: true,
+            rain_intensity: default_one(),
+            wet_ground_enabled: true,
+            wet_ground_gloss: default_wet_ground_gloss(),
+            lightning_enabled: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LightingProfile {
@@ -338,6 +429,8 @@ pub struct VisualProfileDef {
     pub ecology: EcologyVisualProfile,
     #[serde(default)]
     pub character_and_feel: CharacterAndFeelProfile,
+    #[serde(default)]
+    pub weather: WeatherProfile,
 }
 
 impl Default for VisualProfileDef {
@@ -352,6 +445,7 @@ impl Default for VisualProfileDef {
             water: WaterVisualProfile::default(),
             ecology: EcologyVisualProfile::default(),
             character_and_feel: CharacterAndFeelProfile::default(),
+            weather: WeatherProfile::default(),
         }
     }
 }
@@ -628,6 +722,54 @@ impl VisualProfileDef {
             0.0,
             0.5,
         )?;
+        if self.weather.clear_duration_sec < 10 || self.weather.clear_duration_sec > 86_400 {
+            return Err(DataError::InvalidVisualProfile {
+                reason: format!(
+                    "weather.clear_duration_sec ({}) must be within [10, 86400]",
+                    self.weather.clear_duration_sec
+                ),
+            });
+        }
+        if self.weather.rain_duration_sec < 10 || self.weather.rain_duration_sec > 86_400 {
+            return Err(DataError::InvalidVisualProfile {
+                reason: format!(
+                    "weather.rain_duration_sec ({}) must be within [10, 86400]",
+                    self.weather.rain_duration_sec
+                ),
+            });
+        }
+        check_range(
+            "weather.thunder_chance",
+            self.weather.thunder_chance,
+            0.0,
+            1.0,
+        )?;
+        check_range(
+            "weather.cloud_height",
+            self.weather.cloud_height,
+            24.0,
+            256.0,
+        )?;
+        check_range(
+            "weather.cloud_coverage",
+            self.weather.cloud_coverage,
+            0.0,
+            1.0,
+        )?;
+        check_range("weather.cloud_speed", self.weather.cloud_speed, 0.0, 5.0)?;
+        check_range("weather.star_density", self.weather.star_density, 0.0, 1.5)?;
+        check_range(
+            "weather.rain_intensity",
+            self.weather.rain_intensity,
+            0.0,
+            2.0,
+        )?;
+        check_range(
+            "weather.wet_ground_gloss",
+            self.weather.wet_ground_gloss,
+            0.0,
+            1.0,
+        )?;
         Ok(())
     }
 
@@ -812,4 +954,28 @@ fn default_camera_damping() -> f32 {
 }
 fn default_dof_blur_amount() -> f32 {
     0.08
+}
+fn default_clear_duration_sec() -> u32 {
+    600
+}
+fn default_rain_duration_sec() -> u32 {
+    240
+}
+fn default_thunder_chance() -> f32 {
+    0.25
+}
+fn default_cloud_height() -> f32 {
+    68.0
+}
+fn default_cloud_coverage() -> f32 {
+    0.48
+}
+fn default_cloud_speed() -> f32 {
+    0.55
+}
+fn default_star_density() -> f32 {
+    0.78
+}
+fn default_wet_ground_gloss() -> f32 {
+    0.82
 }

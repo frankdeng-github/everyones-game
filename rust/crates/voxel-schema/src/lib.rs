@@ -41,7 +41,8 @@ pub use types::{
 pub use visual_profile::{
     BlockSurfaceMaterial, CharacterAndFeelProfile, EcologyVisualProfile, GiMode, LightingProfile,
     PostProcessProfile, QualityTier, SkyMode, TerrainMaterialProfile, TonemapMode,
-    VisualProfileDef, WaterVisualProfile, CURRENT_VISUAL_PROFILE_SCHEMA_VERSION,
+    VisualProfileDef, WaterVisualProfile, WeatherKind, WeatherProfile,
+    CURRENT_VISUAL_PROFILE_SCHEMA_VERSION,
 };
 pub use world_meta::{
     BeaconSaveState, CompanionSaveState, DroppedItemSaveState, EntitySaveState, PlayerSaveState,

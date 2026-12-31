@@ -1,5 +1,5 @@
 use crate::DimensionId;
-use voxel_schema::{GameDataRegistry, GameMode};
+use voxel_schema::{GameDataRegistry, GameMode, WeatherKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandResult {
@@ -77,6 +77,11 @@ pub enum ParsedCommand {
         ticks: u64,
     },
     TimeQuery,
+    WeatherSet {
+        weather: WeatherKind,
+        duration_sec: Option<u32>,
+    },
+    WeatherQuery,
     Help,
 }
 
@@ -225,7 +230,9 @@ impl CommandDispatcher {
             "kill_mobs" => Ok(ParsedCommand::KillMobs),
             "gamerule" => {
                 if parts.len() < 2 || parts.len() > 3 {
-                    return Err("Usage: /gamerule <keepInventory> [true|false]".to_string());
+                    return Err(
+                        "Usage: /gamerule <keepInventory|doWeatherCycle> [true|false]".to_string(),
+                    );
                 }
                 let rule = parts[1].to_string();
                 let value = if parts.len() == 3 {
@@ -273,6 +280,31 @@ impl CommandDispatcher {
                 }
                 Err("Usage: /time set <day|noon|sunset|night|midnight|sunrise|<ticks>> | /time query".to_string())
             }
+            "weather" => {
+                if parts.len() == 2 && parts[1].eq_ignore_ascii_case("query") {
+                    return Ok(ParsedCommand::WeatherQuery);
+                }
+                if parts.len() == 2 || parts.len() == 3 {
+                    if let Some(weather) = WeatherKind::parse_loose(parts[1]) {
+                        let duration_sec = if parts.len() == 3 {
+                            let secs = parts[2]
+                                .parse::<u32>()
+                                .map_err(|_| format!("Invalid duration seconds: {}", parts[2]))?;
+                            Some(secs.clamp(5, 86_400))
+                        } else {
+                            None
+                        };
+                        return Ok(ParsedCommand::WeatherSet {
+                            weather,
+                            duration_sec,
+                        });
+                    }
+                }
+                Err(
+                    "Usage: /weather <clear|rain|thunder> [duration_sec] | /weather query"
+                        .to_string(),
+                )
+            }
             "summon" => {
                 if parts.len() != 2 && parts.len() != 5 {
                     return Err("Usage: /summon <entity_key> [x y z]".to_string());
@@ -305,6 +337,6 @@ impl CommandDispatcher {
     }
 
     pub fn help_text() -> &'static str {
-        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /summon <entity_key> [x y z], /heal, /kill_mobs, /gamerule <keepInventory> [true|false], /gamemode <survival|creative>, /time set <day|noon|sunset|night|midnight|<ticks>>, /time query, /help"
+        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /summon <entity_key> [x y z], /heal, /kill_mobs, /gamerule <keepInventory|doWeatherCycle> [true|false], /gamemode <survival|creative>, /time set <day|noon|sunset|night|midnight|<ticks>>, /time query, /weather <clear|rain|thunder> [sec], /weather query, /help"
     }
 }

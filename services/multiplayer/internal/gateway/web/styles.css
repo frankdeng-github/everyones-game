@@ -1533,3 +1533,67 @@ tr.selected-row { background: #F5E6DA; }
     background: var(--accent-terracotta);
   }
 }
+
+/* Visuals & Weather Workshop */
+.visuals-preview-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.visuals-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.visuals-canvas {
+  width: 100%;
+  height: auto;
+  max-height: 210px;
+  border-radius: 8px;
+  border: 1px solid rgba(43, 36, 29, 0.25);
+  image-rendering: pixelated;
+  display: block;
+}
+.visuals-preview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+}
+.visuals-inline-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  flex: 1;
+  min-width: 200px;
+}
+.visuals-inline-slider input[type="range"] {
+  flex: 1;
+}
+.visuals-section-card {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+}
+.visuals-section-card h4 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: var(--ink, #261F18);
+}
+.visuals-params-grid {
+  margin-top: 8px;
+}
+.visuals-range-field em {
+  font-style: normal;
+  color: var(--accent-terracotta);
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}

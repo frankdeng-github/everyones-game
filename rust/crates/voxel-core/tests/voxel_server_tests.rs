@@ -1904,3 +1904,68 @@ fn chopping_tree_trunk_decays_disconnected_leaves_quickly_and_respects_connectiv
         "persistent player-placed leaf block must never decay"
     );
 }
+
+#[test]
+fn weather_commands_cycle_skylight_and_save_roundtrip() {
+    let reg = load_registry();
+    let dir = temp_dir("weather_sim_test");
+    let (_client_tx, server_tx) = LocalTransport::pair();
+    let mut srv =
+        IntegratedServer::new_with_storage(42, Arc::clone(&reg), dir.clone(), Box::new(server_tx));
+
+    assert!(srv.execute_command_direct("/time set noon").ok);
+    srv.tick(0.05);
+    let clear_daylight = srv.snapshot().daylight_factor;
+    assert_eq!(srv.snapshot().weather, "clear");
+    assert!(clear_daylight > 0.9);
+
+    // Switch to rain -> rain_strength ramps up and attenuates daylight.
+    assert!(srv.execute_command_direct("/weather rain 15").ok);
+    for _ in 0..90 {
+        srv.tick(0.05);
+    }
+    let rain_snap = srv.snapshot();
+    assert_eq!(rain_snap.weather, "rain");
+    assert!(rain_snap.rain_strength > 0.95);
+    assert!(
+        rain_snap.daylight_factor < clear_daylight * 0.85,
+        "rain must darken skylight: clear={clear_daylight} rain={}",
+        rain_snap.daylight_factor
+    );
+
+    // Switch to thunder -> thunder_strength ramps up and eventually triggers lightning flash.
+    assert!(srv.execute_command_direct("/weather thunder 30").ok);
+    let mut saw_lightning = false;
+    for _ in 0..160 {
+        srv.tick(0.05);
+        if srv.snapshot().lightning_flash > 0.5 {
+            saw_lightning = true;
+            break;
+        }
+    }
+    assert!(
+        saw_lightning,
+        "thunderstorm must trigger at least one lightning flash"
+    );
+    assert!(
+        srv.execute_command_direct("/gamerule doWeatherCycle false")
+            .ok
+    );
+    assert!(!srv.snapshot().do_weather_cycle);
+
+    // Persist weather state via /save and verify reload restores thunder + doWeatherCycle=false.
+    assert!(srv.execute_command_direct("/save").ok);
+    let meta_path = dir.join(WORLD_META_FILE);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !meta_path.is_file() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(meta_path.is_file());
+    let (_c2, s2) = LocalTransport::pair();
+    let srv2 = IntegratedServer::new_with_storage(42, Arc::clone(&reg), dir.clone(), Box::new(s2));
+    assert_eq!(srv2.snapshot().weather, "thunder");
+    assert!(!srv2.snapshot().do_weather_cycle);
+    assert!(srv2.snapshot().rain_strength > 0.9);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
