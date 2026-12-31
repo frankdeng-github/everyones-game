@@ -611,11 +611,12 @@ mod tests {
             .join("../../..")
             .join("data");
         let reg = GameDataRegistry::load_from_dir(&data_dir).expect("load data dir");
-        assert_eq!(reg.blocks.len(), 12);
+        assert_eq!(reg.blocks.len(), 13);
         assert_eq!(reg.block_id("air"), Some(0));
         assert_eq!(reg.block_id("everyones_game:air"), Some(0));
         assert_eq!(reg.block_id("camp_beacon"), Some(11));
-        assert_eq!(reg.recipes.len(), 12);
+        assert_eq!(reg.block_id("torch"), Some(12));
+        assert_eq!(reg.recipes.len(), 13);
         assert_eq!(reg.biomes.len(), 4);
         assert_eq!(reg.entities.len(), 6);
         assert_eq!(reg.structures.len(), 2);

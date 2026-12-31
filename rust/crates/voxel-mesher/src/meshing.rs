@@ -17,12 +17,15 @@ pub struct ChunkMeshData {
     pub collision_triangles: Vec<[f32; 3]>,
 }
 
-/// Liquids (non-solid + transparent) are rendered in the translucent pass.
+/// Liquids (non-solid + transparent + replaceable, e.g. water) are rendered in the translucent pass.
 #[inline]
 pub fn is_translucent_liquid(block_id: BlockId, registry: &GameDataRegistry) -> bool {
+    if block_id == 0 {
+        return false;
+    }
     registry
         .block(block_id)
-        .map(|b| !b.solid && b.transparent)
+        .map(|b| !b.solid && b.transparent && b.replaceable)
         .unwrap_or(false)
 }
 
@@ -85,6 +88,48 @@ impl<'a> ChunkNeighborhood<'a> {
             c.get(lx, ly, lz)
         })
     }
+
+    /// Sample `(sky_light, block_light)` in `0..=15` at `(x, y, z)`.
+    /// Defaults to `(15, 0)` when a chunk has no computed `ChunkLight` or is above loaded chunks.
+    #[inline]
+    pub fn lookup_light(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
+        let dx = if x < 0 {
+            -1
+        } else if x >= CHUNK_SIZE_I32 {
+            1
+        } else {
+            0
+        };
+        let dy = if y < 0 {
+            -1
+        } else if y >= CHUNK_SIZE_I32 {
+            1
+        } else {
+            0
+        };
+        let dz = if z < 0 {
+            -1
+        } else if z >= CHUNK_SIZE_I32 {
+            1
+        } else {
+            0
+        };
+
+        let idx = ((dy + 1) * 3 + (dz + 1)) * 3 + (dx + 1);
+        match self.chunks[idx as usize] {
+            Some(c) => match c.light() {
+                Some(l) => {
+                    let lx = (x - dx * CHUNK_SIZE_I32) as usize;
+                    let ly = (y - dy * CHUNK_SIZE_I32) as usize;
+                    let lz = (z - dz * CHUNK_SIZE_I32) as usize;
+                    let vi = ChunkData::voxel_index(lx, ly, lz);
+                    (l.get_sky(vi), l.get_block(vi))
+                }
+                None => (15, 0),
+            },
+            None => (15, 0),
+        }
+    }
 }
 
 pub struct GreedyMesher;
@@ -101,6 +146,8 @@ struct FaceCell {
     block_id: BlockId,
     tex_layer: u16,
     emissive: u8,
+    sky_light: u8,
+    block_light: u8,
     ao: [u8; 4],
 }
 
@@ -233,12 +280,16 @@ fn build_slice_mask(
                 .and_then(|name| registry.texture_layer_by_name.get(name).copied())
                 .unwrap_or(0);
             let emissive = block_def.map(|b| b.light_emission).unwrap_or(0);
+            let (sky_light, raw_blk) = neighbors.lookup_light(np[0], np[1], np[2]);
+            let block_light = raw_blk.max(emissive);
             let ao = compute_face_ao(neighbors, registry, np, face.u, face.v);
 
             mask[cell_idx] = Some(FaceCell {
                 block_id,
                 tex_layer,
                 emissive,
+                sky_light,
+                block_light,
                 ao,
             });
         }
@@ -298,9 +349,11 @@ fn emit_quad(
     let uv2 = [cell.tex_layer as f32, cell.emissive as f32];
     mesh.uv2s.extend_from_slice(&[uv2; 4]);
 
+    let sky_f = cell.sky_light as f32 / 15.0;
+    let blk_f = cell.block_light as f32 / 15.0;
     for &a in &cell.ao {
         let av = ao_value(a);
-        mesh.colors.push([av, av, av, 1.0]);
+        mesh.colors.push([av, sky_f, blk_f, 1.0]);
     }
 
     // Determine winding so (v1 - v0) x (v2 - v0) . normal > 0

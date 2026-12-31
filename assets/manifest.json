@@ -118,6 +118,15 @@
       "source": "starter"
     },
     {
+      "name": "torch",
+      "path": "assets/textures/blocks/torch.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "starter"
+    },
+    {
       "name": "water",
       "path": "assets/textures/blocks/water.png",
       "size": [

@@ -7,6 +7,7 @@
   { "key": "sand", "name": "Sand", "max_stack": 64, "place_block": "sand", "kind": "block" },
   { "key": "coal", "name": "Coal", "max_stack": 64, "place_block": null, "kind": "material" },
   { "key": "stick", "name": "木棍", "max_stack": 64, "place_block": null, "kind": "material" },
+  { "key": "torch", "name": "火把", "max_stack": 64, "place_block": "torch", "kind": "block" },
   { "key": "camp_beacon", "name": "Camp Beacon", "max_stack": 16, "place_block": "camp_beacon", "kind": "block" },
   { "key": "wood_pickaxe", "name": "木镐", "max_stack": 1, "place_block": null, "kind": "tool", "tool_type": "pickaxe", "mining_speed": 2.0, "harvest_tier": 1, "max_durability": 59, "attack_damage": 2.0, "attack_speed": 1.2, "sounds": { "hit": "sword_wood_hit" } },
   { "key": "wood_axe", "name": "木斧", "max_stack": 1, "place_block": null, "kind": "tool", "tool_type": "axe", "mining_speed": 2.0, "harvest_tier": 1, "max_durability": 59, "attack_damage": 7.0, "attack_speed": 0.8, "sounds": { "hit": "sword_wood_hit" } },

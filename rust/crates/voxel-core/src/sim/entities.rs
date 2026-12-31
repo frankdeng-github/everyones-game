@@ -4,8 +4,8 @@ use crate::phys::{sweep_aabb, Aabb};
 use crate::DimensionId;
 use crate::{CombatEvent, EntitySnapshot};
 use voxel_schema::{
-    EntityAiProfile, EntityCategory, EntityDef, EntitySaveState, GameDataRegistry, MapMarkerDef,
-    MapMarkerKind, WorldPresetDef,
+    EntityAiProfile, EntityCategory, EntityDef, EntityFaction, EntitySaveState, GameDataRegistry,
+    MapMarkerDef, MapMarkerKind, WorldPresetDef,
 };
 
 const GRAVITY: f32 = 20.0;
@@ -111,6 +111,7 @@ pub struct WorldPhysicsView<'a> {
     pub is_chunk_loaded: &'a dyn Fn(i32, i32) -> bool,
     pub ground_y_at: &'a dyn Fn(i32, i32) -> Option<f32>,
     pub biome_at: &'a dyn Fn(i32, i32) -> Option<String>,
+    pub light_at: &'a dyn Fn(i32, i32, i32) -> u8,
 }
 
 pub struct EntityTickResult {
@@ -796,6 +797,11 @@ impl EntityManager {
             let Some(oy) = (world.ground_y_at)(ox, oz) else {
                 continue;
             };
+            if chosen.resolved_faction() == EntityFaction::Hostile
+                && (world.light_at)(ox, oy.floor() as i32, oz) > 7
+            {
+                continue;
+            }
             let pos = [ox as f32 + 0.5, oy, oz as f32 + 0.5];
             if self
                 .spawn_entity(

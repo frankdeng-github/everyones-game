@@ -23,6 +23,10 @@ fn default_air_ticks() -> i16 {
     300
 }
 
+fn default_day_time_ticks() -> u64 {
+    1000
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayerSaveState {
     pub dimension: ResourceId,
@@ -109,6 +113,8 @@ pub struct WorldMetaSave {
     pub dropped_items: Vec<DroppedItemSaveState>,
     #[serde(default)]
     pub keep_inventory: bool,
+    #[serde(default = "default_day_time_ticks")]
+    pub day_time_ticks: u64,
 }
 
 impl WorldMetaSave {

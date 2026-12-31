@@ -644,3 +644,83 @@ fn client_world_step_player_kinematics_matches_mc_jump_and_slipperiness() {
         v[0]
     );
 }
+
+#[test]
+fn mesher_packs_ao_sky_and_block_light_into_vertex_colors() {
+    use voxel_core::{compute_chunk_light_local, ChunkLight};
+    use voxel_mesher::{is_translucent_liquid, GreedyMesher};
+
+    let reg = Arc::new(load_registry());
+    let stone = reg.block_id("stone").unwrap();
+    let torch = reg.block_id("torch").unwrap();
+    let water = reg.block_id("water").unwrap();
+
+    assert!(
+        !is_translucent_liquid(torch, &reg),
+        "torch must render in opaque/cutout pass, not translucent water pass"
+    );
+    assert!(is_translucent_liquid(water, &reg));
+
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    for z in 0..CHUNK_SIZE {
+        for x in 0..CHUNK_SIZE {
+            chunk.set(x, 0, z, stone);
+            chunk.set(x, 12, z, stone); // solid roof blocking sky light inside room
+        }
+    }
+    chunk.set(8, 1, 8, torch);
+    compute_chunk_light_local(&mut chunk, &reg);
+
+    let mesh = GreedyMesher::mesh(&chunk, &reg);
+    assert!(
+        mesh.translucent_indices.is_empty(),
+        "torch chunk must not produce translucent liquid indices"
+    );
+    assert!(
+        mesh.colors.iter().any(|c| c[2] >= 13.0 / 15.0 - 1e-3),
+        "torch must pack high block light into COLOR.b"
+    );
+    assert!(
+        mesh.colors.iter().any(|c| c[1] < 0.15),
+        "under-roof floor must pack shadowed sky light into COLOR.g"
+    );
+    assert!(
+        mesh.colors.iter().any(|c| c[1] > 0.95),
+        "top of roof must pack full sky light into COLOR.g"
+    );
+
+    // ClientWorld processes ServerPacket::ChunkLightUpdated and triggers remesh.
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut cw = ClientWorld::new(Arc::clone(&reg), Box::new(client_tx));
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    server_tx.send(ServerPacket::ChunkLoaded {
+        pos: dpos.clone(),
+        chunk: Arc::new(chunk),
+    });
+    for _ in 0..40 {
+        cw.poll();
+        if !cw.drain_ready_meshes(4).is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let mut bright_light = ChunkLight::new_dark();
+    bright_light.data.fill(0xFF);
+    server_tx.send(ServerPacket::ChunkLightUpdated {
+        pos: dpos.clone(),
+        light: Arc::new(bright_light),
+    });
+    let mut remeshed = false;
+    for _ in 0..40 {
+        cw.poll();
+        if !cw.drain_ready_meshes(4).is_empty() {
+            remeshed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(
+        remeshed,
+        "ChunkLightUpdated must trigger client chunk remesh"
+    );
+}

@@ -1351,6 +1351,15 @@ macro_rules! define_world_bridge_class {
             }
 
             #[func]
+            pub fn get_water_flow_at(&self, pos: Vector3) -> Vector3 {
+                if let Some(cli) = self.core.client.as_ref() {
+                    let f = cli.water_flow_at([pos.x, pos.y, pos.z]);
+                    return Vector3::new(f[0], f[1], f[2]);
+                }
+                Vector3::ZERO
+            }
+
+            #[func]
             pub fn move_player_aabb(
                 &self,
                 foot_pos: Vector3,

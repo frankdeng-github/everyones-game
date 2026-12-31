@@ -185,7 +185,7 @@ impl DroppedItemManager {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn tick<FSolid, FWater>(
+    pub fn tick<FSolid, FWater, FFlow>(
         &mut self,
         dt: f32,
         tick_count: u64,
@@ -194,10 +194,12 @@ impl DroppedItemManager {
         registry: &GameDataRegistry,
         mut is_solid: FSolid,
         mut is_water: FWater,
+        mut water_flow: FFlow,
     ) -> DroppedItemTickResult
     where
         FSolid: FnMut(i32, i32, i32) -> bool,
         FWater: FnMut(i32, i32, i32) -> bool,
+        FFlow: FnMut(f32, f32, f32) -> [f32; 3],
     {
         let mut result = DroppedItemTickResult {
             picked_up: Vec::new(),
@@ -239,8 +241,9 @@ impl DroppedItemManager {
             );
             if in_water {
                 item.vel[1] = (item.vel[1] + 4.5 * dt_c).min(1.6);
-                item.vel[0] *= 0.88;
-                item.vel[2] *= 0.88;
+                let flow = water_flow(item.pos[0], item.pos[1] + 0.12, item.pos[2]);
+                item.vel[0] = item.vel[0] * 0.88 + flow[0] * dt_c * 4.0;
+                item.vel[2] = item.vel[2] * 0.88 + flow[2] * dt_c * 4.0;
             } else {
                 item.vel[1] = (item.vel[1] - ITEM_GRAVITY * dt_c) * v_drag;
                 let h_drag = if item.on_ground { g_fric } else { a_drag };

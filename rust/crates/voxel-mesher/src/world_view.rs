@@ -296,12 +296,57 @@ impl ClientWorld {
                         local.z as usize,
                         block_id,
                     );
+                    if block_id == 0 {
+                        let idx = ChunkData::voxel_index(
+                            local.x as usize,
+                            local.y as usize,
+                            local.z as usize,
+                        ) as u16;
+                        chunk_mut.clear_state_meta(idx);
+                    }
                     self.mark_dirty_with_neighbors(
                         &pos,
                         local.x as usize,
                         local.y as usize,
                         local.z as usize,
                     );
+                }
+            }
+            ServerPacket::BlockMetaUpdated { pos, local, meta } => {
+                if let Some(arc_chunk) = self.chunks.get_mut(&pos) {
+                    let chunk_mut = Arc::make_mut(arc_chunk);
+                    let idx = ChunkData::voxel_index(
+                        local.x as usize,
+                        local.y as usize,
+                        local.z as usize,
+                    ) as u16;
+                    match meta {
+                        Some(v) => chunk_mut.set_state_meta(idx, v),
+                        None => chunk_mut.clear_state_meta(idx),
+                    }
+                }
+            }
+            ServerPacket::ChunkLightUpdated { pos, light } => {
+                if let Some(arc_chunk) = self.chunks.get_mut(&pos) {
+                    Arc::make_mut(arc_chunk).set_light((*light).clone());
+                    self.dirty_chunks.insert(pos.clone());
+                    let cp = pos.pos;
+                    for (dx, dy, dz) in [
+                        (1, 0, 0),
+                        (-1, 0, 0),
+                        (0, 1, 0),
+                        (0, -1, 0),
+                        (0, 0, 1),
+                        (0, 0, -1),
+                    ] {
+                        let npos = DimChunkPos::new(
+                            pos.dim.clone(),
+                            ChunkPos::new(cp.x + dx, cp.y + dy, cp.z + dz),
+                        );
+                        if self.chunks.contains_key(&npos) {
+                            self.dirty_chunks.insert(npos);
+                        }
+                    }
                 }
             }
             ServerPacket::WorldSnapshot(mut snap) => {
@@ -403,6 +448,23 @@ impl ClientWorld {
         let chunk = self.chunks.get(&key)?;
         let id = chunk.get(local.x as usize, local.y as usize, local.z as usize);
         self.registry.block(id).map(|b| b.key.as_str())
+    }
+
+    pub fn water_flow_at(&self, pos: [f32; 3]) -> [f32; 3] {
+        let Some(water_id) = self.registry.block_id("water") else {
+            return [0.0, 0.0, 0.0];
+        };
+        voxel_core::sample_water_flow_dir_with(pos, |wp| {
+            let (cpos, lpos) = world_to_chunk_and_local(wp);
+            let dpos = DimChunkPos::new(self.active_dimension.clone(), cpos);
+            let chunk = self.chunks.get(&dpos)?;
+            if chunk.get(lpos.x as usize, lpos.y as usize, lpos.z as usize) != water_id {
+                return None;
+            }
+            let idx =
+                ChunkData::voxel_index(lpos.x as usize, lpos.y as usize, lpos.z as usize) as u16;
+            Some(chunk.state_meta(idx).unwrap_or(0) & 0x0F)
+        })
     }
 
     pub fn raycast_voxel(

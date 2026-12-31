@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
-use crate::{ChunkData, DimChunkPos, TerrainGenerator};
+use crate::{compute_chunk_light_local, ChunkData, DimChunkPos, TerrainGenerator};
 use voxel_schema::{GameDataRegistry, WorldPresetDef};
 
 pub struct GenTask {
@@ -160,12 +160,13 @@ fn gen_loop(
             continue;
         };
 
-        let chunk = TerrainGenerator::generate_chunk_with_preset(
+        let mut chunk = TerrainGenerator::generate_chunk_with_preset(
             task.seed,
             task.pos.pos,
             &registry,
             preset.as_deref(),
         );
+        compute_chunk_light_local(&mut chunk, &registry);
         let _ = tx.send(GenResult {
             pos: task.pos,
             chunk,

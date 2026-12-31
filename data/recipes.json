@@ -12,6 +12,15 @@
     "output": { "item": "stick", "count": 4 }
   },
   {
+    "key": "craft_torch",
+    "name": "制作火把",
+    "inputs": [
+      { "item": "coal", "count": 1 },
+      { "item": "stick", "count": 1 }
+    ],
+    "output": { "item": "torch", "count": 4 }
+  },
+  {
     "key": "craft_wood_pickaxe",
     "name": "制作木镐",
     "inputs": [

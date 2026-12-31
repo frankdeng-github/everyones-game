@@ -7,14 +7,18 @@ use crate::container::{
     BlockEntityTicker, ContainerId, ContainerManager, ContainerTransferError, DueBlockTick,
 };
 use crate::{
-    aabb_intersects_voxel, extract_structure_from_voxels, preview::sample_column,
-    world_to_chunk_and_local, Aabb, ChunkData, ChunkPos, DimChunkPos, DimensionId, GradientNoise,
-    TerrainGenerator, WorldVoxelPos, CHUNK_SIZE_I32, PLAYER_COLLIDER_HEIGHT, PLAYER_COLLIDER_WIDTH,
+    aabb_intersects_voxel, chunk_needs_cross_light, compute_chunk_light_local,
+    daylight_factor_for_time, effective_light_at, encode_face_normal_meta,
+    extract_structure_from_voxels, preview::sample_column, recompute_world_lighting,
+    run_random_ticks, sample_water_flow_dir, world_to_chunk_and_local, Aabb, ChunkData, ChunkPos,
+    DimChunkPos, DimensionId, FallingBlockManager, FluidScheduler, GradientNoise, TerrainGenerator,
+    WorldVoxelPos, CHUNK_SIZE_I32, DAY_LENGTH_TICKS, DEFAULT_DAY_TIME_TICKS, FLUID_TICK_INTERVAL,
+    PLAYER_COLLIDER_HEIGHT, PLAYER_COLLIDER_WIDTH, RANDOM_TICK_SPEED,
 };
 use crate::{
     BeaconPosSnapshot, BlockBreakEvent, ClientPacket, CombatEvent, CompanionState,
-    DialogueSnapshot, HotbarSlotSnapshot, InventorySlot, MiningSnapshot, PerfStatsSnapshot,
-    ServerPacket, ServerTransport, SimCommand, WorldSnapshot, PROTOCOL_VERSION,
+    DialogueSnapshot, FallingBlockSnapshot, HotbarSlotSnapshot, InventorySlot, MiningSnapshot,
+    PerfStatsSnapshot, ServerPacket, ServerTransport, SimCommand, WorldSnapshot, PROTOCOL_VERSION,
 };
 use voxel_schema::{
     BeaconSaveState, CompanionSaveState, DataFixer, GameDataRegistry, ItemStack, PlayerSaveState,
@@ -23,7 +27,7 @@ use voxel_schema::{
 
 use crate::commands::{CommandDispatcher, CommandResult, ParsedCommand};
 use crate::companion::{CompanionBrain, DeterministicGatherBrain, WorldAccess};
-use crate::entities::{EntityManager, WorldPhysicsView};
+use crate::entities::{EntityManager, SplitMix64, WorldPhysicsView};
 use crate::gen_pool::{GenPool, GenTask};
 use crate::items::{DroppedItemManager, ITEM_PICKUP_DELAY_BREAK};
 use crate::mining::{damage_item_stack, item_stack_damage, MiningState, MiningTickOutcome};
@@ -54,6 +58,9 @@ fn player_ticket_chunk_pos(player_pos: [f32; 3]) -> ChunkPos {
 struct DimensionWorld {
     chunks: HashMap<ChunkPos, Arc<ChunkData>>,
     dirty_storage: HashSet<ChunkPos>,
+    dirty_light_urgent: HashSet<ChunkPos>,
+    dirty_light_bg: HashSet<ChunkPos>,
+    fluid_scheduler: FluidScheduler,
     beacons: HashMap<[i32; 3], u64>,
 }
 
@@ -82,9 +89,12 @@ pub struct IntegratedServer {
     companions: Vec<Box<dyn CompanionBrain>>,
     pub entities: EntityManager,
     pub dropped_items: DroppedItemManager,
+    pub falling_blocks: FallingBlockManager,
     pub mining: MiningState,
     pub survival: SurvivalState,
     pub keep_inventory: bool,
+    pub day_time_ticks: u64,
+    random_tick_rng: SplitMix64,
     pub containers: ContainerManager,
     pub block_ticker: BlockEntityTicker,
     recent_combat_events: Vec<CombatEvent>,
@@ -209,6 +219,7 @@ impl IntegratedServer {
         let mut dropped_items = DroppedItemManager::new(effective_seed);
         let mut survival = SurvivalState::new(player_pos);
         let mut keep_inventory = false;
+        let mut day_time_ticks = DEFAULT_DAY_TIME_TICKS;
         let spawn_pos = player_pos;
 
         if let Some(meta) = loaded_meta {
@@ -228,6 +239,7 @@ impl IntegratedServer {
             entities.load_from_save(&registry, &meta.entities);
             dropped_items.load_from_save(&meta.dropped_items);
             keep_inventory = meta.keep_inventory;
+            day_time_ticks = meta.day_time_ticks % DAY_LENGTH_TICKS;
             active_dimension = DimensionId(meta.player.dimension.clone());
             player_pos = meta.player.position;
             survival.reset_motion_anchor(player_pos);
@@ -308,9 +320,12 @@ impl IntegratedServer {
             companions,
             entities,
             dropped_items,
+            falling_blocks: FallingBlockManager::default(),
             mining: MiningState::default(),
             survival,
             keep_inventory,
+            day_time_ticks,
+            random_tick_rng: SplitMix64::new(effective_seed ^ 0x94d0_49bb_1331_11eb),
             recent_combat_events: Vec::new(),
             recent_break_events: Vec::new(),
             recent_pickup_count: 0,
@@ -424,40 +439,188 @@ impl IntegratedServer {
             .unwrap_or(0)
     }
 
-    pub fn apply_voxel_edits(&mut self, ops: &[(WorldVoxelPos, u16)]) -> Vec<crate::VoxelEditOp> {
+    pub fn state_meta_at(&self, pos: WorldVoxelPos) -> Option<u16> {
+        let (cpos, local) = world_to_chunk_and_local(pos);
+        let idx =
+            ChunkData::voxel_index(local.x as usize, local.y as usize, local.z as usize) as u16;
+        self.dimensions
+            .get(&self.active_dimension)
+            .and_then(|dw| dw.chunks.get(&cpos))
+            .and_then(|chunk| chunk.state_meta(idx))
+    }
+
+    pub fn effective_light_at(&self, pos: WorldVoxelPos) -> u8 {
+        let daylight = daylight_factor_for_time(self.day_time_ticks);
+        self.dimensions
+            .get(&self.active_dimension)
+            .map(|dw| effective_light_at(&dw.chunks, pos, daylight))
+            .unwrap_or(((15.0 * daylight).round() as u8).min(15))
+    }
+
+    pub fn run_random_ticks_for_test(&mut self, ticks_per_chunk: usize) {
         let dim = self.active_dimension.clone();
-        let dw = self.dimensions.entry(dim.clone()).or_default();
-        let mut applied = Vec::new();
-        for &(pos, new_block) in ops {
+        let pchunk = voxel_to_chunk_pos(self.player_pos);
+        let daylight = daylight_factor_for_time(self.day_time_ticks);
+        let res = {
+            let dw = self.dimensions.entry(dim.clone()).or_default();
+            run_random_ticks(
+                &mut dw.chunks,
+                &mut dw.dirty_storage,
+                pchunk,
+                daylight,
+                &mut self.random_tick_rng,
+                &self.registry,
+                ticks_per_chunk,
+            )
+        };
+        for (pos, bid) in res.changes {
             let (cpos, local) = world_to_chunk_and_local(pos);
-            let arc_chunk = dw
-                .chunks
-                .entry(cpos)
-                .or_insert_with(|| Arc::new(ChunkData::new(cpos)));
-            let old_block = arc_chunk.get(local.x as usize, local.y as usize, local.z as usize);
-            if old_block == new_block {
-                continue;
+            if let Some(dw) = self.dimensions.get_mut(&dim) {
+                dw.dirty_light_urgent.insert(cpos);
+                dw.fluid_scheduler.enqueue_around(pos);
             }
-            let chunk_mut = Arc::make_mut(arc_chunk);
-            chunk_mut.set(
-                local.x as usize,
-                local.y as usize,
-                local.z as usize,
-                new_block,
-            );
-            dw.dirty_storage.insert(cpos);
             self.transport.send(ServerPacket::BlockDelta {
                 pos: DimChunkPos::new(dim.clone(), cpos),
                 local,
-                block_id: new_block,
+                block_id: bid,
             });
-            applied.push(crate::VoxelEditOp {
-                pos,
-                old_block,
-                new_block,
-            });
+            self.snapshot_dirty = true;
+        }
+        for (drop_pos, item_key) in res.drops {
+            if let Ok(rid) = ResourceId::parse(&item_key) {
+                self.dropped_items.spawn_drop(
+                    dim.clone(),
+                    drop_pos,
+                    ItemStack::new(rid, 1),
+                    ITEM_PICKUP_DELAY_BREAK,
+                );
+                self.snapshot_dirty = true;
+            }
+        }
+        self.flush_dirty_lighting();
+    }
+
+    pub fn apply_voxel_edits(&mut self, ops: &[(WorldVoxelPos, u16)]) -> Vec<crate::VoxelEditOp> {
+        let dim = self.active_dimension.clone();
+        let mut applied = Vec::new();
+        {
+            let dw = self.dimensions.entry(dim.clone()).or_default();
+            for &(pos, new_block) in ops {
+                let (cpos, local) = world_to_chunk_and_local(pos);
+                let arc_chunk = dw
+                    .chunks
+                    .entry(cpos)
+                    .or_insert_with(|| Arc::new(ChunkData::new(cpos)));
+                let old_block = arc_chunk.get(local.x as usize, local.y as usize, local.z as usize);
+                if old_block == new_block {
+                    continue;
+                }
+                let chunk_mut = Arc::make_mut(arc_chunk);
+                let idx =
+                    ChunkData::voxel_index(local.x as usize, local.y as usize, local.z as usize)
+                        as u16;
+                chunk_mut.set(
+                    local.x as usize,
+                    local.y as usize,
+                    local.z as usize,
+                    new_block,
+                );
+                chunk_mut.clear_state_meta(idx);
+                dw.dirty_storage.insert(cpos);
+                dw.dirty_light_urgent.insert(cpos);
+                dw.fluid_scheduler.enqueue_around(pos);
+                self.transport.send(ServerPacket::BlockDelta {
+                    pos: DimChunkPos::new(dim.clone(), cpos),
+                    local,
+                    block_id: new_block,
+                });
+                applied.push(crate::VoxelEditOp {
+                    pos,
+                    old_block,
+                    new_block,
+                });
+            }
         }
         applied
+    }
+
+    fn on_voxel_mutated(
+        &mut self,
+        dim: &DimensionId,
+        pos: WorldVoxelPos,
+        check_self_gravity: bool,
+    ) {
+        let (cpos, _) = world_to_chunk_and_local(pos);
+        let mut removed_sand = Vec::new();
+        if let Some(dw) = self.dimensions.get_mut(dim) {
+            dw.dirty_light_urgent.insert(cpos);
+            dw.fluid_scheduler.enqueue_around(pos);
+            if check_self_gravity {
+                removed_sand.extend(self.falling_blocks.trigger_column(
+                    dim,
+                    pos,
+                    &mut dw.chunks,
+                    &mut dw.dirty_storage,
+                    &self.registry,
+                ));
+            }
+            removed_sand.extend(self.falling_blocks.trigger_column(
+                dim,
+                WorldVoxelPos::new(pos.x, pos.y + 1, pos.z),
+                &mut dw.chunks,
+                &mut dw.dirty_storage,
+                &self.registry,
+            ));
+            for &(spos, _) in &removed_sand {
+                let (sc, _) = world_to_chunk_and_local(spos);
+                dw.dirty_light_urgent.insert(sc);
+                dw.fluid_scheduler.enqueue_around(spos);
+            }
+        }
+        for (spos, bid) in removed_sand {
+            let (sc, sl) = world_to_chunk_and_local(spos);
+            self.transport.send(ServerPacket::BlockDelta {
+                pos: DimChunkPos::new(dim.clone(), sc),
+                local: sl,
+                block_id: bid,
+            });
+            self.snapshot_dirty = true;
+        }
+    }
+
+    fn flush_dirty_lighting(&mut self) {
+        let dim = self.active_dimension.clone();
+        let pchunk = voxel_to_chunk_pos(self.player_pos);
+        let Some(dw) = self.dimensions.get_mut(&dim) else {
+            return;
+        };
+        if dw.dirty_light_urgent.is_empty() && dw.dirty_light_bg.is_empty() {
+            return;
+        }
+        let mut batch: Vec<ChunkPos> = dw.dirty_light_urgent.drain().collect();
+        if batch.is_empty() && !dw.dirty_light_bg.is_empty() && self.tick_count.is_multiple_of(8) {
+            if let Some(cp) = dw.dirty_light_bg.iter().copied().min_by_key(|cp| {
+                let dx = cp.x - pchunk.x;
+                let dy = cp.y - pchunk.y;
+                let dz = cp.z - pchunk.z;
+                dx * dx + dy * dy + dz * dz
+            }) {
+                dw.dirty_light_bg.remove(&cp);
+                batch.push(cp);
+            }
+        }
+        if batch.is_empty() {
+            return;
+        }
+        let changed = recompute_world_lighting(&mut dw.chunks, &batch, &self.registry);
+        for cp in changed {
+            if let Some(light) = dw.chunks.get(&cp).and_then(|c| c.light()) {
+                self.transport.send(ServerPacket::ChunkLightUpdated {
+                    pos: DimChunkPos::new(dim.clone(), cp),
+                    light: Arc::new(light.clone()),
+                });
+            }
+        }
     }
 
     pub fn reload_registry(&mut self, new_registry: Arc<GameDataRegistry>) {
@@ -469,14 +632,15 @@ impl IntegratedServer {
         self.build_world_meta()
     }
 
-    pub fn insert_chunk_for_test(&mut self, pos: DimChunkPos, chunk: ChunkData) {
+    pub fn insert_chunk_for_test(&mut self, pos: DimChunkPos, mut chunk: ChunkData) {
+        if chunk.light().is_none() {
+            compute_chunk_light_local(&mut chunk, &self.registry);
+        }
         let arc_chunk = Arc::new(chunk);
         self.pending_gen.remove(&pos);
-        self.dimensions
-            .entry(pos.dim.clone())
-            .or_default()
-            .chunks
-            .insert(pos.pos, Arc::clone(&arc_chunk));
+        let dw = self.dimensions.entry(pos.dim.clone()).or_default();
+        dw.chunks.insert(pos.pos, Arc::clone(&arc_chunk));
+        dw.dirty_light_urgent.insert(pos.pos);
         self.transport.send(ServerPacket::ChunkLoaded {
             pos,
             chunk: arc_chunk,
@@ -496,15 +660,20 @@ impl IntegratedServer {
                 .entry(pos)
                 .or_insert_with(|| {
                     newly_created = true;
-                    Arc::new(TerrainGenerator::generate_chunk_with_preset(
+                    let mut c = TerrainGenerator::generate_chunk_with_preset(
                         self.seed,
                         pos,
                         &self.registry,
                         self.active_preset.as_deref(),
-                    ))
+                    );
+                    compute_chunk_light_local(&mut c, &self.registry);
+                    Arc::new(c)
                 })
                 .clone();
             if newly_created {
+                if chunk_needs_cross_light(&dim_world.chunks, pos) {
+                    dim_world.dirty_light_bg.insert(pos);
+                }
                 self.transport.send(ServerPacket::ChunkLoaded {
                     pos: DimChunkPos::new(dim.clone(), pos),
                     chunk: Arc::clone(&chunk),
@@ -552,6 +721,10 @@ impl IntegratedServer {
         let start = Instant::now();
         let clamped_dt = dt.clamp(0.0, 0.1);
         self.tick_count = self.tick_count.wrapping_add(1);
+        self.day_time_ticks = (self.day_time_ticks + 1) % DAY_LENGTH_TICKS;
+        if self.tick_count.is_multiple_of(20) {
+            self.snapshot_dirty = true;
+        }
         self.recent_combat_events.clear();
         self.recent_break_events.clear();
         self.recent_pickup_count = 0;
@@ -593,12 +766,14 @@ impl IntegratedServer {
                         voxels: Some(voxels),
                     } => {
                         self.pending_gen.remove(&pos);
-                        let arc_chunk = Arc::new(ChunkData::from_dense(pos.pos, &voxels));
-                        self.dimensions
-                            .entry(pos.dim.clone())
-                            .or_default()
-                            .chunks
-                            .insert(pos.pos, Arc::clone(&arc_chunk));
+                        let mut chunk = ChunkData::from_dense(pos.pos, &voxels);
+                        compute_chunk_light_local(&mut chunk, &self.registry);
+                        let arc_chunk = Arc::new(chunk);
+                        let dw = self.dimensions.entry(pos.dim.clone()).or_default();
+                        dw.chunks.insert(pos.pos, Arc::clone(&arc_chunk));
+                        if chunk_needs_cross_light(&dw.chunks, pos.pos) {
+                            dw.dirty_light_bg.insert(pos.pos);
+                        }
                         self.transport.send(ServerPacket::ChunkLoaded {
                             pos,
                             chunk: arc_chunk,
@@ -631,6 +806,9 @@ impl IntegratedServer {
             if let std::collections::hash_map::Entry::Vacant(e) = dw.chunks.entry(res.pos.pos) {
                 let arc_chunk = Arc::new(res.chunk);
                 e.insert(Arc::clone(&arc_chunk));
+                if chunk_needs_cross_light(&dw.chunks, res.pos.pos) {
+                    dw.dirty_light_bg.insert(res.pos.pos);
+                }
                 self.transport.send(ServerPacket::ChunkLoaded {
                     pos: res.pos,
                     chunk: arc_chunk,
@@ -663,102 +841,7 @@ impl IntegratedServer {
             self.snapshot_dirty = true;
         }
 
-        // 6. Tick EntityManager (AI, physics, dual-track spawning, combat)
-        {
-            let dim = self.active_dimension.clone();
-            let dw_opt = self.dimensions.get(&dim);
-            let registry = &self.registry;
-            let seed = self.seed;
-            let is_solid = |x: i32, y: i32, z: i32| -> bool {
-                let Some(dw) = dw_opt else {
-                    return false;
-                };
-                let (cpos, lpos) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
-                let Some(chunk) = dw.chunks.get(&cpos) else {
-                    return false;
-                };
-                let bid = chunk.get(lpos.x as usize, lpos.y as usize, lpos.z as usize);
-                registry.block(bid).is_some_and(|b| b.solid)
-            };
-            let is_chunk_loaded = |cx: i32, cz: i32| -> bool {
-                let Some(dw) = dw_opt else {
-                    return false;
-                };
-                (-1..=3).any(|cy| dw.chunks.contains_key(&ChunkPos::new(cx, cy, cz)))
-            };
-            let ground_y_at = |x: i32, z: i32| -> Option<f32> {
-                let dw = dw_opt?;
-                let cx = x.div_euclid(CHUNK_SIZE_I32);
-                let cz = z.div_euclid(CHUNK_SIZE_I32);
-                let lx = x.rem_euclid(CHUNK_SIZE_I32) as usize;
-                let lz = z.rem_euclid(CHUNK_SIZE_I32) as usize;
-                for cy in (-1..=3).rev() {
-                    let Some(chunk) = dw.chunks.get(&ChunkPos::new(cx, cy, cz)) else {
-                        continue;
-                    };
-                    for ly in (0..CHUNK_SIZE_I32).rev() {
-                        let bid = chunk.get(lx, ly as usize, lz);
-                        if registry.block(bid).is_some_and(|b| b.solid) {
-                            return Some((cy * CHUNK_SIZE_I32 + ly + 1) as f32);
-                        }
-                    }
-                }
-                None
-            };
-            let height_noise = GradientNoise::new(seed);
-            let biome_noise = GradientNoise::new(seed.wrapping_add(crate::BIOME_NOISE_SEED_OFFSET));
-            let preset_ref = self.active_preset.as_deref();
-            let biome_at = |x: i32, z: i32| -> Option<String> {
-                let col = sample_column(x, z, registry, preset_ref, &height_noise, &biome_noise);
-                registry.biomes.get(col.biome_index).map(|b| b.key.clone())
-            };
-            let view = WorldPhysicsView {
-                is_solid: &is_solid,
-                is_chunk_loaded: &is_chunk_loaded,
-                ground_y_at: &ground_y_at,
-                biome_at: &biome_at,
-            };
-            let mut ent_res = self.entities.tick(
-                clamped_dt,
-                self.tick_count,
-                dim,
-                self.player_pos,
-                self.survival.is_creative(),
-                registry,
-                self.active_preset.as_deref(),
-                &view,
-            );
-            if ent_res.player_damage > 0.0 {
-                let dealt =
-                    self.survival
-                        .apply_damage(&mut self.player_hp, ent_res.player_damage, false);
-                if dealt > 0.0 {
-                    for ev in &mut ent_res.combat_events {
-                        if ev.kind == "entity_hit_player" {
-                            ev.damage = dealt;
-                        }
-                    }
-                    if ent_res.player_knockback.is_some() {
-                        self.pending_player_knockback = ent_res.player_knockback;
-                    }
-                    self.snapshot_dirty = true;
-                } else {
-                    ent_res
-                        .combat_events
-                        .retain(|ev| ev.kind != "entity_hit_player");
-                }
-            }
-            if !ent_res.combat_events.is_empty() {
-                self.recent_combat_events.extend(ent_res.combat_events);
-                self.snapshot_dirty = true;
-            }
-            if ent_res.changed {
-                self.snapshot_dirty = true;
-            }
-            self.check_player_death();
-        }
-
-        // 6b. Tick authoritative hold-to-mine progress
+        // 5b. Tick authoritative hold-to-mine progress
         {
             if self.survival.is_creative() && self.mining.active {
                 let dim = self.mining.dimension.clone();
@@ -810,7 +893,221 @@ impl IntegratedServer {
             }
         }
 
-        // 6c. Tick dropped item entities (physics, buoyancy, merging, magnetic pickup)
+        // 5c. Tick flowing water (every 5 ticks), falling sand, and random ticks
+        {
+            let dim = self.active_dimension.clone();
+            if self.tick_count.is_multiple_of(FLUID_TICK_INTERVAL) {
+                let fluid_changes = {
+                    let dw = self.dimensions.entry(dim.clone()).or_default();
+                    dw.fluid_scheduler
+                        .tick(&mut dw.chunks, &mut dw.dirty_storage, &self.registry)
+                };
+                for ch in fluid_changes {
+                    let (cpos, local) = world_to_chunk_and_local(ch.pos);
+                    if ch.block_changed {
+                        if let Some(dw) = self.dimensions.get_mut(&dim) {
+                            dw.dirty_light_urgent.insert(cpos);
+                        }
+                        self.transport.send(ServerPacket::BlockDelta {
+                            pos: DimChunkPos::new(dim.clone(), cpos),
+                            local,
+                            block_id: ch.block_id,
+                        });
+                    }
+                    self.transport.send(ServerPacket::BlockMetaUpdated {
+                        pos: DimChunkPos::new(dim.clone(), cpos),
+                        local,
+                        meta: ch.meta,
+                    });
+                    self.snapshot_dirty = true;
+                }
+            }
+
+            let fall_res = {
+                let dw = self.dimensions.entry(dim.clone()).or_default();
+                self.falling_blocks.tick(
+                    clamped_dt,
+                    &dim,
+                    &mut dw.chunks,
+                    &mut dw.dirty_storage,
+                    &self.registry,
+                )
+            };
+            if fall_res.changed {
+                self.snapshot_dirty = true;
+            }
+            for (pos, bid) in fall_res.placed {
+                let (cpos, local) = world_to_chunk_and_local(pos);
+                if let Some(dw) = self.dimensions.get_mut(&dim) {
+                    dw.dirty_light_urgent.insert(cpos);
+                    dw.fluid_scheduler.enqueue_around(pos);
+                }
+                self.transport.send(ServerPacket::BlockDelta {
+                    pos: DimChunkPos::new(dim.clone(), cpos),
+                    local,
+                    block_id: bid,
+                });
+                self.snapshot_dirty = true;
+            }
+            for (drop_pos, item_key) in fall_res.dropped {
+                if let Ok(rid) = ResourceId::parse(&item_key) {
+                    self.dropped_items.spawn_drop(
+                        dim.clone(),
+                        drop_pos,
+                        ItemStack::new(rid, 1),
+                        ITEM_PICKUP_DELAY_BREAK,
+                    );
+                    self.snapshot_dirty = true;
+                }
+            }
+
+            let pchunk = voxel_to_chunk_pos(self.player_pos);
+            let daylight = daylight_factor_for_time(self.day_time_ticks);
+            let rt_res = {
+                let dw = self.dimensions.entry(dim.clone()).or_default();
+                run_random_ticks(
+                    &mut dw.chunks,
+                    &mut dw.dirty_storage,
+                    pchunk,
+                    daylight,
+                    &mut self.random_tick_rng,
+                    &self.registry,
+                    RANDOM_TICK_SPEED,
+                )
+            };
+            for (pos, bid) in rt_res.changes {
+                let (cpos, local) = world_to_chunk_and_local(pos);
+                if let Some(dw) = self.dimensions.get_mut(&dim) {
+                    dw.dirty_light_urgent.insert(cpos);
+                    dw.fluid_scheduler.enqueue_around(pos);
+                }
+                self.transport.send(ServerPacket::BlockDelta {
+                    pos: DimChunkPos::new(dim.clone(), cpos),
+                    local,
+                    block_id: bid,
+                });
+                self.snapshot_dirty = true;
+            }
+            for (drop_pos, item_key) in rt_res.drops {
+                if let Ok(rid) = ResourceId::parse(&item_key) {
+                    self.dropped_items.spawn_drop(
+                        dim.clone(),
+                        drop_pos,
+                        ItemStack::new(rid, 1),
+                        ITEM_PICKUP_DELAY_BREAK,
+                    );
+                    self.snapshot_dirty = true;
+                }
+            }
+        }
+
+        // 5d. Flush cross-chunk 0..15 sky & block lighting updates
+        self.flush_dirty_lighting();
+
+        // 6. Tick EntityManager (AI, physics, dual-track spawning, combat)
+        {
+            let dim = self.active_dimension.clone();
+            let dw_opt = self.dimensions.get(&dim);
+            let registry = &self.registry;
+            let seed = self.seed;
+            let daylight = daylight_factor_for_time(self.day_time_ticks);
+            let is_solid = |x: i32, y: i32, z: i32| -> bool {
+                let Some(dw) = dw_opt else {
+                    return false;
+                };
+                let (cpos, lpos) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+                let Some(chunk) = dw.chunks.get(&cpos) else {
+                    return false;
+                };
+                let bid = chunk.get(lpos.x as usize, lpos.y as usize, lpos.z as usize);
+                registry.block(bid).is_some_and(|b| b.solid)
+            };
+            let is_chunk_loaded = |cx: i32, cz: i32| -> bool {
+                let Some(dw) = dw_opt else {
+                    return false;
+                };
+                (-1..=3).any(|cy| dw.chunks.contains_key(&ChunkPos::new(cx, cy, cz)))
+            };
+            let ground_y_at = |x: i32, z: i32| -> Option<f32> {
+                let dw = dw_opt?;
+                let cx = x.div_euclid(CHUNK_SIZE_I32);
+                let cz = z.div_euclid(CHUNK_SIZE_I32);
+                let lx = x.rem_euclid(CHUNK_SIZE_I32) as usize;
+                let lz = z.rem_euclid(CHUNK_SIZE_I32) as usize;
+                for cy in (-1..=3).rev() {
+                    let Some(chunk) = dw.chunks.get(&ChunkPos::new(cx, cy, cz)) else {
+                        continue;
+                    };
+                    for ly in (0..CHUNK_SIZE_I32).rev() {
+                        let bid = chunk.get(lx, ly as usize, lz);
+                        if registry.block(bid).is_some_and(|b| b.solid) {
+                            return Some((cy * CHUNK_SIZE_I32 + ly + 1) as f32);
+                        }
+                    }
+                }
+                None
+            };
+            let height_noise = GradientNoise::new(seed);
+            let biome_noise = GradientNoise::new(seed.wrapping_add(crate::BIOME_NOISE_SEED_OFFSET));
+            let preset_ref = self.active_preset.as_deref();
+            let biome_at = |x: i32, z: i32| -> Option<String> {
+                let col = sample_column(x, z, registry, preset_ref, &height_noise, &biome_noise);
+                registry.biomes.get(col.biome_index).map(|b| b.key.clone())
+            };
+            let light_at = |x: i32, y: i32, z: i32| -> u8 {
+                let Some(dw) = dw_opt else {
+                    return ((15.0 * daylight).round() as u8).min(15);
+                };
+                effective_light_at(&dw.chunks, WorldVoxelPos::new(x, y, z), daylight)
+            };
+            let view = WorldPhysicsView {
+                is_solid: &is_solid,
+                is_chunk_loaded: &is_chunk_loaded,
+                ground_y_at: &ground_y_at,
+                biome_at: &biome_at,
+                light_at: &light_at,
+            };
+            let mut ent_res = self.entities.tick(
+                clamped_dt,
+                self.tick_count,
+                dim,
+                self.player_pos,
+                self.survival.is_creative(),
+                registry,
+                self.active_preset.as_deref(),
+                &view,
+            );
+            if ent_res.player_damage > 0.0 {
+                let dealt =
+                    self.survival
+                        .apply_damage(&mut self.player_hp, ent_res.player_damage, false);
+                if dealt > 0.0 {
+                    for ev in &mut ent_res.combat_events {
+                        if ev.kind == "entity_hit_player" {
+                            ev.damage = dealt;
+                        }
+                    }
+                    if ent_res.player_knockback.is_some() {
+                        self.pending_player_knockback = ent_res.player_knockback;
+                    }
+                    self.snapshot_dirty = true;
+                } else {
+                    ent_res
+                        .combat_events
+                        .retain(|ev| ev.kind != "entity_hit_player");
+                }
+            }
+            if !ent_res.combat_events.is_empty() {
+                self.recent_combat_events.extend(ent_res.combat_events);
+                self.snapshot_dirty = true;
+            }
+            if ent_res.changed {
+                self.snapshot_dirty = true;
+            }
+            self.check_player_death();
+        }
+
+        // 6c. Tick dropped item entities (physics, buoyancy, water current, merging, magnetic pickup)
         {
             let dim = self.active_dimension.clone();
             let dw_opt = self.dimensions.get(&dim);
@@ -837,7 +1134,13 @@ impl IntegratedServer {
                 let bid = chunk.get(lpos.x as usize, lpos.y as usize, lpos.z as usize);
                 registry
                     .block(bid)
-                    .is_some_and(|b| !b.solid && b.transparent && b.id != 0)
+                    .is_some_and(|b| !b.solid && b.transparent && b.replaceable && b.id != 0)
+            };
+            let water_flow = |x: f32, y: f32, z: f32| -> [f32; 3] {
+                let Some(dw) = dw_opt else {
+                    return [0.0, 0.0, 0.0];
+                };
+                sample_water_flow_dir(&dw.chunks, [x, y, z], registry)
             };
             let item_res = self.dropped_items.tick(
                 clamped_dt,
@@ -847,6 +1150,7 @@ impl IntegratedServer {
                 registry,
                 is_solid,
                 is_water,
+                water_flow,
             );
             for stack in item_res.picked_up {
                 self.recent_pickup_count = self.recent_pickup_count.saturating_add(stack.count);
@@ -1115,6 +1419,21 @@ impl IntegratedServer {
             recent_break_events: self.recent_break_events.clone(),
             recent_pickup_count: self.recent_pickup_count,
             keep_inventory: self.keep_inventory,
+            day_time_ticks: self.day_time_ticks,
+            daylight_factor: daylight_factor_for_time(self.day_time_ticks),
+            falling_blocks: self
+                .falling_blocks
+                .entities
+                .iter()
+                .filter(|e| e.dimension == self.active_dimension)
+                .map(|e| FallingBlockSnapshot {
+                    id: e.id,
+                    block_key: e.block_key.clone(),
+                    x: e.pos[0],
+                    y: e.pos[1],
+                    z: e.pos[2],
+                })
+                .collect(),
             perf: PerfStatsSnapshot {
                 tick_ms: self.last_tick_ms,
                 loaded_chunks: self.loaded_chunk_count(),
@@ -1260,6 +1579,7 @@ impl IntegratedServer {
             }
             self.block_ticker
                 .unregister_block(WorldVoxelPos::new(x, y, z));
+            self.on_voxel_mutated(&dim, WorldVoxelPos::new(x, y, z), false);
             self.snapshot_dirty = true;
         }
     }
@@ -1333,6 +1653,17 @@ impl IntegratedServer {
     }
 
     fn cmd_place_block(&mut self, x: i32, y: i32, z: i32, item_key: &str) {
+        self.cmd_place_block_oriented(x, y, z, item_key, None);
+    }
+
+    fn cmd_place_block_oriented(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        item_key: &str,
+        face_normal: Option<[i32; 3]>,
+    ) {
         let Some(item_def) = self.registry.item_by_id(item_key).cloned() else {
             self.transport.send(ServerPacket::Error {
                 message: format!("Unknown item: {item_key}"),
@@ -1380,22 +1711,43 @@ impl IntegratedServer {
             return;
         }
 
+        let short_key = ResourceId::parse(&block_key)
+            .map(|r| r.short_key().to_string())
+            .unwrap_or_else(|_| block_key.clone());
+
         let dw = self.dimensions.entry(dim.clone()).or_default();
         let delta = set_voxel(dw, &dim, x, y, z, block_id);
         self.transport.send(delta);
+
+        if let Some(normal) = face_normal {
+            if matches!(short_key.as_str(), "oak_log" | "camp_beacon") {
+                let meta = encode_face_normal_meta(normal);
+                if let Some(arc_chunk) = dw.chunks.get_mut(&bchunk) {
+                    let idx = ChunkData::voxel_index(
+                        blocal.x as usize,
+                        blocal.y as usize,
+                        blocal.z as usize,
+                    ) as u16;
+                    Arc::make_mut(arc_chunk).set_state_meta(idx, meta);
+                }
+                self.transport.send(ServerPacket::BlockMetaUpdated {
+                    pos: DimChunkPos::new(dim.clone(), bchunk),
+                    local: blocal,
+                    meta: Some(meta),
+                });
+            }
+        }
+
         if let Some(block_def) = self.registry.blocks.get(block_id as usize) {
             self.block_ticker
                 .register_block(WorldVoxelPos::new(x, y, z), block_def);
         }
 
-        if ResourceId::parse(&block_key)
-            .map(|r| r.short_key() == "camp_beacon")
-            .unwrap_or(false)
-        {
+        if short_key == "camp_beacon" {
             if let std::collections::hash_map::Entry::Vacant(e) = dw.beacons.entry([x, y, z]) {
                 let ticket_id = self.tickets.add_ticket(
                     TicketKind::CampBeacon,
-                    DimChunkPos::new(dim, bchunk),
+                    DimChunkPos::new(dim.clone(), bchunk),
                     1,
                     1,
                 );
@@ -1404,6 +1756,7 @@ impl IntegratedServer {
             }
         }
 
+        self.on_voxel_mutated(&dim, WorldVoxelPos::new(x, y, z), true);
         self.snapshot_dirty = true;
     }
 
@@ -1656,7 +2009,7 @@ impl IntegratedServer {
                     let in_water = self
                         .registry
                         .block(self.read_block_at(feet))
-                        .is_some_and(|b| !b.solid && b.transparent && b.id != 0);
+                        .is_some_and(|b| !b.solid && b.transparent && b.replaceable && b.id != 0);
                     let prev_y = self.player_pos[1];
                     let est_vy = (y - prev_y) * 20.0;
                     self.handle_motion_update([x, y, z], on_ground, est_vy, in_water, false, false);
@@ -1748,6 +2101,15 @@ impl IntegratedServer {
             } => self.cmd_drop_item(slot, whole_stack, dir),
             SimCommand::PlaceBlock { x, y, z, item_key } => {
                 self.cmd_place_block(x, y, z, &item_key);
+            }
+            SimCommand::PlaceBlockOriented {
+                x,
+                y,
+                z,
+                item_key,
+                face_normal,
+            } => {
+                self.cmd_place_block_oriented(x, y, z, &item_key, Some(face_normal));
             }
             SimCommand::Craft { recipe_key } => self.cmd_craft(&recipe_key),
             SimCommand::SetCompanionMode { mode } => {
@@ -1852,6 +2214,7 @@ impl IntegratedServer {
                     self.block_ticker
                         .register_block(WorldVoxelPos::new(x, y, z), block_def);
                 }
+                self.on_voxel_mutated(&dim, WorldVoxelPos::new(x, y, z), true);
                 self.snapshot_dirty = true;
                 CommandResult::ok(format!("Set ({x}, {y}, {z}) to {block}"))
             }
@@ -1939,6 +2302,18 @@ impl IntegratedServer {
                 self.snapshot_dirty = true;
                 CommandResult::ok(format!("Game mode set to {}", mode.as_str()))
             }
+            ParsedCommand::TimeSet { ticks } => {
+                self.day_time_ticks = ticks % DAY_LENGTH_TICKS;
+                self.snapshot_dirty = true;
+                CommandResult::ok(format!("Time set to {} ticks", self.day_time_ticks))
+            }
+            ParsedCommand::TimeQuery => {
+                let factor = daylight_factor_for_time(self.day_time_ticks);
+                CommandResult::ok(format!(
+                    "Time is {} / {} ticks (daylight={:.2})",
+                    self.day_time_ticks, DAY_LENGTH_TICKS, factor
+                ))
+            }
             ParsedCommand::GameRule { rule, value } => {
                 if rule.eq_ignore_ascii_case("keepinventory") {
                     if let Some(val) = value {
@@ -1972,13 +2347,18 @@ impl IntegratedServer {
         if dim_world.chunks.contains_key(&cpos) {
             return;
         }
-        let chunk = Arc::new(TerrainGenerator::generate_chunk_with_preset(
+        let mut raw = TerrainGenerator::generate_chunk_with_preset(
             self.seed,
             cpos,
             &self.registry,
             self.active_preset.as_deref(),
-        ));
+        );
+        compute_chunk_light_local(&mut raw, &self.registry);
+        let chunk = Arc::new(raw);
         dim_world.chunks.insert(cpos, Arc::clone(&chunk));
+        if chunk_needs_cross_light(&dim_world.chunks, cpos) {
+            dim_world.dirty_light_bg.insert(cpos);
+        }
         self.transport.send(ServerPacket::ChunkLoaded {
             pos: DimChunkPos::new(dim.clone(), cpos),
             chunk,
@@ -2182,6 +2562,7 @@ impl IntegratedServer {
             camp_stockpile: self.camp_stockpile.clone(),
             dropped_items: self.dropped_items.to_save_states(),
             keep_inventory: self.keep_inventory,
+            day_time_ticks: self.day_time_ticks,
         }
     }
 }
@@ -2315,19 +2696,24 @@ fn set_voxel(
     z: i32,
     block_id: u16,
 ) -> ServerPacket {
-    let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+    let wpos = WorldVoxelPos::new(x, y, z);
+    let (cpos, local) = world_to_chunk_and_local(wpos);
     let arc_chunk = dw
         .chunks
         .entry(cpos)
         .or_insert_with(|| Arc::new(ChunkData::new(cpos)));
     let chunk_mut = Arc::make_mut(arc_chunk);
+    let idx = ChunkData::voxel_index(local.x as usize, local.y as usize, local.z as usize) as u16;
     chunk_mut.set(
         local.x as usize,
         local.y as usize,
         local.z as usize,
         block_id,
     );
+    chunk_mut.clear_state_meta(idx);
     dw.dirty_storage.insert(cpos);
+    dw.dirty_light_urgent.insert(cpos);
+    dw.fluid_scheduler.enqueue_around(wpos);
     ServerPacket::BlockDelta {
         pos: DimChunkPos::new(dim.clone(), cpos),
         local,
@@ -2343,7 +2729,8 @@ fn break_voxel(
     y: i32,
     z: i32,
 ) -> Option<(String, Option<String>, ServerPacket)> {
-    let (cpos, local) = world_to_chunk_and_local(WorldVoxelPos::new(x, y, z));
+    let wpos = WorldVoxelPos::new(x, y, z);
+    let (cpos, local) = world_to_chunk_and_local(wpos);
     let arc_chunk = dw.chunks.get_mut(&cpos)?;
     let old_id = arc_chunk.get(local.x as usize, local.y as usize, local.z as usize);
     let air_id = registry.block_id("air").unwrap_or(0);
@@ -2356,8 +2743,12 @@ fn break_voxel(
         .unwrap_or_else(|| "stone".to_string());
     let drop_item = registry.block(old_id).and_then(|b| b.drop_item.clone());
     let chunk_mut = Arc::make_mut(arc_chunk);
+    let idx = ChunkData::voxel_index(local.x as usize, local.y as usize, local.z as usize) as u16;
     chunk_mut.set(local.x as usize, local.y as usize, local.z as usize, air_id);
+    chunk_mut.clear_state_meta(idx);
     dw.dirty_storage.insert(cpos);
+    dw.dirty_light_urgent.insert(cpos);
+    dw.fluid_scheduler.enqueue_around(wpos);
     Some((
         block_key,
         drop_item,

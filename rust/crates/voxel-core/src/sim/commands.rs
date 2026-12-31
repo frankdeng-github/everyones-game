@@ -73,6 +73,10 @@ pub enum ParsedCommand {
     GameMode {
         mode: GameMode,
     },
+    TimeSet {
+        ticks: u64,
+    },
+    TimeQuery,
     Help,
 }
 
@@ -243,6 +247,32 @@ impl CommandDispatcher {
                 };
                 Ok(ParsedCommand::GameMode { mode })
             }
+            "time" => {
+                if parts.len() == 2 && parts[1].eq_ignore_ascii_case("query") {
+                    return Ok(ParsedCommand::TimeQuery);
+                }
+                if parts.len() == 3 && parts[1].eq_ignore_ascii_case("set") {
+                    let ticks = match parts[2].to_ascii_lowercase().as_str() {
+                        "day" => 1_000,
+                        "noon" => 6_000,
+                        "sunset" | "dusk" => 12_000,
+                        "night" => 13_000,
+                        "midnight" => 18_000,
+                        "sunrise" | "dawn" => 23_000,
+                        raw => raw
+                            .parse::<u64>()
+                            .map_err(|_| {
+                                format!(
+                                    "Invalid time '{}' (use day|noon|sunset|night|midnight|sunrise|<ticks>)",
+                                    parts[2]
+                                )
+                            })?
+                            % crate::DAY_LENGTH_TICKS,
+                    };
+                    return Ok(ParsedCommand::TimeSet { ticks });
+                }
+                Err("Usage: /time set <day|noon|sunset|night|midnight|sunrise|<ticks>> | /time query".to_string())
+            }
             "summon" => {
                 if parts.len() != 2 && parts.len() != 5 {
                     return Err("Usage: /summon <entity_key> [x y z]".to_string());
@@ -275,6 +305,6 @@ impl CommandDispatcher {
     }
 
     pub fn help_text() -> &'static str {
-        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /summon <entity_key> [x y z], /heal, /kill_mobs, /gamerule <keepInventory> [true|false], /gamemode <survival|creative>, /help"
+        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /summon <entity_key> [x y z], /heal, /kill_mobs, /gamerule <keepInventory> [true|false], /gamemode <survival|creative>, /time set <day|noon|sunset|night|midnight|<ticks>>, /time query, /help"
     }
 }
