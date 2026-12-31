@@ -9,10 +9,11 @@ use crate::container::{
 use crate::{
     aabb_intersects_voxel, chunk_needs_cross_light, compute_chunk_light_local,
     daylight_factor_for_time, effective_light_at, encode_face_normal_meta,
-    extract_structure_from_voxels, preview::sample_column, recompute_world_lighting,
-    run_random_ticks, sample_water_flow_dir, world_to_chunk_and_local, Aabb, ChunkData, ChunkPos,
-    DimChunkPos, DimensionId, FallingBlockManager, FluidScheduler, GradientNoise, TerrainGenerator,
-    WorldVoxelPos, CHUNK_SIZE_I32, DAY_LENGTH_TICKS, DEFAULT_DAY_TIME_TICKS, FLUID_TICK_INTERVAL,
+    extract_structure_from_voxels, is_leaf_block, is_log_block, preview::sample_column, read_voxel,
+    recompute_world_lighting, run_random_ticks, sample_water_flow_dir, world_to_chunk_and_local,
+    Aabb, ChunkData, ChunkPos, DimChunkPos, DimensionId, FallingBlockManager, FluidScheduler,
+    GradientNoise, LeafDecayScheduler, TerrainGenerator, WorldVoxelPos, CHUNK_SIZE_I32,
+    DAY_LENGTH_TICKS, DEFAULT_DAY_TIME_TICKS, FLUID_TICK_INTERVAL, LEAF_PERSISTENT_BIT,
     PLAYER_COLLIDER_HEIGHT, PLAYER_COLLIDER_WIDTH, RANDOM_TICK_SPEED,
 };
 use crate::{
@@ -61,6 +62,7 @@ struct DimensionWorld {
     dirty_light_urgent: HashSet<ChunkPos>,
     dirty_light_bg: HashSet<ChunkPos>,
     fluid_scheduler: FluidScheduler,
+    leaf_decay: LeafDecayScheduler,
     beacons: HashMap<[i32; 3], u64>,
 }
 
@@ -555,6 +557,14 @@ impl IntegratedServer {
         if let Some(dw) = self.dimensions.get_mut(dim) {
             dw.dirty_light_urgent.insert(cpos);
             dw.fluid_scheduler.enqueue_around(pos);
+            if !read_voxel(&dw.chunks, pos).is_some_and(|id| is_log_block(id, &self.registry)) {
+                dw.leaf_decay.enqueue_around_broken_block(
+                    pos,
+                    &dw.chunks,
+                    &self.registry,
+                    &mut self.random_tick_rng,
+                );
+            }
             if check_self_gravity {
                 removed_sand.extend(self.falling_blocks.trigger_column(
                     dim,
@@ -950,6 +960,40 @@ impl IntegratedServer {
                 self.snapshot_dirty = true;
             }
             for (drop_pos, item_key) in fall_res.dropped {
+                if let Ok(rid) = ResourceId::parse(&item_key) {
+                    self.dropped_items.spawn_drop(
+                        dim.clone(),
+                        drop_pos,
+                        ItemStack::new(rid, 1),
+                        ITEM_PICKUP_DELAY_BREAK,
+                    );
+                    self.snapshot_dirty = true;
+                }
+            }
+
+            let leaf_res = {
+                let dw = self.dimensions.entry(dim.clone()).or_default();
+                dw.leaf_decay.tick(
+                    &mut dw.chunks,
+                    &mut dw.dirty_storage,
+                    &mut self.random_tick_rng,
+                    &self.registry,
+                )
+            };
+            for (pos, bid) in leaf_res.changes {
+                let (cpos, local) = world_to_chunk_and_local(pos);
+                if let Some(dw) = self.dimensions.get_mut(&dim) {
+                    dw.dirty_light_urgent.insert(cpos);
+                    dw.fluid_scheduler.enqueue_around(pos);
+                }
+                self.transport.send(ServerPacket::BlockDelta {
+                    pos: DimChunkPos::new(dim.clone(), cpos),
+                    local,
+                    block_id: bid,
+                });
+                self.snapshot_dirty = true;
+            }
+            for (drop_pos, item_key) in leaf_res.drops {
                 if let Ok(rid) = ResourceId::parse(&item_key) {
                     self.dropped_items.spawn_drop(
                         dim.clone(),
@@ -1719,7 +1763,19 @@ impl IntegratedServer {
         let delta = set_voxel(dw, &dim, x, y, z, block_id);
         self.transport.send(delta);
 
-        if let Some(normal) = face_normal {
+        if is_leaf_block(block_id, &self.registry) {
+            if let Some(arc_chunk) = dw.chunks.get_mut(&bchunk) {
+                let idx =
+                    ChunkData::voxel_index(blocal.x as usize, blocal.y as usize, blocal.z as usize)
+                        as u16;
+                Arc::make_mut(arc_chunk).set_state_meta(idx, LEAF_PERSISTENT_BIT);
+            }
+            self.transport.send(ServerPacket::BlockMetaUpdated {
+                pos: DimChunkPos::new(dim.clone(), bchunk),
+                local: blocal,
+                meta: Some(LEAF_PERSISTENT_BIT),
+            });
+        } else if let Some(normal) = face_normal {
             if matches!(short_key.as_str(), "oak_log" | "camp_beacon") {
                 let meta = encode_face_normal_meta(normal);
                 if let Some(arc_chunk) = dw.chunks.get_mut(&bchunk) {

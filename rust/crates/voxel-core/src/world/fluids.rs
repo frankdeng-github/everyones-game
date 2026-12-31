@@ -15,6 +15,14 @@ pub const WATER_FALLING_LEVEL: u16 = 8;
 pub const FLUID_TICK_INTERVAL: u64 = 5;
 pub const MAX_FLUID_UPDATES_PER_TICK: usize = 64;
 pub const RANDOM_TICK_SPEED: usize = 3;
+/// Minecraft leaf support limit: leaves decay when no connected leaf path <= 6 reaches a log.
+pub const LEAF_MAX_LOG_DISTANCE: u8 = 6;
+/// Bit flag stored in `ChunkData::state_meta` for player-placed leaves (`persistent = true`).
+pub const LEAF_PERSISTENT_BIT: u16 = 0x80;
+const LEAF_DECAY_MIN_TICKS: u32 = 10; // 0.5s at 20 TPS
+const LEAF_DECAY_SPREAD_TICKS: u32 = 70; // 0.5s .. 4.0s organic staggered decay
+const MAX_LEAF_DECAYS_PER_TICK: usize = 8;
+const MAX_CANOPY_ENQUEUE_NODES: usize = 256;
 
 const HORIZ_4: [[i32; 2]; 4] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const NEIGHBORS_6: [[i32; 3]; 6] = [
@@ -522,47 +530,219 @@ pub struct RandomTickResult {
     pub drops: Vec<([f32; 3], String)>,
 }
 
-/// Returns `true` if an `oak_log` exists within taxicab distance 4, OR if any
-/// neighbor chunk intersecting that 4-block radius is not loaded yet (deferring
-/// leaf decay until adjacent chunks finish streaming in, so cross-chunk tree
-/// canopies never prematurely decay and drop apples/sticks).
-fn has_nearby_log(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeafSupport {
+    Supported,
+    Unsupported,
+    DeferredUnloaded,
+}
+
+#[inline]
+pub fn is_leaf_block(id: BlockId, registry: &GameDataRegistry) -> bool {
+    id != 0
+        && registry.block(id).is_some_and(|b| {
+            b.key == "oak_leaves" || b.key.ends_with(":oak_leaves") || b.key.ends_with("_leaves")
+        })
+}
+
+#[inline]
+pub fn is_log_block(id: BlockId, registry: &GameDataRegistry) -> bool {
+    id != 0
+        && registry.block(id).is_some_and(|b| {
+            b.key == "oak_log" || b.key.ends_with(":oak_log") || b.key.ends_with("_log")
+        })
+}
+
+#[inline]
+pub fn is_leaf_persistent(chunks: &HashMap<ChunkPos, Arc<ChunkData>>, pos: WorldVoxelPos) -> bool {
+    let (cp, lp) = world_to_chunk_and_local(pos);
+    let Some(chunk) = chunks.get(&cp) else {
+        return false;
+    };
+    let idx = ChunkData::voxel_index(lp.x as usize, lp.y as usize, lp.z as usize) as u16;
+    (chunk.state_meta(idx).unwrap_or(0) & LEAF_PERSISTENT_BIT) != 0
+}
+
+/// Minecraft-faithful 6-connected leaf support check:
+/// Traverses ONLY connected leaf blocks up to `LEAF_MAX_LOG_DISTANCE` (6 steps).
+/// - Returns `Supported` iff a connected leaf path of length <= 6 reaches any log block
+///   (never jumps across air to nearby cabin walls or unrelated trees).
+/// - Returns `DeferredUnloaded` iff no log was found and an adjacent step from a reached leaf
+///   crossed into an unloaded chunk (protecting cross-chunk canopies without false deferral
+///   from empty unloaded sky chunks).
+pub fn leaf_support_state(
     chunks: &HashMap<ChunkPos, Arc<ChunkData>>,
-    pos: WorldVoxelPos,
-    log_id: BlockId,
-) -> bool {
-    for dist in 1..=4i32 {
-        for dy in -dist..=dist {
-            let rem_y = dist - dy.abs();
-            for dz in -rem_y..=rem_y {
-                let rem_z = rem_y - dz.abs();
-                if rem_z == 0 {
-                    match read_voxel(chunks, WorldVoxelPos::new(pos.x, pos.y + dy, pos.z + dz)) {
-                        Some(id) if id == log_id => return true,
-                        None => return true,
-                        Some(_) => {}
-                    }
-                } else {
-                    for dx in [rem_z, -rem_z] {
-                        match read_voxel(
-                            chunks,
-                            WorldVoxelPos::new(pos.x + dx, pos.y + dy, pos.z + dz),
-                        ) {
-                            Some(id) if id == log_id => return true,
-                            None => return true,
-                            Some(_) => {}
-                        }
-                    }
+    origin: WorldVoxelPos,
+    registry: &GameDataRegistry,
+) -> LeafSupport {
+    let mut visited: HashSet<WorldVoxelPos> = HashSet::with_capacity(64);
+    let mut queue: VecDeque<(WorldVoxelPos, u8)> = VecDeque::with_capacity(64);
+    visited.insert(origin);
+    queue.push_back((origin, 0));
+    let mut touched_unloaded = false;
+
+    while let Some((cur, dist)) = queue.pop_front() {
+        for [dx, dy, dz] in NEIGHBORS_6 {
+            let npos = WorldVoxelPos::new(cur.x + dx, cur.y + dy, cur.z + dz);
+            match read_voxel(chunks, npos) {
+                None => {
+                    touched_unloaded = true;
                 }
+                Some(nid) if is_log_block(nid, registry) => {
+                    return LeafSupport::Supported;
+                }
+                Some(nid)
+                    if is_leaf_block(nid, registry)
+                        && dist + 1 < LEAF_MAX_LOG_DISTANCE
+                        && visited.insert(npos) =>
+                {
+                    queue.push_back((npos, dist + 1));
+                }
+                Some(_) => {}
             }
         }
     }
-    false
+
+    if touched_unloaded {
+        LeafSupport::DeferredUnloaded
+    } else {
+        LeafSupport::Unsupported
+    }
+}
+
+fn roll_leaf_decay_drop(
+    pos: WorldVoxelPos,
+    rng: &mut SplitMix64,
+    drops: &mut Vec<([f32; 3], String)>,
+) {
+    let roll = rng.next_u64() % 100;
+    if roll < 5 {
+        drops.push((
+            [pos.x as f32 + 0.5, pos.y as f32 + 0.35, pos.z as f32 + 0.5],
+            "apple".to_string(),
+        ));
+    } else if roll < 8 {
+        drops.push((
+            [pos.x as f32 + 0.5, pos.y as f32 + 0.35, pos.z as f32 + 0.5],
+            "stick".to_string(),
+        ));
+    }
+}
+
+/// Schedules responsive, organically staggered decay for connected tree leaves
+/// immediately when a supporting log (or bridging leaf) is broken.
+#[derive(Debug, Default)]
+pub struct LeafDecayScheduler {
+    pending: HashMap<WorldVoxelPos, u32>,
+}
+
+impl LeafDecayScheduler {
+    pub fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub fn enqueue_around_broken_block(
+        &mut self,
+        broken_pos: WorldVoxelPos,
+        chunks: &HashMap<ChunkPos, Arc<ChunkData>>,
+        registry: &GameDataRegistry,
+        rng: &mut SplitMix64,
+    ) {
+        let mut visited: HashSet<WorldVoxelPos> = HashSet::new();
+        let mut queue: VecDeque<WorldVoxelPos> = VecDeque::new();
+        let mut candidates: Vec<WorldVoxelPos> = Vec::new();
+
+        for [dx, dy, dz] in NEIGHBORS_6 {
+            let npos = WorldVoxelPos::new(broken_pos.x + dx, broken_pos.y + dy, broken_pos.z + dz);
+            if read_voxel(chunks, npos).is_some_and(|id| is_leaf_block(id, registry))
+                && visited.insert(npos)
+            {
+                queue.push_back(npos);
+            }
+        }
+        if queue.is_empty() {
+            return;
+        }
+
+        while let Some(cur) = queue.pop_front() {
+            candidates.push(cur);
+            if candidates.len() >= MAX_CANOPY_ENQUEUE_NODES {
+                break;
+            }
+            for [dx, dy, dz] in NEIGHBORS_6 {
+                let npos = WorldVoxelPos::new(cur.x + dx, cur.y + dy, cur.z + dz);
+                let dist = (npos.x - broken_pos.x).abs()
+                    + (npos.y - broken_pos.y).abs()
+                    + (npos.z - broken_pos.z).abs();
+                if dist <= 8
+                    && read_voxel(chunks, npos).is_some_and(|id| is_leaf_block(id, registry))
+                    && visited.insert(npos)
+                {
+                    queue.push_back(npos);
+                }
+            }
+        }
+
+        for leaf_pos in candidates {
+            if self.pending.contains_key(&leaf_pos) || is_leaf_persistent(chunks, leaf_pos) {
+                continue;
+            }
+            if leaf_support_state(chunks, leaf_pos, registry) == LeafSupport::Unsupported {
+                let delay = LEAF_DECAY_MIN_TICKS
+                    + (rng.next_u64() % u64::from(LEAF_DECAY_SPREAD_TICKS)) as u32;
+                self.pending.insert(leaf_pos, delay);
+            }
+        }
+    }
+
+    pub fn tick(
+        &mut self,
+        chunks: &mut HashMap<ChunkPos, Arc<ChunkData>>,
+        dirty_storage: &mut HashSet<ChunkPos>,
+        rng: &mut SplitMix64,
+        registry: &GameDataRegistry,
+    ) -> RandomTickResult {
+        let mut res = RandomTickResult::default();
+        if self.pending.is_empty() {
+            return res;
+        }
+
+        let mut due: Vec<WorldVoxelPos> = Vec::new();
+        for (&pos, rem) in self.pending.iter_mut() {
+            if *rem <= 1 {
+                *rem = 0;
+                due.push(pos);
+            } else {
+                *rem -= 1;
+            }
+        }
+        due.sort_unstable_by_key(|p| (p.x, p.y, p.z));
+
+        let mut decayed = 0usize;
+        for pos in due {
+            if decayed >= MAX_LEAF_DECAYS_PER_TICK {
+                break;
+            }
+            self.pending.remove(&pos);
+            let still_leaf = read_voxel(chunks, pos).is_some_and(|id| is_leaf_block(id, registry));
+            if !still_leaf || is_leaf_persistent(chunks, pos) {
+                continue;
+            }
+            if leaf_support_state(chunks, pos, registry) == LeafSupport::Unsupported
+                && write_voxel_with_meta(chunks, dirty_storage, pos, 0, None)
+            {
+                res.changes.push((pos, 0));
+                roll_leaf_decay_drop(pos, rng, &mut res.drops);
+                decayed += 1;
+            }
+        }
+        res
+    }
 }
 
 /// Run Minecraft-style random ticks (`RANDOM_TICK_SPEED = 3` per nearby chunk):
 /// - Grass spreads to exposed dirt at light >= 9, decays to dirt under opaque cover.
-/// - Unsupported oak_leaves (> 4 taxicab blocks from any oak_log) decay with rare apple/stick drops.
+/// - Unsupported non-persistent oak_leaves (> 6 connected leaf steps from any log) decay with rare apple/stick drops.
 #[allow(clippy::too_many_arguments)]
 pub fn run_random_ticks(
     chunks: &mut HashMap<ChunkPos, Arc<ChunkData>>,
@@ -577,7 +757,6 @@ pub fn run_random_ticks(
     let grass_id = registry.block_id("grass");
     let dirt_id = registry.block_id("dirt");
     let leaves_id = registry.block_id("oak_leaves");
-    let log_id = registry.block_id("oak_log");
 
     let mut nearby: Vec<ChunkPos> = chunks
         .keys()
@@ -596,9 +775,9 @@ pub fn run_random_ticks(
             continue;
         };
         if let Some(ids) = chunk.palette_ids() {
-            let relevant = ids
-                .iter()
-                .any(|&id| Some(id) == grass_id || Some(id) == leaves_id);
+            let relevant = ids.iter().any(|&id| {
+                Some(id) == grass_id || Some(id) == leaves_id || is_leaf_block(id, registry)
+            });
             if !relevant {
                 continue;
             }
@@ -650,31 +829,12 @@ pub fn run_random_ticks(
                         }
                     }
                 }
-            } else if Some(bid) == leaves_id {
-                let supported = log_id.is_some_and(|lid| has_nearby_log(chunks, wpos, lid));
-                if !supported {
-                    pending_writes.push((wpos, 0));
-                    let roll = rng.next_u64() % 100;
-                    if roll < 5 {
-                        res.drops.push((
-                            [
-                                wpos.x as f32 + 0.5,
-                                wpos.y as f32 + 0.35,
-                                wpos.z as f32 + 0.5,
-                            ],
-                            "apple".to_string(),
-                        ));
-                    } else if roll < 8 {
-                        res.drops.push((
-                            [
-                                wpos.x as f32 + 0.5,
-                                wpos.y as f32 + 0.35,
-                                wpos.z as f32 + 0.5,
-                            ],
-                            "stick".to_string(),
-                        ));
-                    }
-                }
+            } else if is_leaf_block(bid, registry)
+                && !is_leaf_persistent(chunks, wpos)
+                && leaf_support_state(chunks, wpos, registry) == LeafSupport::Unsupported
+            {
+                pending_writes.push((wpos, 0));
+                roll_leaf_decay_drop(wpos, rng, &mut res.drops);
             }
         }
     }

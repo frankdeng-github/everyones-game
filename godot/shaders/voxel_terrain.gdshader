@@ -19,6 +19,14 @@ uniform float foliage_sss_strength : hint_range(0.0, 1.5) = 0.42;
 varying vec2 v_meta;
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
+varying flat vec4 v_mat0;
+varying flat vec4 v_mat1;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
 
 float hash31(vec3 p) {
 	p = fract(p * 0.1031);
@@ -26,33 +34,24 @@ float hash31(vec3 p) {
 	return fract((p.x + p.y) * p.z);
 }
 
-float value_noise_3d(vec3 p) {
-	vec3 i = floor(p);
-	vec3 f = fract(p);
+float value_noise_2d(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
-	float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
-	float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
-	float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
-	float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
-	float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
-	float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
-	float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
-	float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
-	float nx00 = mix(n000, n100, f.x);
-	float nx10 = mix(n010, n110, f.x);
-	float nx01 = mix(n001, n101, f.x);
-	float nx11 = mix(n011, n111, f.x);
-	float nxy0 = mix(nx00, nx10, f.y);
-	float nxy1 = mix(nx01, nx11, f.y);
-	return mix(nxy0, nxy1, f.z);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 void vertex() {
 	v_meta = UV2;
 	vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float lut_u = (round(UV2.x) + 0.5) / float(max(material_lut_size, 1));
-	vec4 flags = texture(material_lut, vec2(lut_u, 0.75));
-	if (flags.r > 0.5 && foliage_wind_strength > 0.0005) {
+	v_mat0 = texture(material_lut, vec2(lut_u, 0.25));
+	v_mat1 = texture(material_lut, vec2(lut_u, 0.75));
+	if (v_mat1.r > 0.5 && foliage_wind_strength > 0.0005) {
 		float phase = TIME * 1.9 + wpos.x * 0.65 + wpos.z * 0.55 + wpos.y * 0.35;
 		float gust = 0.65 + 0.35 * sin(TIME * 0.55 + (wpos.x + wpos.z) * 0.12);
 		VERTEX.x += sin(phase) * foliage_wind_strength * gust;
@@ -67,9 +66,8 @@ void fragment() {
 	float layer = round(v_meta.x);
 	vec2 uv_tile = fract(UV);
 	vec4 tex = texture(block_textures, vec3(uv_tile, layer));
-	float lut_u = (layer + 0.5) / float(max(material_lut_size, 1));
-	vec4 mat0 = texture(material_lut, vec2(lut_u, 0.25));
-	vec4 mat1 = texture(material_lut, vec2(lut_u, 0.75));
+	vec4 mat0 = v_mat0;
+	vec4 mat1 = v_mat1;
 
 	float ao = COLOR.r;
 	// Separate voxel sky occlusion (COLOR.g) from global day/night dimming so outdoor
@@ -85,11 +83,11 @@ void fragment() {
 	vec3 base_rgb = tex.rgb;
 	float noise_scale = mat0.a * 3.0;
 	if (world_noise_strength > 0.001 && noise_scale > 0.01) {
-		// Macro + block-level organic tonal variation to break 16x16 grid repetition.
-		vec3 sample_p = floor(v_world_pos * 4.0) * 0.25;
-		float n_macro = value_noise_3d(sample_p * 0.22);
-		float n_micro = value_noise_3d(sample_p * 0.85 + vec3(17.3, 5.1, 11.7));
-		float delta_n = ((n_macro * 0.65 + n_micro * 0.35) - 0.5) * 2.0;
+		// Lightweight macro 2D meadow wave + quantized block hash (5 hashes vs 16 for 2x 3D noise).
+		vec2 xz_p = v_world_pos.xz + vec2(v_world_pos.y * 0.37, -v_world_pos.y * 0.29);
+		float n_macro = value_noise_2d(xz_p * 0.22);
+		float n_block = hash31(floor(v_world_pos + 0.001));
+		float delta_n = ((n_macro * 0.70 + n_block * 0.30) - 0.5) * 2.0;
 		float vary = 1.0 + delta_n * world_noise_strength * noise_scale;
 		base_rgb *= clamp(vary, 0.82, 1.18);
 	}

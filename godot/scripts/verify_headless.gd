@@ -445,6 +445,33 @@ func _init() -> void:
 		quit(1)
 		return
 
+	# F4 VisualTuningPanel floating resize/reset clamping, responsive font scaling & read-only foliage query check
+	vtp.call("set_floating_rect", Vector2(40.0, 40.0), Vector2(460.0, 400.0))
+	var small_font_sz: int = int(vtp.call("get_body_font_size"))
+	vtp.call("set_floating_rect", Vector2(40.0, 40.0), Vector2(820.0, 620.0))
+	var resized_sz: Vector2 = vtp.size
+	var large_font_sz: int = int(vtp.call("get_body_font_size"))
+	if resized_sz.x < 400.0 or resized_sz.y < 340.0 or large_font_sz <= small_font_sz:
+		printerr("[HEADLESS_VERIFY] FAIL: VisualTuningPanel scaling mismatch size=%s font %d->%d" % [str(resized_sz), small_font_sz, large_font_sz])
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	vtp.call("reset_floating_layout")
+	var reset_sz: Vector2 = vtp.size
+	if reset_sz.x < 400.0 or reset_sz.y < 340.0:
+		printerr("[HEADLESS_VERIFY] FAIL: VisualTuningPanel reset_floating_layout size too small: %s" % str(reset_sz))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	var srv_before_spots: int = int(world_node.get_server_loaded_chunk_count())
+	var grass_spots: PackedVector3Array = world_node.call("get_loaded_surface_spots", 0, 0, 20, "grass")
+	var srv_after_spots: int = int(world_node.get_server_loaded_chunk_count())
+	if grass_spots.is_empty() or srv_after_spots != srv_before_spots:
+		printerr("[HEADLESS_VERIFY] FAIL: get_loaded_surface_spots count=%d srv_chunks %d->%d" % [grass_spots.size(), srv_before_spots, srv_after_spots])
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
 	# Presentation-only Hit Stop must activate without altering Engine.time_scale
 	if player.has_method("trigger_hit_stop"):
 		player.call("trigger_hit_stop", 1.0)
