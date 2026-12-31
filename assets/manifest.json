@@ -301,6 +301,45 @@
       "rms_db": -15.83
     },
     {
+      "name": "bgm_combat_tension",
+      "path": "assets/audio/bgm_combat_tension.ogg",
+      "format": "ogg",
+      "category": "bgm",
+      "loop": true,
+      "source": "mirli_stable_audio_3",
+      "duration_sec": 17.0429,
+      "peak_db": -3.0,
+      "rms_db": -18.7,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "compact rhythmic percussion and warm bowed cello tension loop for stylized voxel adventure combat"
+    },
+    {
+      "name": "bgm_day_grove",
+      "path": "assets/audio/bgm_day_grove.ogg",
+      "format": "ogg",
+      "category": "bgm",
+      "loop": true,
+      "source": "mirli_stable_audio_3",
+      "duration_sec": 23.6,
+      "peak_db": -3.0,
+      "rms_db": -19.27,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "warm acoustic sunlit cedar marimba and soft plucked strings exploration theme, cozy voxel sandbox loop, calm"
+    },
+    {
+      "name": "bgm_night_camp",
+      "path": "assets/audio/bgm_night_camp.ogg",
+      "format": "ogg",
+      "category": "bgm",
+      "loop": true,
+      "source": "mirli_stable_audio_3",
+      "duration_sec": 23.6,
+      "peak_db": -3.0,
+      "rms_db": -18.34,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "gentle nocturnal campfire ambient music, warm low wooden pad and sparse soft bell harmonics, peaceful loop"
+    },
+    {
       "name": "block_break",
       "path": "assets/audio/block_break.ogg",
       "format": "ogg",
