@@ -169,7 +169,7 @@ fn datapack_overlay_merges_and_preserves_block_ids() {
     let reg = GameDataRegistry::load_with_packs(&repo_data_dir(), &[pack]).unwrap();
     assert_eq!(reg.block_id("dirt"), Some(2));
     assert_eq!(reg.block(2).unwrap().name, "Rich Dirt");
-    assert_eq!(reg.block_id("modpack:moss_stone"), Some(12));
+    assert_eq!(reg.block_id("modpack:moss_stone"), Some(13));
 
     let tag_recipe = reg.recipe_by_id("modpack:craft_planks_from_tag").unwrap();
     assert!(reg.ingredient_matches(&tag_recipe.inputs[0], "oak_log"));
@@ -286,6 +286,7 @@ fn world_meta_and_data_fixer_migrations() {
         camp_stockpile: vec![ItemStack::new(ResourceId::parse("oak_log").unwrap(), 5)],
         dropped_items: vec![],
         keep_inventory: false,
+        day_time_ticks: 1000,
     };
     WorldMetaSave::write_atomic(&root, &meta).unwrap();
     let loaded = DataFixer::load_world_meta(&root).unwrap().unwrap();

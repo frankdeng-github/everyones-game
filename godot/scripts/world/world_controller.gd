@@ -19,19 +19,26 @@ const BlockBreakFxScript = preload("res://scripts/world/block_break_fx.gd")
 
 var world_node: Node
 var _audio_manager: Node
+var _sun_light: DirectionalLight3D
+var _world_env: WorldEnvironment
 var _beacon_lights: Dictionary = {} # Vector3i -> OmniLight3D
 var _terrain_material: ShaderMaterial
 var _water_material: ShaderMaterial
 var _companions: Dictionary = {} # int -> CompanionVisual
 var _entities: Dictionary = {} # int -> EntityVisual
 var _dropped_items: Dictionary = {} # int -> DroppedItemVisual
+var _falling_blocks: Dictionary = {} # int -> MeshInstance3D
 var _break_fx: Node3D
 var _entity_snapshots: Array = []
+var _day_time_ticks: int = 1000
+var _daylight_factor: float = 1.0
 
 func _ready() -> void:
 	_setup_world_node()
 	_setup_material()
 	_audio_manager = get_node_or_null("../AudioManager")
+	_sun_light = get_node_or_null("../DirectionalLight3D") as DirectionalLight3D
+	_world_env = get_node_or_null("../WorldEnvironment") as WorldEnvironment
 	_break_fx = BlockBreakFxScript.new()
 	_break_fx.name = "BlockBreakFx"
 	add_child(_break_fx)
@@ -310,6 +317,84 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 			_audio_manager.play_sfx("ui_click", -2.0)
 
+	if parsed.has("day_time_ticks") or parsed.has("daylight_factor"):
+		_apply_day_night(
+			int(parsed.get("day_time_ticks", _day_time_ticks)),
+			float(parsed.get("daylight_factor", _daylight_factor))
+		)
+
+	if parsed.has("falling_blocks") and typeof(parsed["falling_blocks"]) == TYPE_ARRAY:
+		_sync_falling_blocks(parsed["falling_blocks"])
+
+func _apply_day_night(day_ticks: int, daylight: float) -> void:
+	_day_time_ticks = day_ticks
+	_daylight_factor = clampf(daylight, 0.05, 1.0)
+	if _terrain_material != null:
+		_terrain_material.set_shader_parameter("daylight_factor", _daylight_factor)
+	if _water_material != null:
+		_water_material.set_shader_parameter("daylight_factor", _daylight_factor)
+
+	var day_frac := fmod(float(day_ticks), 24000.0) / 24000.0
+	var sun_angle := day_frac * TAU
+	var t_day := clampf((_daylight_factor - 0.16) / 0.84, 0.0, 1.0)
+	var dusk := clampf(1.0 - absf(day_frac - 0.5) * 10.0, 0.0, 1.0) + clampf(1.0 - minf(day_frac, 1.0 - day_frac) * 10.0, 0.0, 1.0)
+	dusk = clampf(dusk, 0.0, 1.0)
+
+	if _sun_light != null:
+		var pitch := -sin(sun_angle) * deg_to_rad(75.0) - deg_to_rad(12.0)
+		if day_frac >= 0.5:
+			pitch = -sin((day_frac - 0.5) * TAU) * deg_to_rad(55.0) - deg_to_rad(18.0)
+		_sun_light.rotation = Vector3(pitch, deg_to_rad(28.0), 0.0)
+		var base_col := Color(0.56, 0.68, 0.92).lerp(Color(1.0, 0.96, 0.88), t_day)
+		_sun_light.light_color = base_col.lerp(Color(1.0, 0.62, 0.36), dusk * 0.65)
+		_sun_light.light_energy = lerpf(0.28, 1.15, t_day)
+
+	if _world_env != null and _world_env.environment != null:
+		var env := _world_env.environment
+		var top_col := Color(0.03, 0.05, 0.12).lerp(Color(0.28, 0.56, 0.88), t_day)
+		var hor_col := Color(0.08, 0.11, 0.20).lerp(Color(0.72, 0.84, 0.96), t_day).lerp(Color(0.95, 0.54, 0.34), dusk * 0.65)
+		if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
+			var psky := env.sky.sky_material as ProceduralSkyMaterial
+			psky.sky_top_color = top_col
+			psky.sky_horizon_color = hor_col
+		env.fog_light_color = hor_col
+
+func _sync_falling_blocks(entries: Array) -> void:
+	var active_ids: Dictionary = {}
+	for fb in entries:
+		if typeof(fb) != TYPE_DICTIONARY:
+			continue
+		var fid := int(fb.get("id", 0))
+		active_ids[fid] = true
+		var mesh_node: MeshInstance3D
+		if _falling_blocks.has(fid):
+			mesh_node = _falling_blocks[fid]
+		else:
+			mesh_node = MeshInstance3D.new()
+			mesh_node.name = "FallingBlock_%d" % fid
+			var box := BoxMesh.new()
+			box.size = Vector3(0.99, 0.99, 0.99)
+			var mat := StandardMaterial3D.new()
+			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+			var tex := UiCatalog.get_item_texture(str(fb.get("block_key", "sand")))
+			if tex != null:
+				mat.albedo_texture = tex
+			else:
+				mat.albedo_color = Color(0.86, 0.78, 0.54)
+			box.material = mat
+			mesh_node.mesh = box
+			add_child(mesh_node)
+			_falling_blocks[fid] = mesh_node
+		mesh_node.position = Vector3(
+			float(fb.get("x", 0.0)),
+			float(fb.get("y", 0.0)) + 0.5,
+			float(fb.get("z", 0.0))
+		)
+	for existing_fid in _falling_blocks.keys():
+		if not active_ids.has(existing_fid):
+			_falling_blocks[existing_fid].queue_free()
+			_falling_blocks.erase(existing_fid)
+
 func _on_sim_error(message: String) -> void:
 	push_warning("[OurWorldSim] " + message)
 
@@ -342,6 +427,12 @@ func get_beacon_light_count() -> int:
 
 func get_dropped_item_count() -> int:
 	return _dropped_items.size()
+
+func get_daylight_factor() -> float:
+	return _daylight_factor
+
+func get_falling_block_count() -> int:
+	return _falling_blocks.size()
 
 func emit_mining_chips(voxel_pos: Vector3i, block_key: String) -> void:
 	if _break_fx != null and _break_fx.has_method("emit_mine_chips"):

@@ -120,9 +120,14 @@ impl ChunkData {
     }
 
     #[inline]
-    fn idx(x: usize, y: usize, z: usize) -> usize {
+    pub fn voxel_index(x: usize, y: usize, z: usize) -> usize {
         debug_assert!(x < CHUNK_SIZE && y < CHUNK_SIZE && z < CHUNK_SIZE);
         (y * CHUNK_SIZE + z) * CHUNK_SIZE + x
+    }
+
+    #[inline]
+    fn idx(x: usize, y: usize, z: usize) -> usize {
+        Self::voxel_index(x, y, z)
     }
 
     #[inline]
@@ -207,6 +212,15 @@ impl ChunkData {
         matches!(self.storage, ChunkStorage::Uniform(_))
     }
 
+    #[inline]
+    pub fn palette_ids(&self) -> Option<&[BlockId]> {
+        match &self.storage {
+            ChunkStorage::Uniform(id) => Some(std::slice::from_ref(id)),
+            ChunkStorage::Indexed8 { palette, .. } => Some(palette.as_slice()),
+            ChunkStorage::Dense16 { .. } => None,
+        }
+    }
+
     pub fn palette_len(&self) -> usize {
         match &self.storage {
             ChunkStorage::Uniform(_) => 1,
@@ -241,6 +255,10 @@ impl ChunkData {
             .get_or_insert_with(|| Box::new(ChunkLight::new_dark()))
     }
 
+    pub fn set_light(&mut self, light: ChunkLight) {
+        self.light = Some(Box::new(light));
+    }
+
     #[inline]
     pub fn state_meta(&self, idx: u16) -> Option<u16> {
         self.state_meta.as_ref().and_then(|m| m.get(&idx).copied())
@@ -250,5 +268,14 @@ impl ChunkData {
         self.state_meta
             .get_or_insert_with(HashMap::new)
             .insert(idx, val);
+    }
+
+    pub fn clear_state_meta(&mut self, idx: u16) {
+        if let Some(m) = &mut self.state_meta {
+            m.remove(&idx);
+            if m.is_empty() {
+                self.state_meta = None;
+            }
+        }
     }
 }

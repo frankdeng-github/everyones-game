@@ -23,6 +23,8 @@ func _ready() -> void:
 	_project_dir = _resolve_project_or_data_dir()
 	if world_bridge.has_signal("project_reloaded"):
 		world_bridge.connect("project_reloaded", Callable(self, "_on_project_reloaded"))
+	if world_bridge.has_signal("snapshot_updated"):
+		world_bridge.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 
 	_init_world()
 	_rebuild_terrain_material()
@@ -65,6 +67,16 @@ func _init_world() -> void:
 
 func _on_project_reloaded(_layers: PackedStringArray = PackedStringArray()) -> void:
 	_rebuild_terrain_material()
+
+func _on_snapshot_updated(snapshot_json: String) -> void:
+	var parsed = JSON.parse_string(snapshot_json)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	var daylight := clampf(float(parsed.get("daylight_factor", 1.0)), 0.05, 1.0)
+	if _terrain_material != null:
+		_terrain_material.set_shader_parameter("daylight_factor", daylight)
+	if _water_material != null:
+		_water_material.set_shader_parameter("daylight_factor", daylight)
 
 func _rebuild_terrain_material() -> void:
 	if _terrain_material == null:

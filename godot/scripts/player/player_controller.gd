@@ -1089,6 +1089,12 @@ func _physics_process(delta: float) -> void:
 	var pre_move_vy := velocity.y
 	var collided_horiz := false
 
+	if not _is_flying and _water_mode != "dry" and _world_node != null and _world_node.has_method("get_water_flow_at"):
+		var wflow: Vector3 = _world_node.get_water_flow_at(global_position + Vector3(0.0, 0.2, 0.0))
+		if wflow.length_squared() > 0.001:
+			velocity.x += wflow.x * delta * 3.5
+			velocity.z += wflow.z * delta * 3.5
+
 	if _is_flying and _game_mode == "creative":
 		var fly_spd := CREATIVE_FLY_SPEED * (1.35 if _is_sprinting else 1.0)
 		velocity.x = move_toward(velocity.x, move_dir.x * fly_spd if is_moving else 0.0, 48.0 * delta)
@@ -1335,6 +1341,7 @@ func _get_target_voxel() -> Dictionary:
 			return {
 				"pos": Vector3i(hx, hy, hz),
 				"place_pos": Vector3i(int(hit.get("place_x", 0)), int(hit.get("place_y", 0)), int(hit.get("place_z", 0))),
+				"normal": Vector3i(int(hit.get("nx", 0)), int(hit.get("ny", 1)), int(hit.get("nz", 0))),
 				"block_key": str(hit.get("block_key", ""))
 			}
 	return {}
@@ -1688,7 +1695,15 @@ func _send_voxel_action(is_dig: bool) -> void:
 		_trigger_action_swing()
 		var target_center := Vector3(float(p.x) + 0.5, float(p.y) + 0.5, float(p.z) + 0.5)
 		_face_world_point(target_center)
-		_world_node.send_command_json(JSON.stringify({"type": "place_block", "x": p.x, "y": p.y, "z": p.z, "item_key": item_key}))
+		var fnorm: Vector3i = hit.get("normal", Vector3i(0, 1, 0))
+		_world_node.send_command_json(JSON.stringify({
+			"type": "place_block_oriented",
+			"x": p.x,
+			"y": p.y,
+			"z": p.z,
+			"item_key": item_key,
+			"face_normal": [fnorm.x, fnorm.y, fnorm.z]
+		}))
 		if _audio_manager != null and _audio_manager.has_method("play_item_sfx_3d"):
 			_audio_manager.play_item_sfx_3d(item_key, "place", target_center)
 		elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):

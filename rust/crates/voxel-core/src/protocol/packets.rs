@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::{BlockId, ChunkData, DimChunkPos, DimensionId, LocalVoxelPos};
+use crate::{BlockId, ChunkData, ChunkLight, DimChunkPos, DimensionId, LocalVoxelPos};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +75,13 @@ pub enum SimCommand {
         z: i32,
         item_key: String,
     },
+    PlaceBlockOriented {
+        x: i32,
+        y: i32,
+        z: i32,
+        item_key: String,
+        face_normal: [i32; 3],
+    },
     Craft {
         recipe_key: String,
     },
@@ -148,6 +155,15 @@ pub struct MiningSnapshot {
     pub z: i32,
     pub progress: f32,
     pub stage: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FallingBlockSnapshot {
+    pub id: u32,
+    pub block_key: String,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -310,11 +326,21 @@ pub struct WorldSnapshot {
     pub recent_pickup_count: u16,
     #[serde(default)]
     pub keep_inventory: bool,
+    #[serde(default)]
+    pub day_time_ticks: u64,
+    #[serde(default = "default_daylight")]
+    pub daylight_factor: f32,
+    #[serde(default)]
+    pub falling_blocks: Vec<FallingBlockSnapshot>,
     pub perf: PerfStatsSnapshot,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_daylight() -> f32 {
+    1.0
 }
 
 #[derive(Debug, Clone)]
@@ -342,6 +368,15 @@ pub enum ServerPacket {
         pos: DimChunkPos,
         local: LocalVoxelPos,
         block_id: BlockId,
+    },
+    BlockMetaUpdated {
+        pos: DimChunkPos,
+        local: LocalVoxelPos,
+        meta: Option<u16>,
+    },
+    ChunkLightUpdated {
+        pos: DimChunkPos,
+        light: Arc<ChunkLight>,
     },
     WorldSnapshot(WorldSnapshot),
     CommandOutput {

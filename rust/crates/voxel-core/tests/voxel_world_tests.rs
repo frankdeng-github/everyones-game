@@ -688,3 +688,74 @@ fn mc_kinematics_jump_arc_sprint_burst_and_step_height() {
         "1.0 m full block must not auto step-up"
     );
 }
+
+#[test]
+fn sky_and_block_light_bfs_propagates_across_chunk_boundaries_and_attenuates() {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use voxel_core::{compute_chunk_light_local, recompute_world_lighting, ChunkData, ChunkPos};
+    use voxel_schema::GameDataRegistry;
+
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data");
+    let reg = GameDataRegistry::load_from_dir(&data_dir).unwrap();
+    let stone = reg.block_id("stone").unwrap();
+    let torch = reg.block_id("torch").unwrap();
+
+    // Chunk (0, 0, 0): solid stone roof at y=10 covering all of chunk 0; Chunk (1, 0, 0): open sky.
+    let mut c0 = ChunkData::new(ChunkPos::new(0, 0, 0));
+    for z in 0..16 {
+        for x in 0..16 {
+            c0.set(x, 10, z, stone);
+        }
+    }
+    let mut c1 = ChunkData::new(ChunkPos::new(1, 0, 0));
+    compute_chunk_light_local(&mut c0, &reg);
+    compute_chunk_light_local(&mut c1, &reg);
+
+    let mut chunks = HashMap::new();
+    chunks.insert(ChunkPos::new(0, 0, 0), Arc::new(c0));
+    chunks.insert(ChunkPos::new(1, 0, 0), Arc::new(c1));
+
+    recompute_world_lighting(
+        &mut chunks,
+        &[ChunkPos::new(0, 0, 0), ChunkPos::new(1, 0, 0)],
+        &reg,
+    );
+
+    let l0 = chunks[&ChunkPos::new(0, 0, 0)].light().unwrap();
+    let l1 = chunks[&ChunkPos::new(1, 0, 0)].light().unwrap();
+    assert_eq!(l1.get_sky(ChunkData::voxel_index(0, 5, 8)), 15);
+    assert_eq!(
+        l0.get_sky(ChunkData::voxel_index(15, 5, 8)),
+        14,
+        "sky light must spill horizontally across chunk boundary x=16 -> x=15"
+    );
+    assert_eq!(l0.get_sky(ChunkData::voxel_index(14, 5, 8)), 13);
+    assert_eq!(
+        l0.get_sky(ChunkData::voxel_index(0, 5, 8)),
+        0,
+        "deep under opaque roof must drop to sky=0"
+    );
+
+    // Place a torch at chunk 0 edge (15, 5, 8) and verify block light 14 -> 13 -> ... -> 0 across chunk 1.
+    Arc::make_mut(chunks.get_mut(&ChunkPos::new(0, 0, 0)).unwrap()).set(15, 5, 8, torch);
+    let changed = recompute_world_lighting(&mut chunks, &[ChunkPos::new(0, 0, 0)], &reg);
+    assert!(changed.contains(&ChunkPos::new(0, 0, 0)));
+    assert!(changed.contains(&ChunkPos::new(1, 0, 0)));
+
+    let l0 = chunks[&ChunkPos::new(0, 0, 0)].light().unwrap();
+    let l1 = chunks[&ChunkPos::new(1, 0, 0)].light().unwrap();
+    assert_eq!(l0.get_block(ChunkData::voxel_index(15, 5, 8)), 14);
+    assert_eq!(l1.get_block(ChunkData::voxel_index(0, 5, 8)), 13);
+    assert_eq!(l1.get_block(ChunkData::voxel_index(1, 5, 8)), 12);
+    assert_eq!(l1.get_block(ChunkData::voxel_index(12, 5, 8)), 1);
+    assert_eq!(l1.get_block(ChunkData::voxel_index(13, 5, 8)), 0);
+
+    // Remove the torch and verify block light clears cleanly across both chunks.
+    Arc::make_mut(chunks.get_mut(&ChunkPos::new(0, 0, 0)).unwrap()).set(15, 5, 8, 0);
+    recompute_world_lighting(&mut chunks, &[ChunkPos::new(0, 0, 0)], &reg);
+    let l0 = chunks[&ChunkPos::new(0, 0, 0)].light().unwrap();
+    let l1 = chunks[&ChunkPos::new(1, 0, 0)].light().unwrap();
+    assert_eq!(l0.get_block(ChunkData::voxel_index(15, 5, 8)), 0);
+    assert_eq!(l1.get_block(ChunkData::voxel_index(0, 5, 8)), 0);
+}

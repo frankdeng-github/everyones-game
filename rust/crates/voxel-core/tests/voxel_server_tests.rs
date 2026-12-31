@@ -1481,3 +1481,266 @@ fn combat_cooldown_iframes_crits_knockback_and_creative_mode() {
     assert!(srv.execute_command_direct("/gamemode survival").ok);
     assert_eq!(srv.snapshot().game_mode, "survival");
 }
+
+#[test]
+fn day_night_torch_water_flow_falling_sand_and_random_ticks() {
+    use voxel_core::WorldVoxelPos;
+
+    let reg = load_registry();
+    let dir = temp_dir("phase3_world_sim");
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv =
+        IntegratedServer::new_with_storage(42, Arc::clone(&reg), dir.clone(), Box::new(server_tx));
+
+    let stone = reg.block_id("stone").unwrap();
+    let grass = reg.block_id("grass").unwrap();
+    let dirt = reg.block_id("dirt").unwrap();
+    let leaves = reg.block_id("oak_leaves").unwrap();
+    let sand = reg.block_id("sand").unwrap();
+    let water = reg.block_id("water").unwrap();
+    let torch = reg.block_id("torch").unwrap();
+
+    // Build an isolated test arena across chunk (0, 0, 0) and (1, 0, 0).
+    let mut c0 = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let mut c1 = ChunkData::new(ChunkPos::new(1, 0, 0));
+    for z in 0..16 {
+        for x in 0..16 {
+            c0.set(x, 1, z, stone);
+            c1.set(x, 1, z, stone);
+        }
+    }
+    // Roofed chamber at x=1..5, z=1..5, y=6 (walls + roof) for torch light test
+    for z in 1..=5 {
+        for x in 1..=5 {
+            c0.set(x, 6, z, stone);
+            for y in 2..=5 {
+                if x == 1 || x == 5 || z == 1 || z == 5 {
+                    c0.set(x, y, z, stone);
+                }
+            }
+        }
+    }
+    // Flat stone channel at y=10 for water flow test (x=2..15 in c0, x=0..6 in c1, z=10)
+    for x in 1..16 {
+        c0.set(x, 9, 10, stone);
+        c0.set(x, 10, 9, stone);
+        c0.set(x, 10, 11, stone);
+    }
+    for x in 0..8 {
+        c1.set(x, 9, 10, stone);
+        c1.set(x, 10, 9, stone);
+        c1.set(x, 10, 11, stone);
+    }
+    c0.set(1, 10, 10, stone); // back wall behind source at (2, 10, 10)
+
+    // Sand column at (12, 5, 3) resting on stone support at (12, 4, 3), floor at y=1
+    c0.set(12, 4, 3, stone);
+    c0.set(12, 5, 3, sand);
+
+    // Random tick patches: exposed grass + dirt, covered grass, unsupported leaves
+    c0.set(10, 2, 13, grass);
+    c0.set(11, 2, 13, dirt);
+    c0.set(13, 2, 13, grass);
+    c0.set(13, 3, 13, stone); // opaque cover causes grass decay
+    c0.set(14, 5, 14, leaves); // no oak_log within 4 blocks -> decays
+
+    let d0 = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    let d1 = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(1, 0, 0));
+    srv.insert_chunk_for_test(d0.clone(), c0);
+    srv.insert_chunk_for_test(d1, c1);
+    for cy in 1..=3 {
+        srv.insert_chunk_for_test(
+            DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, cy, 0)),
+            ChunkData::new(ChunkPos::new(0, cy, 0)),
+        );
+        srv.insert_chunk_for_test(
+            DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(1, cy, 0)),
+            ChunkData::new(ChunkPos::new(1, cy, 0)),
+        );
+    }
+    srv.player_pos = [8.5, 12.0, 8.5];
+    srv.tick(0.05);
+    while client_tx.try_recv().is_some() {}
+
+    // 1. Day-night cycle & /time set|query
+    assert!(srv.execute_command_direct("/time set night").ok);
+    srv.tick(0.05);
+    let snap_night = srv.snapshot();
+    assert!(
+        snap_night.daylight_factor < 0.25,
+        "night daylight_factor should be < 0.25, got {}",
+        snap_night.daylight_factor
+    );
+    let q_res = srv.execute_command_direct("/time query");
+    assert!(q_res.ok && q_res.message.contains("24000"));
+
+    // 2. Craft torch (1 coal + 1 stick -> 4 torch) and illuminate dark room at night
+    assert!(srv.execute_command_direct("/give coal 1").ok);
+    assert!(srv.execute_command_direct("/give stick 1").ok);
+    client_tx.send(ClientPacket::Command(SimCommand::Craft {
+        recipe_key: "craft_torch".to_string(),
+    }));
+    srv.tick(0.05);
+    assert_eq!(
+        srv.snapshot()
+            .inventory
+            .iter()
+            .find(|s| s.item_key == "torch")
+            .map(|s| s.count),
+        Some(4)
+    );
+    assert_eq!(
+        srv.effective_light_at(WorldVoxelPos::new(3, 2, 3)),
+        0,
+        "enclosed room must be pitch dark before placing torch"
+    );
+    while client_tx.try_recv().is_some() {}
+    client_tx.send(ClientPacket::Command(SimCommand::PlaceBlock {
+        x: 3,
+        y: 2,
+        z: 3,
+        item_key: "torch".to_string(),
+    }));
+    srv.tick(0.05);
+    assert_eq!(srv.read_block_at(WorldVoxelPos::new(3, 2, 3)), torch);
+    assert_eq!(srv.effective_light_at(WorldVoxelPos::new(3, 2, 3)), 14);
+    assert_eq!(srv.effective_light_at(WorldVoxelPos::new(4, 2, 3)), 13);
+    let mut got_light_pkt = false;
+    while let Some(pkt) = client_tx.try_recv() {
+        if matches!(pkt, ServerPacket::ChunkLightUpdated { .. }) {
+            got_light_pkt = true;
+        }
+    }
+    assert!(got_light_pkt, "placing torch must emit ChunkLightUpdated");
+
+    // Persist night time via /save and verify reload restores day_time_ticks
+    assert!(srv.execute_command_direct("/save").ok);
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    srv.tick(0.05);
+    {
+        let (_c2, s2) = LocalTransport::pair();
+        let srv2 =
+            IntegratedServer::new_with_storage(42, Arc::clone(&reg), dir.clone(), Box::new(s2));
+        assert!(
+            srv2.day_time_ticks >= 13_000 && srv2.day_time_ticks < 14_000,
+            "reloaded server must preserve day_time_ticks, got {}",
+            srv2.day_time_ticks
+        );
+    }
+
+    assert!(srv.execute_command_direct("/time set day").ok);
+    srv.tick(0.05);
+    assert!((srv.snapshot().daylight_factor - 1.0).abs() < 1e-4);
+
+    // 3. Flowing water spreads exactly 7 blocks horizontally in channel and stops before 8th
+    assert!(srv.execute_command_direct("/setblock 2 10 10 water").ok);
+    for _ in 0..45 {
+        srv.tick(0.05);
+    }
+    for dx in 0..=7 {
+        assert_eq!(
+            srv.read_block_at(WorldVoxelPos::new(2 + dx, 10, 10)),
+            water,
+            "water should flow to dx={dx}"
+        );
+    }
+    assert_eq!(
+        srv.read_block_at(WorldVoxelPos::new(10, 10, 10)),
+        0,
+        "water must stop after 7 blocks (dx=8 stays air)"
+    );
+    // Drop an item in the flowing channel and confirm water current pushes it downstream (+X)
+    let drop_id = srv
+        .dropped_items
+        .spawn_with_velocity(
+            DimensionId::overworld(),
+            [4.5, 10.2, 10.5],
+            [0.0, 0.0, 0.0],
+            voxel_schema::ItemStack::new(voxel_schema::ResourceId::parse("dirt").unwrap(), 1),
+            100,
+        )
+        .unwrap();
+    for _ in 0..20 {
+        srv.tick(0.05);
+    }
+    let pushed_x = srv
+        .dropped_items
+        .items
+        .iter()
+        .find(|i| i.id == drop_id)
+        .unwrap()
+        .pos[0];
+    assert!(
+        pushed_x > 4.9,
+        "flowing water current should push dropped item downstream (+X), got x={pushed_x}"
+    );
+
+    // 4. Falling sand: breaking support turns sand into FallingBlockEntity and solidifies on floor
+    client_tx.send(ClientPacket::Command(SimCommand::BreakBlock {
+        x: 12,
+        y: 4,
+        z: 3,
+    }));
+    srv.tick(0.05);
+    assert_eq!(srv.read_block_at(WorldVoxelPos::new(12, 5, 3)), 0);
+    assert!(
+        !srv.snapshot().falling_blocks.is_empty(),
+        "unsupported sand must become a FallingBlockEntity"
+    );
+    for _ in 0..30 {
+        srv.tick(0.05);
+    }
+    assert!(srv.snapshot().falling_blocks.is_empty());
+    assert_eq!(
+        srv.read_block_at(WorldVoxelPos::new(12, 2, 3)),
+        sand,
+        "falling sand must solidify at (12, 2, 3) atop stone floor"
+    );
+
+    // Sand falling onto a non-replaceable torch drops as a DroppedItem instead of overwriting torch
+    assert!(srv.execute_command_direct("/setblock 10 2 3 torch").ok);
+    let drops_before_torch_sand = srv.dropped_items.items.len();
+    assert!(srv.execute_command_direct("/setblock 10 5 3 sand").ok);
+    for _ in 0..30 {
+        srv.tick(0.05);
+    }
+    assert_eq!(srv.read_block_at(WorldVoxelPos::new(10, 2, 3)), torch);
+    assert!(
+        srv.dropped_items.items.len() > drops_before_torch_sand,
+        "sand landing on torch must drop as an item entity"
+    );
+
+    // 5. Random ticks: sunlit grass spreads to dirt, covered grass decays, unsupported leaves decay
+    for _ in 0..24 {
+        srv.run_random_ticks_for_test(2048);
+    }
+    assert_eq!(
+        srv.read_block_at(WorldVoxelPos::new(11, 2, 13)),
+        grass,
+        "sunlit grass must spread to adjacent exposed dirt"
+    );
+    assert_eq!(
+        srv.read_block_at(WorldVoxelPos::new(13, 2, 13)),
+        dirt,
+        "grass under solid stone cover must decay to dirt"
+    );
+    assert_eq!(
+        srv.read_block_at(WorldVoxelPos::new(14, 5, 14)),
+        0,
+        "unsupported oak_leaves (>4 blocks from oak_log) must decay"
+    );
+
+    // 6. Oriented block placement stores facing metadata in ChunkData.state_meta
+    assert!(srv.execute_command_direct("/give oak_log 2").ok);
+    client_tx.send(ClientPacket::Command(SimCommand::PlaceBlockOriented {
+        x: 7,
+        y: 2,
+        z: 7,
+        item_key: "oak_log".to_string(),
+        face_normal: [1, 0, 0],
+    }));
+    srv.tick(0.05);
+    assert_eq!(srv.state_meta_at(WorldVoxelPos::new(7, 2, 7)), Some(2));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

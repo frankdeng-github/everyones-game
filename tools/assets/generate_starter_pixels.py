@@ -27,6 +27,7 @@ PALETTE = {
     "coal_ore": (126, 128, 134, 255),
     "camp_beacon_top": (244, 198, 78, 255),
     "camp_beacon_side": (196, 116, 46, 255),
+    "torch": (0, 0, 0, 0),
 }
 
 
@@ -45,6 +46,17 @@ def _hash2d(x: int, y: int, seed: int = 0) -> int:
 
 
 def make_block_texture(name: str, out_path: Path) -> None:
+    if name == "torch":
+        img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([7, 6, 8, 15], fill=(122, 82, 42, 255))
+        draw.rectangle([7, 7, 7, 14], fill=(156, 108, 58, 255))
+        draw.rectangle([6, 4, 9, 6], fill=(236, 132, 34, 255))
+        draw.rectangle([7, 2, 8, 5], fill=(255, 224, 96, 255))
+        draw.point((7, 3), fill=(255, 252, 210, 255))
+        img.save(out_path)
+        return
+
     base = PALETTE.get(name, (200, 60, 200, 255))
     img = Image.new("RGBA", (16, 16), base)
     draw = ImageDraw.Draw(img)

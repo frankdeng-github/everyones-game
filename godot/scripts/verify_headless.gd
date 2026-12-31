@@ -1127,6 +1127,57 @@ func _init() -> void:
 			quit(1)
 			return
 
+		# Phase 3 E2E: /time set night|day daylight uniform sync, torch placement, get_water_flow_at
+		var tm_night = JSON.parse_string(world_node2.execute_command("/time set night"))
+		await process_frame
+		var snap_night = JSON.parse_string(world_node2.get_snapshot_json())
+		var mat_night_dl := float(wc2._terrain_material.get_shader_parameter("daylight_factor"))
+		if typeof(tm_night) != TYPE_DICTIONARY or not bool(tm_night.get("ok", false)) or float(snap_night.get("daylight_factor", 1.0)) >= 0.25 or mat_night_dl >= 0.25:
+			printerr("[HEADLESS_VERIFY] FAIL: /time set night did not dim daylight_factor: snap=%s shader=%f" % [str(snap_night.get("daylight_factor")), mat_night_dl])
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var tm_day = JSON.parse_string(world_node2.execute_command("/time set day"))
+		await process_frame
+		var snap_day = JSON.parse_string(world_node2.get_snapshot_json())
+		var mat_day_dl := float(wc2._terrain_material.get_shader_parameter("daylight_factor"))
+		if typeof(tm_day) != TYPE_DICTIONARY or not bool(tm_day.get("ok", false)) or absf(float(snap_day.get("daylight_factor", 0.0)) - 1.0) > 0.02 or absf(mat_day_dl - 1.0) > 0.02:
+			printerr("[HEADLESS_VERIFY] FAIL: /time set day did not restore daylight_factor=1.0: snap=%s shader=%f" % [str(snap_day.get("daylight_factor")), mat_day_dl])
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		if not world_node2.has_method("get_water_flow_at"):
+			printerr("[HEADLESS_VERIFY] FAIL: world_node2 missing get_water_flow_at")
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var _flow_probe: Vector3 = world_node2.get_water_flow_at(Vector3(8.5, float(by) + 1.0, 8.5))
+		world_node2.execute_command("/give torch 2")
+		world_node2.send_command_json(JSON.stringify({
+			"type": "place_block_oriented",
+			"x": bx,
+			"y": by + 1,
+			"z": bz,
+			"item_key": "torch",
+			"face_normal": [0, 1, 0]
+		}))
+		for _tstep in range(4):
+			world_node2.step(0.05)
+			await process_frame
+		if str(world_node2.get_block_key_at(bx, by + 1, bz)) != "torch":
+			printerr("[HEADLESS_VERIFY] FAIL: place_block_oriented torch failed, got=%s" % str(world_node2.get_block_key_at(bx, by + 1, bz)))
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+
 	# M2 reload_project_hot assertion
 	if world_node2.has_method("reload_project_hot"):
 		if not bool(world_node2.reload_project_hot()):

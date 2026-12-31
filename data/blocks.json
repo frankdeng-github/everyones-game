@@ -163,5 +163,17 @@
       "place": "beacon_chime",
       "interact": "beacon_chime"
     }
+  },
+  {
+    "id": 12,
+    "key": "torch",
+    "name": "火把",
+    "solid": false,
+    "transparent": true,
+    "hardness": 0.0,
+    "light_emission": 14,
+    "textures": { "top": "torch", "side": "torch", "bottom": "torch" },
+    "drop_item": "torch",
+    "sound_group": "wood"
   }
 ]
