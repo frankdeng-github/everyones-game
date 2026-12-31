@@ -864,6 +864,108 @@ func _init() -> void:
 
 	# C / Esc modal transitions
 	var player2 := root_node2.get_node_or_null("PlayerRig")
+	# Third-person <-> First-person shortcut toggle & custom keybind persistence checks
+	var bindings_cls := preload("res://runtime/control_bindings.gd")
+	bindings_cls.reset_toggle_camera_keycode(false)
+	if player2.is_first_person or hud._crosshair.visible or player2.wants_captured_mouse():
+		printerr("[HEADLESS_VERIFY] FAIL: PlayerRig should start in third-person without crosshair or mouse capture")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	var cam_v_ev := InputEventKey.new()
+	cam_v_ev.physical_keycode = KEY_V
+	cam_v_ev.keycode = KEY_V
+	cam_v_ev.pressed = true
+	player2._unhandled_input(cam_v_ev)
+	if not player2.is_first_person or absf(player2._pitch) > 0.01 or player2._spring_arm.spring_length > 0.001 or absf(player2._eye_height - 1.58) > 0.02 or player2._hero_model_holder.visible or player2._hero_sprite.visible or not hud._crosshair.visible or not player2.wants_captured_mouse():
+		printerr("[HEADLESS_VERIFY] FAIL: V shortcut did not cleanly switch 3P->1P fp=%s pitch=%f arm=%f eye=%f cross=%s" % [
+			str(player2.is_first_person), player2._pitch, player2._spring_arm.spring_length, player2._eye_height, str(hud._crosshair.visible)
+		])
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	player2._unhandled_input(cam_v_ev)
+	if player2.is_first_person or hud._crosshair.visible or player2.wants_captured_mouse() or absf(player2._pitch - deg_to_rad(-38.0)) > 0.05:
+		printerr("[HEADLESS_VERIFY] FAIL: V shortcut did not cleanly switch 1P->3P fp=%s pitch=%f" % [str(player2.is_first_person), player2._pitch])
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	# Custom shortcut rebinding (reject reserved Esc, rebind to F5, persist round-trip, reset to V)
+	if bindings_cls.set_toggle_camera_keycode(KEY_ESCAPE, false):
+		printerr("[HEADLESS_VERIFY] FAIL: ControlBindings should reject reserved KEY_ESCAPE")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	var vtp2: Variant = hud.call("get_visual_tuning_panel")
+	if vtp2 == null or not bool(vtp2.call("apply_camera_shortcut_keycode", KEY_F5, false)):
+		printerr("[HEADLESS_VERIFY] FAIL: VisualTuningPanel failed to rebind camera shortcut to F5")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	if not hud._camera_btn.text.contains("[F5]") or not hud._hint_label.text.contains("F5 视角"):
+		printerr("[HEADLESS_VERIFY] FAIL: HUD did not reflect rebound F5 shortcut btn=%s hint=%s" % [hud._camera_btn.text, hud._hint_label.text])
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	# Old V key must no longer toggle after rebinding to F5
+	player2._unhandled_input(cam_v_ev)
+	if player2.is_first_person:
+		printerr("[HEADLESS_VERIFY] FAIL: Old V key still toggled camera after rebinding to F5")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	var cam_f5_ev := InputEventKey.new()
+	cam_f5_ev.physical_keycode = KEY_F5
+	cam_f5_ev.keycode = KEY_F5
+	cam_f5_ev.pressed = true
+	player2._unhandled_input(cam_f5_ev)
+	if not player2.is_first_person:
+		printerr("[HEADLESS_VERIFY] FAIL: Rebound F5 shortcut did not switch to first-person")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	var bind_cfg_path := save_dir.path_join("control_bindings_roundtrip.json")
+	if not bindings_cls.save_bindings(KEY_F5, bind_cfg_path):
+		printerr("[HEADLESS_VERIFY] FAIL: ControlBindings.save_bindings failed")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	bindings_cls.reset_toggle_camera_keycode(false)
+	if bindings_cls.load_bindings(bind_cfg_path, true) != KEY_F5:
+		printerr("[HEADLESS_VERIFY] FAIL: ControlBindings.load_bindings did not restore KEY_F5")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	vtp2.call("reset_camera_shortcut", false)
+	player2.set_first_person(false)
+	if bindings_cls.get_toggle_camera_key_label() != "V" or not hud._camera_btn.text.contains("[V]"):
+		printerr("[HEADLESS_VERIFY] FAIL: reset_camera_shortcut did not restore V")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
 	player2.craft_toggled.emit()
 	if not hud._workbench_open:
 		printerr("[HEADLESS_VERIFY] FAIL: craft_toggled did not open workbench")
@@ -1375,6 +1477,45 @@ func _init() -> void:
 	var rt_hud := rt_root.get_node_or_null("HudAndMenus")
 	if rt_hud == null:
 		printerr("[HEADLESS_VERIFY] FAIL: Missing HudAndMenus in main_runtime.tscn")
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	var rt_player := rt_root.get_node_or_null("RuntimePlayerController")
+	if rt_player == null or rt_player.is_first_person or rt_hud._crosshair.visible or not rt_player._avatar_holder.visible:
+		printerr("[HEADLESS_VERIFY] FAIL: RuntimePlayerController should start in third-person with visible avatar and hidden crosshair")
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	var rt_v_ev := InputEventKey.new()
+	rt_v_ev.physical_keycode = KEY_V
+	rt_v_ev.keycode = KEY_V
+	rt_v_ev.pressed = true
+	rt_player._unhandled_input(rt_v_ev)
+	if not rt_player.is_first_person or absf(rt_player._pitch) > 0.01 or rt_player._spring_arm.spring_length > 0.001 or rt_player._avatar_holder.visible or not rt_hud._crosshair.visible or not rt_player.wants_captured_mouse():
+		printerr("[HEADLESS_VERIFY] FAIL: RuntimePlayerController V shortcut failed 3P->1P")
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	rt_player._unhandled_input(rt_v_ev)
+	if rt_player.is_first_person or not rt_player._avatar_holder.visible or rt_hud._crosshair.visible or rt_player.wants_captured_mouse():
+		printerr("[HEADLESS_VERIFY] FAIL: RuntimePlayerController V shortcut failed 1P->3P")
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	rt_hud.open_game_menu()
+	if not rt_player._ui_blocking:
+		printerr("[HEADLESS_VERIFY] FAIL: RuntimeHudAndMenus.open_game_menu did not block RuntimePlayerController")
+		rt_root.queue_free()
+		await process_frame
+		quit(1)
+		return
+	rt_hud._close_all_modals()
+	if rt_player._ui_blocking:
+		printerr("[HEADLESS_VERIFY] FAIL: RuntimeHudAndMenus._close_all_modals did not unblock RuntimePlayerController")
 		rt_root.queue_free()
 		await process_frame
 		quit(1)

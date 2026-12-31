@@ -13,6 +13,10 @@ signal save_world_requested
 signal open_workbench_requested
 signal open_licenses_requested
 signal command_requested(command_line: String)
+signal camera_toggle_requested
+signal camera_shortcut_changed(key_label: String)
+
+const ControlBindings = preload("res://runtime/control_bindings.gd")
 
 const QUALITY_TIERS: Array[String] = ["low", "medium", "high"]
 const QUALITY_LABELS: Array[String] = ["流畅（低）", "均衡（中）", "精致（高）"]
@@ -38,6 +42,7 @@ const EDGE_BOTTOM: int = 8
 var _visual_env: Node = null
 var _audio_manager: Node = null
 var _world_node: Node = null
+var _player_node: Node = null
 var _profile: Dictionary = {}
 var _controls: Dictionary = {} # "section.key" -> Dictionary
 var _syncing: bool = false
@@ -86,6 +91,11 @@ var _ambient_slider: HSlider = null
 var _ambient_val_lbl: Label = null
 var _bgm_slider: HSlider = null
 var _bgm_val_lbl: Label = null
+var _camera_mode_btn: Button = null
+var _camera_key_btn: Button = null
+var _camera_key_reset_btn: Button = null
+var _capturing_camera_key: bool = false
+var _camera_is_first_person: bool = false
 
 var _dragging_move: bool = false
 var _resize_mask: int = EDGE_NONE
@@ -122,11 +132,13 @@ func configure_mode(show_close_button: bool, floating_resizable: bool = true, in
 			_resize_grip.visible = true
 
 
-func bind_runtime_services(visual_env: Node, audio_manager: Node = null, world_node: Node = null) -> void:
+func bind_runtime_services(visual_env: Node, audio_manager: Node = null, world_node: Node = null, player_node: Node = null) -> void:
 	_audio_manager = audio_manager
 	_world_node = world_node
+	_player_node = player_node
 	bind_controller(visual_env)
 	sync_audio_controls()
+	sync_camera_controls()
 
 
 func bind_controller(visual_env: Node) -> void:
@@ -139,6 +151,7 @@ func bind_controller(visual_env: Node) -> void:
 
 
 func set_active_tab(tab_idx: int) -> void:
+	cancel_shortcut_capture()
 	if not _include_game_tab:
 		_active_tab = 1
 	else:
@@ -146,6 +159,7 @@ func set_active_tab(tab_idx: int) -> void:
 	_refresh_tab_visibility()
 	if _active_tab == 0:
 		sync_audio_controls()
+		sync_camera_controls()
 	else:
 		sync_from_controller()
 
@@ -410,6 +424,26 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _capturing_camera_key:
+		if not visible:
+			cancel_shortcut_capture()
+			return
+		if event is InputEventKey and event.pressed and not event.echo:
+			var ke := event as InputEventKey
+			var kc := ControlBindings.event_keycode(ke)
+			var vp := get_viewport()
+			if kc == KEY_ESCAPE:
+				cancel_shortcut_capture()
+				if vp != null:
+					vp.set_input_as_handled()
+				return
+			if ControlBindings.is_bindable_keycode(kc):
+				apply_camera_shortcut_keycode(kc, true)
+			else:
+				cancel_shortcut_capture()
+			if vp != null:
+				vp.set_input_as_handled()
+		return
 	if not visible or not _floating_resizable:
 		return
 	if not _dragging_move and _resize_mask == EDGE_NONE:
@@ -542,6 +576,52 @@ func sync_from_controller() -> void:
 	else:
 		_profile = {}
 	_refresh_controls_from_profile()
+
+
+func is_capturing_shortcut() -> bool:
+	return _capturing_camera_key
+
+
+func cancel_shortcut_capture() -> void:
+	_capturing_camera_key = false
+	_refresh_camera_control_labels()
+
+
+func set_camera_mode_state(is_first_person: bool) -> void:
+	_camera_is_first_person = is_first_person
+	_refresh_camera_control_labels()
+
+
+func sync_camera_controls() -> void:
+	if _player_node != null and _player_node.get("is_first_person") != null:
+		_camera_is_first_person = bool(_player_node.get("is_first_person"))
+	_refresh_camera_control_labels()
+
+
+func apply_camera_shortcut_keycode(keycode: int, persist: bool = true) -> bool:
+	if not ControlBindings.set_toggle_camera_keycode(keycode, persist):
+		return false
+	_capturing_camera_key = false
+	var label := ControlBindings.get_toggle_camera_key_label()
+	_refresh_camera_control_labels()
+	camera_shortcut_changed.emit(label)
+	return true
+
+
+func reset_camera_shortcut(persist: bool = true) -> void:
+	ControlBindings.reset_toggle_camera_keycode(persist)
+	_capturing_camera_key = false
+	var label := ControlBindings.get_toggle_camera_key_label()
+	_refresh_camera_control_labels()
+	camera_shortcut_changed.emit(label)
+
+
+func _refresh_camera_control_labels() -> void:
+	var key_lbl := ControlBindings.get_toggle_camera_key_label()
+	if _camera_mode_btn != null:
+		_camera_mode_btn.text = "第一人称 → 切回第三人称" if _camera_is_first_person else "第三人称 → 切换第一人称"
+	if _camera_key_btn != null:
+		_camera_key_btn.text = "请按新按键... (Esc 取消)" if _capturing_camera_key else ("快捷键: %s（点击改键）" % key_lbl)
 
 
 func sync_audio_controls() -> void:
@@ -748,6 +828,7 @@ func _build_ui() -> void:
 		var close_btn := Button.new()
 		close_btn.text = "关闭"
 		close_btn.pressed.connect(func() -> void:
+			cancel_shortcut_capture()
 			visible = false
 			panel_closed.emit()
 		)
@@ -839,9 +920,82 @@ func _build_game_tab(parent: VBoxContainer) -> void:
 	resume_btn.text = "继续游玩"
 	resume_btn.add_theme_stylebox_override("normal", _make_btn_style(Color(0.784, 0.353, 0.196, 1.0), 8))
 	resume_btn.add_theme_color_override("font_color", Color(0.97, 0.95, 0.92, 1.0))
-	resume_btn.pressed.connect(func() -> void: resume_requested.emit())
+	resume_btn.pressed.connect(func() -> void:
+		cancel_shortcut_capture()
+		resume_requested.emit()
+	)
 	_game_tab_vb.add_child(resume_btn)
 	_reg_scaled(resume_btn, "hero_btn", 16)
+
+	# Camera Perspective & Shortcut Card
+	var cam_card := PanelContainer.new()
+	cam_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.220, 0.184, 0.150, 0.94)))
+	_game_tab_vb.add_child(cam_card)
+
+	var cam_vb := VBoxContainer.new()
+	cam_vb.add_theme_constant_override("separation", 8)
+	cam_card.add_child(cam_vb)
+
+	var cam_title := Label.new()
+	cam_title.text = "视角与快捷键"
+	cam_title.add_theme_color_override("font_color", Color(0.94, 0.80, 0.54, 1.0))
+	cam_vb.add_child(cam_title)
+	_reg_scaled(cam_title, "section", 15)
+
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 10)
+	cam_vb.add_child(mode_row)
+	_reg_scaled(mode_row, "option_row")
+
+	var mode_lbl := Label.new()
+	mode_lbl.text = "人物视角"
+	mode_lbl.add_theme_color_override("font_color", Color(0.95, 0.92, 0.88, 1.0))
+	mode_row.add_child(mode_lbl)
+	_reg_scaled(mode_lbl, "audio_label", 14)
+
+	_camera_mode_btn = Button.new()
+	_camera_mode_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_camera_mode_btn.add_theme_stylebox_override("normal", _make_btn_style(Color(0.36, 0.28, 0.20, 1.0), 6))
+	_camera_mode_btn.add_theme_color_override("font_color", Color(0.97, 0.95, 0.92, 1.0))
+	_camera_mode_btn.pressed.connect(func() -> void:
+		cancel_shortcut_capture()
+		camera_toggle_requested.emit()
+	)
+	mode_row.add_child(_camera_mode_btn)
+	_reg_scaled(_camera_mode_btn, "action_btn", 14)
+
+	var key_row := HBoxContainer.new()
+	key_row.add_theme_constant_override("separation", 8)
+	cam_vb.add_child(key_row)
+	_reg_scaled(key_row, "option_row")
+
+	var key_lbl := Label.new()
+	key_lbl.text = "切换快捷键"
+	key_lbl.add_theme_color_override("font_color", Color(0.95, 0.92, 0.88, 1.0))
+	key_row.add_child(key_lbl)
+	_reg_scaled(key_lbl, "audio_label", 14)
+
+	_camera_key_btn = Button.new()
+	_camera_key_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_camera_key_btn.add_theme_stylebox_override("normal", _make_btn_style(Color(0.30, 0.25, 0.20, 1.0), 6))
+	_camera_key_btn.add_theme_color_override("font_color", Color(0.95, 0.88, 0.72, 1.0))
+	_camera_key_btn.pressed.connect(func() -> void:
+		_capturing_camera_key = not _capturing_camera_key
+		_refresh_camera_control_labels()
+	)
+	key_row.add_child(_camera_key_btn)
+	_reg_scaled(_camera_key_btn, "action_btn", 13)
+
+	_camera_key_reset_btn = Button.new()
+	_camera_key_reset_btn.text = "默认(V)"
+	_camera_key_reset_btn.add_theme_stylebox_override("normal", _make_btn_style(Color(0.26, 0.22, 0.18, 1.0), 6))
+	_camera_key_reset_btn.add_theme_color_override("font_color", Color(0.88, 0.84, 0.78, 1.0))
+	_camera_key_reset_btn.pressed.connect(func() -> void:
+		reset_camera_shortcut(true)
+	)
+	key_row.add_child(_camera_key_reset_btn)
+	_reg_scaled(_camera_key_reset_btn, "action_btn", 13)
+	_refresh_camera_control_labels()
 
 	# Audio & Quality Card
 	var card := PanelContainer.new()

@@ -1,8 +1,11 @@
 extends Node3D
 class_name RuntimePlayerController
 
+signal camera_mode_changed(is_first_person: bool)
 signal hotbar_selected(slot_index: int)
 signal underwater_changed(is_underwater: bool)
+
+const ControlBindings = preload("res://runtime/control_bindings.gd")
 
 const MOVE_SPEED: float = 4.32
 const SPRINT_SPEED_FACTOR: float = 1.3
@@ -17,8 +20,15 @@ const CREATIVE_FLY_SPEED: float = 10.8
 const CREATIVE_FLY_VERT_SPEED: float = 7.5
 const BASE_FOV: float = 75.0
 const SPRINT_FOV: float = 83.0
-const BASE_EYE_HEIGHT: float = 1.5
+const BASE_EYE_HEIGHT: float = 1.35
+const FIRST_PERSON_EYE_HEIGHT: float = 1.58
 const SNEAK_EYE_DROP: float = 0.24
+const THIRD_PERSON_PITCH_DEG: float = -38.0
+const THIRD_PERSON_DISTANCE: float = 7.5
+const CAMERA_COLLISION_MARGIN: float = 0.3
+const CAMERA_HIDE_BODY_DISTANCE: float = 0.9
+const MODEL_TURN_SPEED: float = 14.0
+const ORBIT_DRAG_THRESHOLD_PX: float = 5.0
 # Keep in sync with scripts/player/player_controller.gd (fallback when step_player_kinematics unavailable).
 const JUMP_VELOCITY: float = 9.28
 const GRAVITY: float = 32.0
@@ -43,11 +53,28 @@ const PLAYER_HEIGHT: float = 1.75
 
 var world_bridge: Node
 var velocity: Vector3 = Vector3.ZERO
+var is_first_person: bool = false
 var selected_hotbar_index: int = 0
 var _on_ground: bool = false
 var _yaw: float = 0.0
-var _pitch: float = -0.25
+var _pitch: float = deg_to_rad(THIRD_PERSON_PITCH_DEG)
+var _third_person_pitch: float = deg_to_rad(THIRD_PERSON_PITCH_DEG)
+var _first_person_pitch: float = 0.0
+var _spring_arm: SpringArm3D
 var _camera: Camera3D
+var _avatar_holder: Node3D
+var _camera_distance: float = THIRD_PERSON_DISTANCE
+var _camera_too_close: bool = false
+var _cam_follow_y: float = 0.0
+var _cam_follow_initialized: bool = false
+var _camera_damping: float = 14.0
+var _model_world_yaw: float = PI
+var _model_target_yaw: float = PI
+var _ui_blocking: bool = false
+var _rmb_down: bool = false
+var _rmb_dragging: bool = false
+var _rmb_drag_accum: float = 0.0
+var _mmb_down: bool = false
 var _last_synced_pos: Vector3 = Vector3.INF
 var _audio_manager: Node
 var _footstep_timer: float = 0.0
@@ -82,24 +109,207 @@ var _last_synced_grounded: bool = true
 var _last_synced_flying: bool = false
 
 func _ready() -> void:
+	ControlBindings.load_bindings()
 	world_bridge = get_node_or_null(world_bridge_path)
 	if world_bridge == null:
 		world_bridge = get_node_or_null("../OurWorld")
 	if world_bridge != null and world_bridge.has_signal("snapshot_updated"):
 		world_bridge.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 	_audio_manager = get_node_or_null("../AudioManager")
-	_camera = get_node_or_null("Camera3D")
-	if _camera == null:
-		_camera = Camera3D.new()
-		_camera.name = "Camera3D"
-		_camera.position = Vector3(0.0, BASE_EYE_HEIGHT, 0.0)
-		add_child(_camera)
-	_camera.fov = BASE_FOV
+	var hud := get_node_or_null("../HudAndMenus")
+	if hud != null and hud.has_signal("ui_blocking_changed"):
+		hud.connect("ui_blocking_changed", Callable(self, "_on_ui_blocking_changed"))
+	_setup_avatar_visual()
+	_setup_camera_rig()
 	_prev_physics_pos = global_position
 	_curr_physics_pos = global_position
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_apply_camera_mode()
 	call_deferred("_bind_visual_feel_profile")
 	call_deferred("_snap_to_surface")
+
+func _setup_camera_rig() -> void:
+	var existing_cam := get_node_or_null("Camera3D") as Camera3D
+	_spring_arm = SpringArm3D.new()
+	_spring_arm.name = "CameraSpringArm"
+	_spring_arm.position = Vector3(0.0, BASE_EYE_HEIGHT, 0.0)
+	_spring_arm.spring_length = THIRD_PERSON_DISTANCE
+	_spring_arm.rotation.x = _pitch
+	add_child(_spring_arm)
+	if existing_cam != null:
+		existing_cam.reparent(_spring_arm, false)
+		existing_cam.position = Vector3.ZERO
+		existing_cam.rotation = Vector3.ZERO
+		_camera = existing_cam
+	else:
+		_camera = Camera3D.new()
+		_camera.name = "Camera3D"
+		_spring_arm.add_child(_camera)
+	_camera.fov = BASE_FOV
+	_camera.current = true
+
+func _setup_avatar_visual() -> void:
+	_avatar_holder = Node3D.new()
+	_avatar_holder.name = "RuntimeAvatarHolder"
+	_avatar_holder.rotation.y = PI
+	add_child(_avatar_holder)
+	var glb_path := _resolve_hero_glb_path()
+	if not glb_path.is_empty():
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		if doc.append_from_file(glb_path, state) == OK:
+			var generated := doc.generate_scene(state)
+			if generated is Node3D:
+				_avatar_holder.add_child(generated)
+				return
+			if generated != null:
+				generated.queue_free()
+	# Self-contained fallback voxel avatar when hero.glb is absent in minimal bundles.
+	for part in [
+		[Vector3(0.0, 1.56, 0.0), Vector3(0.42, 0.42, 0.42), Color(0.94, 0.77, 0.60)],
+		[Vector3(0.0, 1.04, 0.0), Vector3(0.46, 0.62, 0.28), Color(0.24, 0.43, 0.61)],
+		[Vector3(-0.33, 1.02, 0.0), Vector3(0.18, 0.58, 0.18), Color(0.24, 0.43, 0.61)],
+		[Vector3(0.33, 1.02, 0.0), Vector3(0.18, 0.58, 0.18), Color(0.24, 0.43, 0.61)],
+		[Vector3(-0.12, 0.36, 0.0), Vector3(0.20, 0.72, 0.22), Color(0.28, 0.23, 0.19)],
+		[Vector3(0.12, 0.36, 0.0), Vector3(0.20, 0.72, 0.22), Color(0.28, 0.23, 0.19)],
+	]:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = part[1]
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = part[2]
+		bm.material = mat
+		mi.mesh = bm
+		mi.position = part[0]
+		_avatar_holder.add_child(mi)
+
+func _resolve_hero_glb_path() -> String:
+	var candidates: Array[String] = []
+	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
+	if not env_proj.is_empty():
+		candidates.append(env_proj.path_join("assets/models/entities/hero.glb"))
+	var exe_dir := OS.get_executable_path().get_base_dir()
+	if not exe_dir.is_empty():
+		candidates.append(exe_dir.path_join("game_data/assets/models/entities/hero.glb"))
+	candidates.append(ProjectSettings.globalize_path("res://game_data/assets/models/entities/hero.glb"))
+	candidates.append(ProjectSettings.globalize_path("res://../assets/models/entities/hero.glb"))
+	for p in candidates:
+		if FileAccess.file_exists(p):
+			return p
+	return ""
+
+func wants_captured_mouse() -> bool:
+	return is_first_person and not _ui_blocking
+
+func _sync_mouse_mode() -> void:
+	if DisplayServer.get_name().to_lower().contains("headless"):
+		return
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if wants_captured_mouse() else Input.MOUSE_MODE_VISIBLE
+
+func _on_ui_blocking_changed(is_blocking: bool) -> void:
+	_ui_blocking = is_blocking
+	if is_blocking:
+		_rmb_down = false
+		_rmb_dragging = false
+		_rmb_drag_accum = 0.0
+		_mmb_down = false
+	_sync_mouse_mode()
+
+func get_camera_mode_name() -> String:
+	return "第一人称" if is_first_person else "第三人称"
+
+func toggle_camera_mode() -> void:
+	set_first_person(not is_first_person)
+
+func set_first_person(enabled: bool) -> void:
+	if enabled == is_first_person:
+		return
+	if is_first_person:
+		_first_person_pitch = _pitch
+	else:
+		_third_person_pitch = _pitch
+	is_first_person = enabled
+	_rmb_down = false
+	_rmb_dragging = false
+	_rmb_drag_accum = 0.0
+	_mmb_down = false
+	if is_first_person:
+		_pitch = clampf(_first_person_pitch, deg_to_rad(-88.0), deg_to_rad(88.0))
+		_camera_too_close = false
+	else:
+		_pitch = clampf(_third_person_pitch, deg_to_rad(-85.0), deg_to_rad(75.0))
+	_apply_camera_mode()
+	if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+		_audio_manager.play_sfx("ui_click", -6.0)
+	camera_mode_changed.emit(is_first_person)
+
+func _apply_camera_mode() -> void:
+	if _spring_arm == null:
+		return
+	var base_eye := FIRST_PERSON_EYE_HEIGHT if is_first_person else BASE_EYE_HEIGHT
+	_eye_height = base_eye - (SNEAK_EYE_DROP if _is_sneaking else 0.0)
+	_spring_arm.rotation.x = _pitch
+	_spring_arm.position = Vector3(0.0, _eye_height, 0.0)
+	if is_first_person:
+		_spring_arm.spring_length = 0.0
+		_camera_too_close = false
+	else:
+		_camera_distance = THIRD_PERSON_DISTANCE
+		_spring_arm.spring_length = _desired_camera_distance()
+		_camera_distance = _spring_arm.spring_length
+		_camera_too_close = _camera_distance < CAMERA_HIDE_BODY_DISTANCE
+		_model_world_yaw = _yaw + PI
+		_model_target_yaw = _model_world_yaw
+	if _avatar_holder != null:
+		_avatar_holder.visible = not is_first_person and not _camera_too_close
+	_cam_follow_y = global_position.y + _eye_height
+	_cam_follow_initialized = true
+	_sync_mouse_mode()
+
+func _apply_orbit_delta(rel: Vector2) -> void:
+	_yaw -= rel.x * MOUSE_SENSITIVITY
+	var min_pitch := deg_to_rad(-88.0) if is_first_person else deg_to_rad(-85.0)
+	var max_pitch := deg_to_rad(88.0) if is_first_person else deg_to_rad(75.0)
+	_pitch = clamp(_pitch - rel.y * MOUSE_SENSITIVITY, min_pitch, max_pitch)
+	if is_first_person:
+		_first_person_pitch = _pitch
+	else:
+		_third_person_pitch = _pitch
+	rotation.y = _yaw
+	if _spring_arm != null:
+		_spring_arm.rotation.x = _pitch
+
+func _desired_camera_distance() -> float:
+	if _spring_arm == null or world_bridge == null or not world_bridge.has_method("raycast_voxel"):
+		return THIRD_PERSON_DISTANCE
+	var origin := _spring_arm.global_position
+	var back := _spring_arm.global_transform.basis.z.normalized()
+	var hit: Dictionary = world_bridge.raycast_voxel(origin.x, origin.y, origin.z, back.x, back.y, back.z, THIRD_PERSON_DISTANCE + CAMERA_COLLISION_MARGIN)
+	if not hit.get("hit", false):
+		return THIRD_PERSON_DISTANCE
+	var voxel := Vector3(float(hit.get("x", 0)), float(hit.get("y", 0)), float(hit.get("z", 0)))
+	var normal := Vector3(float(hit.get("nx", 0)), float(hit.get("ny", 0)), float(hit.get("nz", 0)))
+	var hit_dist := THIRD_PERSON_DISTANCE
+	for axis in range(3):
+		if normal[axis] != 0.0 and absf(back[axis]) > 0.000001:
+			var plane: float = voxel[axis] + (1.0 if normal[axis] > 0.0 else 0.0)
+			hit_dist = maxf(0.0, (plane - origin[axis]) / back[axis])
+			break
+	return clampf(hit_dist - CAMERA_COLLISION_MARGIN, 0.0, THIRD_PERSON_DISTANCE)
+
+func _update_camera_collision(delta: float) -> void:
+	if _spring_arm == null or is_first_person:
+		return
+	var target := _desired_camera_distance()
+	if target < _camera_distance:
+		_camera_distance = target
+	else:
+		_camera_distance = lerpf(_camera_distance, target, 1.0 - exp(-8.0 * delta))
+	_spring_arm.spring_length = _camera_distance
+	var too_close := _camera_distance < CAMERA_HIDE_BODY_DISTANCE
+	if too_close != _camera_too_close:
+		_camera_too_close = too_close
+		if _avatar_holder != null:
+			_avatar_holder.visible = not is_first_person and not _camera_too_close
 
 func _bind_visual_feel_profile() -> void:
 	var parent := get_parent()
@@ -119,6 +329,7 @@ func apply_visual_profile(profile: Dictionary) -> void:
 	var cf: Dictionary = profile.get("character_and_feel", {})
 	_hit_stop_ms = clampf(float(cf.get("hit_stop_ms", 48.0)), 0.0, 150.0)
 	_screen_shake_strength = clampf(float(cf.get("screen_shake_strength", 0.14)), 0.0, 1.0)
+	_camera_damping = clampf(float(cf.get("camera_damping", 14.0)), 2.0, 40.0)
 
 func trigger_hit_stop(intensity: float = 1.0) -> void:
 	var dur_s := (_hit_stop_ms * 0.001) * clampf(intensity, 0.25, 1.4)
@@ -132,6 +343,8 @@ func _snap_to_surface() -> void:
 		global_position.y = float(sy) + 1.5
 	_prev_physics_pos = global_position
 	_curr_physics_pos = global_position
+	_cam_follow_y = global_position.y + _eye_height
+	_cam_follow_initialized = true
 	_sync_player_pos(true)
 
 func _process(delta: float) -> void:
@@ -142,10 +355,27 @@ func _process(delta: float) -> void:
 	var alpha := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
 	var interp_pos := _prev_physics_pos.lerp(_curr_physics_pos, alpha)
 	var visual_offset := interp_pos - global_position
-	var target_eye := BASE_EYE_HEIGHT - (SNEAK_EYE_DROP if _is_sneaking else 0.0)
+	var base_eye := FIRST_PERSON_EYE_HEIGHT if is_first_person else BASE_EYE_HEIGHT
+	var target_eye := base_eye - (SNEAK_EYE_DROP if _is_sneaking else 0.0)
 	_eye_height = lerpf(_eye_height, target_eye, 1.0 - exp(-16.0 * delta))
+	if _spring_arm != null:
+		if is_first_person:
+			_cam_follow_y = interp_pos.y + _eye_height
+			_spring_arm.position = visual_offset + Vector3(0.0, _eye_height, 0.0)
+		else:
+			var desired_y := interp_pos.y + _eye_height
+			if not _cam_follow_initialized:
+				_cam_follow_y = desired_y
+				_cam_follow_initialized = true
+			else:
+				_cam_follow_y = lerpf(_cam_follow_y, desired_y, 1.0 - exp(-_camera_damping * delta))
+				_cam_follow_y = clampf(_cam_follow_y, desired_y - 0.55, desired_y + 0.55)
+			_spring_arm.position = Vector3(visual_offset.x, _cam_follow_y - global_position.y, visual_offset.z)
+	if _avatar_holder != null:
+		_avatar_holder.position = visual_offset
+		_model_world_yaw = lerp_angle(_model_world_yaw, _model_target_yaw, 1.0 - exp(-MODEL_TURN_SPEED * delta))
+		_avatar_holder.rotation.y = wrapf(_model_world_yaw - _yaw, -PI, PI)
 	if _camera != null:
-		_camera.position = visual_offset + Vector3(0.0, _eye_height, 0.0)
 		var wants_sprint_fov := _is_sprinting and _actual_horiz_speed > MOVE_SPEED * 0.6
 		var target_fov := SPRINT_FOV if wants_sprint_fov else BASE_FOV
 		_camera.fov = lerpf(_camera.fov, target_fov, 1.0 - exp(-10.0 * delta))
@@ -156,6 +386,7 @@ func _process(delta: float) -> void:
 		_camera.h_offset = sin(Time.get_ticks_msec() * 0.071) * shake_amp * 0.14 if shake_amp > 0.0005 else 0.0
 		_camera.v_offset = cos(Time.get_ticks_msec() * 0.089) * shake_amp * 0.12 if shake_amp > 0.0005 else 0.0
 		_camera.rotation.z = _hurt_tilt + shake_roll
+	_update_camera_collision(delta)
 
 func _on_snapshot_updated(snapshot_json: String) -> void:
 	var parsed = JSON.parse_string(snapshot_json)
@@ -183,13 +414,47 @@ func select_hotbar_slot(slot_idx: int) -> void:
 	if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 		_audio_manager.play_sfx("ui_click", -4.0)
 
+func _is_mouse_over_hud() -> bool:
+	if is_first_person:
+		return false
+	var vp := get_viewport()
+	return vp != null and vp.gui_get_hovered_control() != null
+
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_yaw -= event.relative.x * MOUSE_SENSITIVITY
-		_pitch = clamp(_pitch - event.relative.y * MOUSE_SENSITIVITY, -1.45, 1.45)
-		rotation.y = _yaw
-		if _camera != null:
-			_camera.rotation.x = _pitch
+	if event is InputEventMouseButton and not event.pressed:
+		if event.button_index == MOUSE_BUTTON_MIDDLE:
+			_mmb_down = false
+		elif event.button_index == MOUSE_BUTTON_RIGHT and not is_first_person:
+			var should_place := _rmb_down and not _rmb_dragging and not _ui_blocking and not _is_mouse_over_hud()
+			_rmb_down = false
+			_rmb_dragging = false
+			_rmb_drag_accum = 0.0
+			if should_place:
+				_place_target()
+			return
+
+	if _ui_blocking:
+		return
+
+	if ControlBindings.is_toggle_camera_pressed(event):
+		toggle_camera_mode()
+		var vp := get_viewport()
+		if vp != null:
+			vp.set_input_as_handled()
+		return
+
+	if event is InputEventMouseMotion:
+		if is_first_person and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			_apply_orbit_delta(event.relative)
+		elif not is_first_person:
+			if _mmb_down:
+				_apply_orbit_delta(event.relative)
+			elif _rmb_down:
+				_rmb_drag_accum += event.relative.length()
+				if _rmb_drag_accum >= ORBIT_DRAG_THRESHOLD_PX:
+					_rmb_dragging = true
+				if _rmb_dragging:
+					_apply_orbit_delta(event.relative)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.is_action_pressed("move_forward"):
 			var now_s := Time.get_ticks_msec() * 0.001
@@ -207,17 +472,28 @@ func _unhandled_input(event: InputEvent) -> void:
 				_last_jump_tap_time = now_j
 		if event.keycode >= KEY_1 and event.keycode <= KEY_9:
 			select_hotbar_slot(event.keycode - KEY_1)
-		elif event.keycode == KEY_ESCAPE:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			select_hotbar_slot((selected_hotbar_index + 8) % 9)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			select_hotbar_slot((selected_hotbar_index + 1) % 9)
+		elif event.button_index == MOUSE_BUTTON_MIDDLE:
+			_mmb_down = true
 		elif event.button_index == MOUSE_BUTTON_LEFT:
-			_dig_target()
+			if is_first_person and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not DisplayServer.get_name().to_lower().contains("headless"):
+				_sync_mouse_mode()
+			elif not _is_mouse_over_hud():
+				_dig_target()
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
-			_place_target()
+			if is_first_person:
+				if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not DisplayServer.get_name().to_lower().contains("headless"):
+					_sync_mouse_mode()
+				else:
+					_place_target()
+			elif not _is_mouse_over_hud():
+				_rmb_down = true
+				_rmb_dragging = false
+				_rmb_drag_accum = 0.0
 	elif event.is_action_pressed("interact"):
 		_interact_target()
 
@@ -402,28 +678,31 @@ func _physics_process(delta: float) -> void:
 		_shore_mantle_cooldown = maxf(0.0, _shore_mantle_cooldown - delta)
 
 	var input_dir := Vector2.ZERO
-	if Input.is_action_pressed("move_forward"):
-		input_dir.y -= 1.0
-	if Input.is_action_pressed("move_back"):
-		input_dir.y += 1.0
-	if Input.is_action_pressed("move_left"):
-		input_dir.x -= 1.0
-	if Input.is_action_pressed("move_right"):
-		input_dir.x += 1.0
+	if not _ui_blocking:
+		if Input.is_action_pressed("move_forward"):
+			input_dir.y -= 1.0
+		if Input.is_action_pressed("move_back"):
+			input_dir.y += 1.0
+		if Input.is_action_pressed("move_left"):
+			input_dir.x -= 1.0
+		if Input.is_action_pressed("move_right"):
+			input_dir.x += 1.0
 
-	var forward_held := Input.is_action_pressed("move_forward")
+	var forward_held := not _ui_blocking and Input.is_action_pressed("move_forward")
 	if not forward_held:
 		_double_tap_sprinting = false
 	var can_sprint := (_game_mode == "creative") or (_player_hunger > 6)
-	_is_sneaking = (not _is_flying) and _water_mode != "deep" and _is_sneak_pressed()
+	_is_sneaking = (not _is_flying) and _water_mode != "deep" and (not _ui_blocking) and _is_sneak_pressed()
 	if _is_sneaking or _water_mode != "dry" or _last_horiz_collided or not can_sprint:
 		_double_tap_sprinting = false
 	_is_sprinting = can_sprint and (not _is_sneaking) and _water_mode == "dry" and forward_held and (_is_sprint_pressed() or _double_tap_sprinting) and not _last_horiz_collided
 
 	var move_dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var is_moving := move_dir.length() > 0.01
-	var wants_jump_held := Input.is_action_pressed("jump")
-	var wants_swim_down := _is_swim_down_pressed()
+	if is_moving:
+		_model_target_yaw = _yaw + atan2(input_dir.x, input_dir.y)
+	var wants_jump_held := not _ui_blocking and Input.is_action_pressed("jump")
+	var wants_swim_down := not _ui_blocking and _is_swim_down_pressed()
 	var grounded_before := _on_ground
 
 	var prev_pos := global_position
@@ -583,7 +862,20 @@ func _raycast_target() -> Dictionary:
 		return {}
 	var origin := _camera.global_position
 	var dir := -_camera.global_transform.basis.z.normalized()
-	return world_bridge.raycast_voxel(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, REACH_DISTANCE)
+	if not is_first_person and not DisplayServer.get_name().to_lower().contains("headless"):
+		var vp := get_viewport()
+		if vp != null:
+			var mouse_pos := vp.get_mouse_position()
+			origin = _camera.project_ray_origin(mouse_pos)
+			dir = _camera.project_ray_normal(mouse_pos).normalized()
+	var eye_pos := _spring_arm.global_position if _spring_arm != null else global_position + Vector3(0.0, _eye_height, 0.0)
+	var ray_dist := REACH_DISTANCE if is_first_person else (origin.distance_to(eye_pos) + REACH_DISTANCE + 4.0)
+	var hit: Dictionary = world_bridge.raycast_voxel(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, ray_dist)
+	if hit.get("hit", false) and not is_first_person:
+		var hit_center := Vector3(float(hit.get("x", 0)) + 0.5, float(hit.get("y", 0)) + 0.5, float(hit.get("z", 0)) + 0.5)
+		if hit_center.distance_to(eye_pos) > REACH_DISTANCE + 1.0:
+			return {}
+	return hit
 
 func _get_footstep_block_key() -> String:
 	if world_bridge == null or not world_bridge.has_method("get_block_key_at"):

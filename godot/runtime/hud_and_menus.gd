@@ -1,7 +1,10 @@
 extends CanvasLayer
 class_name RuntimeHudAndMenus
 
+signal ui_blocking_changed(is_blocking: bool)
+
 const VisualTuningPanelScript = preload("res://runtime/visual_tuning_panel.gd")
+const ControlBindings = preload("res://runtime/control_bindings.gd")
 
 @export var world_bridge_path: NodePath = NodePath("../VoxelWorldBridge")
 
@@ -16,6 +19,10 @@ var _licenses_panel: PanelContainer
 var _licenses_text: TextEdit
 var _visual_tuning_panel: PanelContainer
 var _audio_btn: Button
+var _camera_btn: Button
+var _crosshair: Control
+var _player: Node = null
+var _camera_mode_initialized: bool = false
 var _selected_slot: int = 0
 var _underwater_overlay: ColorRect
 var _underwater_target_alpha: float = 0.0
@@ -28,12 +35,17 @@ func _ready() -> void:
 			world_bridge.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 		if world_bridge.has_signal("ui_event"):
 			world_bridge.connect("ui_event", Callable(self, "_on_ui_event"))
-	var player := get_node_or_null("../RuntimePlayerController")
-	if player != null:
-		if player.has_signal("hotbar_selected"):
-			player.connect("hotbar_selected", Callable(self, "set_selected_slot"))
-		if player.has_signal("underwater_changed"):
-			player.connect("underwater_changed", Callable(self, "_on_underwater_changed"))
+	_player = get_node_or_null("../RuntimePlayerController")
+	if _player != null:
+		if _player.has_signal("hotbar_selected"):
+			_player.connect("hotbar_selected", Callable(self, "set_selected_slot"))
+		if _player.has_signal("underwater_changed"):
+			_player.connect("underwater_changed", Callable(self, "_on_underwater_changed"))
+		if _player.has_signal("camera_mode_changed"):
+			_player.connect("camera_mode_changed", Callable(self, "_on_camera_mode_changed"))
+		_on_camera_mode_changed(bool(_player.get("is_first_person")))
+	else:
+		_refresh_camera_ui(false)
 
 func _build_ui() -> void:
 	var root := Control.new()
@@ -48,6 +60,30 @@ func _build_ui() -> void:
 	_underwater_overlay.color = Color(0.08, 0.34, 0.44, 0.0)
 	_underwater_overlay.visible = false
 	root.add_child(_underwater_overlay)
+
+	_crosshair = Control.new()
+	_crosshair.name = "Crosshair"
+	_crosshair.set_anchors_preset(Control.PRESET_CENTER)
+	_crosshair.offset_left = -10
+	_crosshair.offset_top = -10
+	_crosshair.offset_right = 10
+	_crosshair.offset_bottom = 10
+	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair.visible = false
+	root.add_child(_crosshair)
+	for bar_cfg in [
+		[Rect2(2, 8, 16, 4), Color(0.10, 0.08, 0.07, 0.65)],
+		[Rect2(8, 2, 4, 16), Color(0.10, 0.08, 0.07, 0.65)],
+		[Rect2(3, 9, 14, 2), Color(0.97, 0.95, 0.92, 0.92)],
+		[Rect2(9, 3, 2, 14), Color(0.97, 0.95, 0.92, 0.92)],
+	]:
+		var bar := ColorRect.new()
+		var r: Rect2 = bar_cfg[0]
+		bar.position = r.position
+		bar.size = r.size
+		bar.color = bar_cfg[1]
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_crosshair.add_child(bar)
 
 	_hp_label = Label.new()
 	_hp_label.text = "HP: 20 / 20"
@@ -101,6 +137,19 @@ func _build_ui() -> void:
 	_container_grid = GridContainer.new()
 	_container_grid.columns = 4
 	_container_panel.add_child(_container_grid)
+
+	_camera_btn = Button.new()
+	_camera_btn.name = "CameraModeButton"
+	_camera_btn.focus_mode = Control.FOCUS_NONE
+	_camera_btn.text = "视角: 第三人称 [%s]" % ControlBindings.get_toggle_camera_key_label()
+	_camera_btn.tooltip_text = "点击或按快捷键切换第三人称 / 第一人称视角"
+	_camera_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_camera_btn.offset_left = -454
+	_camera_btn.offset_top = 16
+	_camera_btn.offset_right = -264
+	_camera_btn.offset_bottom = 48
+	_camera_btn.pressed.connect(_on_camera_toggle_requested)
+	root.add_child(_camera_btn)
 
 	_audio_btn = Button.new()
 	_audio_btn.text = "声音: 开"
@@ -167,8 +216,17 @@ func _build_ui() -> void:
 
 	_visual_tuning_panel = VisualTuningPanelScript.new()
 	_visual_tuning_panel.name = "VisualTuningPanel"
-	_visual_tuning_panel.configure_mode(true, true)
+	_visual_tuning_panel.configure_mode(true, true, true)
 	_visual_tuning_panel.visible = false
+	_visual_tuning_panel.panel_closed.connect(func() -> void:
+		_emit_blocking_state()
+	)
+	_visual_tuning_panel.resume_requested.connect(func() -> void:
+		_close_all_modals()
+	)
+	_visual_tuning_panel.open_licenses_requested.connect(open_licenses_modal)
+	_visual_tuning_panel.camera_toggle_requested.connect(_on_camera_toggle_requested)
+	_visual_tuning_panel.camera_shortcut_changed.connect(_on_camera_shortcut_changed)
 	_visual_tuning_panel.profile_saved.connect(func(_p: String) -> void:
 		show_toast("画面预设已保存")
 	)
@@ -184,35 +242,94 @@ func _bind_visual_tuning() -> void:
 	var audio_mgr := parent.get_node_or_null("AudioManager")
 	var world_bridge := get_node_or_null(world_bridge_path)
 	if _visual_tuning_panel.has_method("bind_runtime_services"):
-		_visual_tuning_panel.call("bind_runtime_services", venv, audio_mgr, world_bridge)
+		_visual_tuning_panel.call("bind_runtime_services", venv, audio_mgr, world_bridge, _player)
 	elif venv != null and _visual_tuning_panel.has_method("bind_controller"):
 		_visual_tuning_panel.bind_controller(venv)
+
+func _on_camera_mode_changed(first_person: bool) -> void:
+	if _crosshair != null:
+		_crosshair.visible = first_person
+	_refresh_camera_ui(first_person)
+	if _visual_tuning_panel != null and _visual_tuning_panel.has_method("set_camera_mode_state"):
+		_visual_tuning_panel.call("set_camera_mode_state", first_person)
+	if _camera_mode_initialized:
+		var key_lbl := ControlBindings.get_toggle_camera_key_label()
+		show_toast(("第一人称视角（按 %s 切回）" if first_person else "第三人称视角（按 %s 切换）") % key_lbl, 1.8)
+	_camera_mode_initialized = true
+
+func _refresh_camera_ui(first_person: bool) -> void:
+	if _camera_btn != null:
+		_camera_btn.text = "视角: %s [%s]" % ["第一人称" if first_person else "第三人称", ControlBindings.get_toggle_camera_key_label()]
+
+func _on_camera_toggle_requested() -> void:
+	if _player != null and _player.has_method("toggle_camera_mode"):
+		_player.call("toggle_camera_mode")
+
+func _on_camera_shortcut_changed(key_label: String) -> void:
+	var is_fp := bool(_player.get("is_first_person")) if _player != null else false
+	_refresh_camera_ui(is_fp)
+	show_toast("视角切换快捷键已设为：%s" % key_label, 1.8)
+
+func _close_all_modals() -> void:
+	if _visual_tuning_panel != null:
+		if _visual_tuning_panel.has_method("cancel_shortcut_capture"):
+			_visual_tuning_panel.call("cancel_shortcut_capture")
+		_visual_tuning_panel.visible = false
+	if _licenses_panel != null:
+		_licenses_panel.visible = false
+	if _container_panel != null:
+		_container_panel.visible = false
+	_emit_blocking_state()
+
+func _emit_blocking_state() -> void:
+	var blocking := (_visual_tuning_panel != null and _visual_tuning_panel.visible) or (_licenses_panel != null and _licenses_panel.visible) or (_container_panel != null and _container_panel.visible)
+	ui_blocking_changed.emit(blocking)
+	if not DisplayServer.get_name().to_lower().contains("headless"):
+		var want_capture := (not blocking) and _player != null and _player.has_method("wants_captured_mouse") and bool(_player.call("wants_captured_mouse"))
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if want_capture else Input.MOUSE_MODE_VISIBLE
+
+func open_game_menu() -> void:
+	if _visual_tuning_panel == null:
+		return
+	_bind_visual_tuning()
+	if _licenses_panel != null:
+		_licenses_panel.visible = false
+	if _visual_tuning_panel.has_method("set_active_tab"):
+		_visual_tuning_panel.call("set_active_tab", 0)
+	_visual_tuning_panel.visible = true
+	_emit_blocking_state()
 
 func toggle_visual_tuning() -> void:
 	if _visual_tuning_panel == null:
 		return
+	if _visual_tuning_panel.visible and _visual_tuning_panel.has_method("get_active_tab") and int(_visual_tuning_panel.call("get_active_tab")) == 1:
+		_close_all_modals()
+		return
 	_bind_visual_tuning()
-	_visual_tuning_panel.visible = not _visual_tuning_panel.visible
-	if not DisplayServer.get_name().to_lower().contains("headless"):
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _visual_tuning_panel.visible else Input.MOUSE_MODE_CAPTURED
+	if _licenses_panel != null:
+		_licenses_panel.visible = false
+	if _visual_tuning_panel.has_method("set_active_tab"):
+		_visual_tuning_panel.call("set_active_tab", 1)
+	_visual_tuning_panel.visible = true
+	_emit_blocking_state()
 
 func get_visual_tuning_panel() -> Control:
 	return _visual_tuning_panel
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _visual_tuning_panel != null and _visual_tuning_panel.has_method("is_capturing_shortcut") and bool(_visual_tuning_panel.call("is_capturing_shortcut")):
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F4:
 			toggle_visual_tuning()
 			get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_ESCAPE:
-			if _visual_tuning_panel != null and _visual_tuning_panel.visible:
-				toggle_visual_tuning()
-				get_viewport().set_input_as_handled()
-				return
-			if _licenses_panel != null and _licenses_panel.visible:
-				close_licenses_modal()
-				get_viewport().set_input_as_handled()
+			if (_visual_tuning_panel != null and _visual_tuning_panel.visible) or (_licenses_panel != null and _licenses_panel.visible) or (_container_panel != null and _container_panel.visible):
+				_close_all_modals()
+			else:
+				open_game_menu()
+			get_viewport().set_input_as_handled()
 
 func _on_underwater_changed(is_underwater: bool) -> void:
 	_underwater_target_alpha = 0.30 if is_underwater else 0.0
@@ -255,6 +372,7 @@ func open_container_grid(items: Array) -> void:
 		lbl.custom_minimum_size = Vector2(56, 36)
 		_container_grid.add_child(lbl)
 	_container_panel.visible = true
+	_emit_blocking_state()
 
 func open_container_from_schema(container_json: String) -> bool:
 	if _container_panel == null or _container_grid == null:
@@ -291,12 +409,14 @@ func open_container_from_schema(container_json: String) -> bool:
 		_container_grid.add_child(slot_panel)
 
 	_container_panel.visible = true
+	_emit_blocking_state()
 	return true
 
 
 func close_container_grid() -> void:
 	if _container_panel != null:
 		_container_panel.visible = false
+	_emit_blocking_state()
 
 
 func _read_legal_file(candidates: Array[String], fallback: String) -> String:
@@ -334,13 +454,19 @@ func _toggle_runtime_mute() -> void:
 
 func open_licenses_modal() -> void:
 	_show_licenses_tab("oss")
+	if _visual_tuning_panel != null:
+		if _visual_tuning_panel.has_method("cancel_shortcut_capture"):
+			_visual_tuning_panel.call("cancel_shortcut_capture")
+		_visual_tuning_panel.visible = false
 	if _licenses_panel != null:
 		_licenses_panel.visible = true
+	_emit_blocking_state()
 
 
 func close_licenses_modal() -> void:
 	if _licenses_panel != null:
 		_licenses_panel.visible = false
+	_emit_blocking_state()
 
 
 func get_licenses_text() -> String:

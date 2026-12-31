@@ -99,3 +99,30 @@ def test_water_swimming_and_floating_physics_guards() -> None:
     assert "_underwater_overlay" in hud_src and "underwater_changed" in hud_src
     assert "_underwater_overlay" in rt_hud_src and "underwater_changed" in rt_hud_src
 
+
+def test_first_and_third_person_camera_toggle_and_shortcut_contract() -> None:
+    bindings_path = GODOT / "runtime" / "control_bindings.gd"
+    assert bindings_path.is_file()
+    bindings_src = bindings_path.read_text(encoding="utf-8")
+    assert "res://studio/" not in bindings_src
+    assert "res://scripts/" not in bindings_src
+    assert "ACTION_TOGGLE_CAMERA" in bindings_src
+    assert "set_toggle_camera_keycode" in bindings_src
+
+    for path in CONTROLLERS:
+        src = path.read_text(encoding="utf-8")
+        assert "func toggle_camera_mode()" in src, path
+        assert "func set_first_person(" in src, path
+        assert "FIRST_PERSON_EYE_HEIGHT" in src, path
+        assert "ControlBindings.is_toggle_camera_pressed" in src, path
+        assert "func wants_captured_mouse() -> bool:\n\treturn is_first_person and not _ui_blocking" in src, path
+
+    rt_pc_src = CONTROLLERS[1].read_text(encoding="utf-8")
+    assert "res://scripts/" not in rt_pc_src
+    assert "res://studio/" not in rt_pc_src
+
+    vtp_src = (GODOT / "runtime" / "visual_tuning_panel.gd").read_text(encoding="utf-8")
+    assert "camera_toggle_requested" in vtp_src
+    assert "camera_shortcut_changed" in vtp_src
+    assert "apply_camera_shortcut_keycode" in vtp_src
+

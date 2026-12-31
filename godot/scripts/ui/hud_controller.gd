@@ -8,6 +8,7 @@ signal ui_blocking_changed(is_blocking: bool)
 signal dialogue_focus_changed(is_open: bool)
 
 const VisualTuningPanelScript = preload("res://runtime/visual_tuning_panel.gd")
+const ControlBindings = preload("res://runtime/control_bindings.gd")
 
 var _world: Node = null
 var _our_world: Node = null
@@ -30,6 +31,10 @@ var _cooldown_fill: ColorRect
 var _eat_bar_bg: ColorRect
 var _eat_bar_fill: ColorRect
 var _hint_pill: PanelContainer
+var _hint_label: Label
+var _camera_pill: PanelContainer
+var _camera_btn: Button
+var _camera_mode_initialized: bool = false
 var _held_item_label: Label
 var _hotbar_container: HBoxContainer
 var _hotbar_slots: Array[PanelContainer] = []
@@ -37,7 +42,7 @@ var _hotbar_icons: Array[TextureRect] = []
 var _hotbar_counts: Array[Label] = []
 var _hotbar_dur_bgs: Array[ColorRect] = []
 var _hotbar_dur_fills: Array[ColorRect] = []
-var _crosshair: ColorRect
+var _crosshair: Control
 var _underwater_overlay: ColorRect
 var _is_underwater: bool = false
 var _underwater_alpha: float = 0.0
@@ -128,6 +133,7 @@ func _ready() -> void:
 		_on_camera_mode_changed(bool(_player.get("is_first_person")))
 
 	_refresh_hotbar()
+	_refresh_camera_ui(bool(_player.get("is_first_person")) if _player != null else false)
 
 func _on_underwater_changed(is_underwater: bool) -> void:
 	_is_underwater = is_underwater
@@ -150,6 +156,8 @@ func _process(delta: float) -> void:
 		_update_debug_panel()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _visual_tuning_panel != null and _visual_tuning_panel.has_method("is_capturing_shortcut") and bool(_visual_tuning_panel.call("is_capturing_shortcut")):
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			if _command_open or _dialogue_open or _workbench_open or _menu_open or _licenses_open or _visual_lab_open:
@@ -188,18 +196,54 @@ func _build_ui() -> void:
 	_underwater_overlay.visible = false
 	_root.add_child(_underwater_overlay)
 
-	# Center 2px crosshair
-	_crosshair = ColorRect.new()
-	_crosshair.color = Color(0.97, 0.95, 0.92, 0.85)
-	_crosshair.custom_minimum_size = Vector2(4, 4)
-	_crosshair.size = Vector2(4, 4)
+	# Center crisp + crosshair (shown only in 1st-person)
+	_crosshair = Control.new()
+	_crosshair.name = "Crosshair"
 	_crosshair.set_anchors_preset(Control.PRESET_CENTER)
-	_crosshair.offset_left = -2
-	_crosshair.offset_top = -2
-	_crosshair.offset_right = 2
-	_crosshair.offset_bottom = 2
+	_crosshair.offset_left = -10
+	_crosshair.offset_top = -10
+	_crosshair.offset_right = 10
+	_crosshair.offset_bottom = 10
 	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_crosshair)
+
+	for bar_cfg in [
+		[Rect2(2, 8, 16, 4), Color(0.10, 0.08, 0.07, 0.65)],
+		[Rect2(8, 2, 4, 16), Color(0.10, 0.08, 0.07, 0.65)],
+		[Rect2(3, 9, 14, 2), Color(0.97, 0.95, 0.92, 0.92)],
+		[Rect2(9, 3, 2, 14), Color(0.97, 0.95, 0.92, 0.92)],
+	]:
+		var bar := ColorRect.new()
+		var r: Rect2 = bar_cfg[0]
+		bar.position = r.position
+		bar.size = r.size
+		bar.color = bar_cfg[1]
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_crosshair.add_child(bar)
+
+	# Top-right compact perspective indicator & quick toggle button
+	_camera_pill = PanelContainer.new()
+	_camera_pill.name = "CameraModePill"
+	_camera_pill.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_HUD_PILL, 8))
+	_camera_pill.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_camera_pill.offset_left = -224
+	_camera_pill.offset_top = 16
+	_camera_pill.offset_right = -16
+	_camera_pill.offset_bottom = 50
+	_root.add_child(_camera_pill)
+
+	_camera_btn = Button.new()
+	_camera_btn.name = "CameraModeButton"
+	_camera_btn.flat = true
+	_camera_btn.focus_mode = Control.FOCUS_NONE
+	_camera_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_camera_btn.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+	_camera_btn.add_theme_color_override("font_hover_color", UiTheme.ACCENT_AMBER)
+	_camera_btn.add_theme_font_size_override("font_size", 13)
+	_camera_btn.text = "视角：第三人称 [%s]" % ControlBindings.get_toggle_camera_key_label()
+	_camera_btn.tooltip_text = "点击或按快捷键切换第三人称 / 第一人称视角"
+	_camera_btn.pressed.connect(_on_camera_toggle_requested)
+	_camera_pill.add_child(_camera_btn)
 
 	# Top-left compact player status pill (no programmer jargon)
 	_status_pill = PanelContainer.new()
@@ -277,11 +321,11 @@ func _build_ui() -> void:
 	_cooldown_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cooldown_bg.add_child(_cooldown_fill)
 
-	# Bottom-right subtle keycap hint pill
+	# Bottom-right subtle keycap hint pill (kept clear of bottom-center hotbar on 1280x720)
 	_hint_pill = PanelContainer.new()
 	_hint_pill.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_HUD_PILL, 8))
 	_hint_pill.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_hint_pill.offset_left = -520
+	_hint_pill.offset_left = -364
 	_hint_pill.offset_top = -52
 	_hint_pill.offset_right = -16
 	_hint_pill.offset_bottom = -16
@@ -295,12 +339,12 @@ func _build_ui() -> void:
 	hint_margin.add_theme_constant_override("margin_bottom", 6)
 	_hint_pill.add_child(hint_margin)
 
-	var hint_label := Label.new()
-	hint_label.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
-	hint_label.add_theme_font_size_override("font_size", 12)
-	hint_label.text = "左键 挖掘/攻击  |  右键 放置/进食  |  Q 丢弃  |  C 制作台  |  V 视角"
-	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint_margin.add_child(hint_label)
+	_hint_label = Label.new()
+	_hint_label.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
+	_hint_label.add_theme_font_size_override("font_size", 12)
+	_hint_label.text = "左键 挖/打  |  右键 放/吃  |  Q 丢弃  |  C 制作  |  %s 视角" % ControlBindings.get_toggle_camera_key_label()
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint_margin.add_child(_hint_label)
 
 	# Bottom-center hotbar + MC 10-heart / 10-hunger / 10-bubble survival vitals + held item label
 	var hotbar_vbox := VBoxContainer.new()
@@ -578,6 +622,8 @@ func _build_ui() -> void:
 	_visual_tuning_panel.save_world_requested.connect(_on_save_pressed)
 	_visual_tuning_panel.open_workbench_requested.connect(open_workbench)
 	_visual_tuning_panel.open_licenses_requested.connect(open_licenses)
+	_visual_tuning_panel.camera_toggle_requested.connect(_on_camera_toggle_requested)
+	_visual_tuning_panel.camera_shortcut_changed.connect(_on_camera_shortcut_changed)
 	_visual_tuning_panel.profile_saved.connect(func(_p: String) -> void:
 		show_toast("画面与天气预设已保存")
 	)
@@ -1132,6 +1178,29 @@ func _update_status_pill() -> void:
 func _on_camera_mode_changed(first_person: bool) -> void:
 	if _crosshair != null:
 		_crosshair.visible = first_person
+	_refresh_camera_ui(first_person)
+	if _visual_tuning_panel != null and _visual_tuning_panel.has_method("set_camera_mode_state"):
+		_visual_tuning_panel.call("set_camera_mode_state", first_person)
+	if _camera_mode_initialized:
+		var key_lbl := ControlBindings.get_toggle_camera_key_label()
+		show_toast(("第一人称视角（按 %s 切回）" if first_person else "第三人称视角（按 %s 切换）") % key_lbl, 1.8)
+	_camera_mode_initialized = true
+
+func _refresh_camera_ui(first_person: bool) -> void:
+	var key_lbl := ControlBindings.get_toggle_camera_key_label()
+	if _camera_btn != null:
+		_camera_btn.text = "视角：%s [%s]" % ["第一人称" if first_person else "第三人称", key_lbl]
+	if _hint_label != null:
+		_hint_label.text = "左键 挖/打  |  右键 放/吃  |  Q 丢弃  |  C 制作  |  %s 视角" % key_lbl
+
+func _on_camera_toggle_requested() -> void:
+	if _player != null and _player.has_method("toggle_camera_mode"):
+		_player.call("toggle_camera_mode")
+
+func _on_camera_shortcut_changed(key_label: String) -> void:
+	var is_fp := bool(_player.get("is_first_person")) if _player != null else false
+	_refresh_camera_ui(is_fp)
+	show_toast("视角切换快捷键已设为：%s" % key_label, 1.8)
 
 func _on_hotbar_slot_gui_input(ev: InputEvent, slot_idx: int, slot_ctrl: Control) -> void:
 	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
@@ -1420,7 +1489,7 @@ func _bind_visual_tuning_controller() -> void:
 	var venv := _get_visual_env()
 	if _visual_tuning_panel != null:
 		if _visual_tuning_panel.has_method("bind_runtime_services"):
-			_visual_tuning_panel.bind_runtime_services(venv, _audio_manager, _our_world)
+			_visual_tuning_panel.bind_runtime_services(venv, _audio_manager, _our_world, _player)
 		elif venv != null and _visual_tuning_panel.has_method("bind_controller"):
 			_visual_tuning_panel.bind_controller(venv)
 	_sync_quality_tier_ui()
@@ -1582,6 +1651,8 @@ func close_all_modals() -> void:
 	if _command_bar_panel != null:
 		_command_bar_panel.visible = false
 	if _visual_tuning_panel != null:
+		if _visual_tuning_panel.has_method("cancel_shortcut_capture"):
+			_visual_tuning_panel.call("cancel_shortcut_capture")
 		_visual_tuning_panel.visible = false
 	if was_cmd:
 		command_bar_toggled.emit(false)
