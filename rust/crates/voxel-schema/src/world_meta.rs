@@ -52,6 +52,20 @@ pub struct BeaconSaveState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DroppedItemSaveState {
+    pub id: u32,
+    pub dimension: ResourceId,
+    pub position: [f32; 3],
+    #[serde(default)]
+    pub velocity: [f32; 3],
+    pub stack: ItemStack,
+    #[serde(default)]
+    pub age_ticks: u32,
+    #[serde(default)]
+    pub pickup_delay_ticks: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldMetaSave {
     pub schema_version: u32,
     pub seed: u64,
@@ -68,6 +82,10 @@ pub struct WorldMetaSave {
     pub beacons: Vec<BeaconSaveState>,
     #[serde(default)]
     pub camp_stockpile: Vec<ItemStack>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_items: Vec<DroppedItemSaveState>,
+    #[serde(default)]
+    pub keep_inventory: bool,
 }
 
 impl WorldMetaSave {

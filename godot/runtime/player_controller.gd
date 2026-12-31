@@ -4,9 +4,9 @@ class_name RuntimePlayerController
 signal hotbar_selected(slot_index: int)
 signal underwater_changed(is_underwater: bool)
 
-const MOVE_SPEED: float = 6.5
-const SPRINT_SPEED_FACTOR: float = 1.32
-const SNEAK_SPEED_FACTOR: float = 0.35
+const MOVE_SPEED: float = 4.32
+const SPRINT_SPEED_FACTOR: float = 1.3
+const SNEAK_SPEED_FACTOR: float = 0.3
 const GROUND_ACCEL: float = 42.0
 const GROUND_DECEL: float = 38.0
 const AIR_ACCEL: float = 16.0
@@ -16,15 +16,15 @@ const BASE_FOV: float = 75.0
 const SPRINT_FOV: float = 83.0
 const BASE_EYE_HEIGHT: float = 1.5
 const SNEAK_EYE_DROP: float = 0.24
-# Keep in sync with scripts/player/player_controller.gd.
-const JUMP_VELOCITY: float = 6.9
-const GRAVITY: float = 18.0
+# Keep in sync with scripts/player/player_controller.gd (fallback when step_player_kinematics unavailable).
+const JUMP_VELOCITY: float = 9.28
+const GRAVITY: float = 32.0
 const WADE_SPEED_FACTOR: float = 0.65
-const WADE_HOP_VELOCITY: float = 6.3
+const WADE_HOP_VELOCITY: float = 8.6
 const SWIM_SPEED_FACTOR: float = 0.55
 const SWIM_UP_SPEED: float = 3.6
 const SWIM_DOWN_SPEED: float = 3.4
-const SHORE_MANTLE_VELOCITY: float = 6.8
+const SHORE_MANTLE_VELOCITY: float = 9.1
 const SWIM_HORIZ_ACCEL: float = 16.0
 const SWIM_HORIZ_DRAG: float = 10.0
 const SWIM_FLOAT_DEPTH: float = 1.15
@@ -343,32 +343,94 @@ func _physics_process(delta: float) -> void:
 	var wants_swim_down := _is_swim_down_pressed()
 	var grounded_before := _on_ground
 
-	if _water_mode == "deep":
-		_step_deep_water_movement(delta, move_dir, is_moving, wants_jump_held, wants_swim_down, surface_y)
-	else:
-		_step_land_or_shallow_movement(delta, move_dir, is_moving, wants_jump_held)
-
 	var prev_pos := global_position
 	var collided_horiz := false
-	if world_bridge != null and world_bridge.has_method("move_player_aabb"):
-		var prevent_ledge := _is_sneaking and grounded_before and _water_mode != "deep"
-		var res: Dictionary
-		if prevent_ledge and world_bridge.has_method("move_player_aabb_ex"):
-			res = world_bridge.move_player_aabb_ex(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta, true)
+	var use_rust_kinematics := world_bridge != null and world_bridge.has_method("step_player_kinematics")
+
+	if _water_mode == "deep":
+		_step_deep_water_movement(delta, move_dir, is_moving, wants_jump_held, wants_swim_down, surface_y)
+		if world_bridge != null and world_bridge.has_method("move_player_aabb"):
+			var res_deep: Dictionary = world_bridge.move_player_aabb(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta)
+			global_position = res_deep.get("pos", global_position)
+			_on_ground = bool(res_deep.get("on_ground", false))
+			if bool(res_deep.get("collided_x", false)):
+				velocity.x = 0.0
+				collided_horiz = true
+			if bool(res_deep.get("collided_y", false)):
+				velocity.y = 0.0
+			if bool(res_deep.get("collided_z", false)):
+				velocity.z = 0.0
+				collided_horiz = true
 		else:
-			res = world_bridge.move_player_aabb(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta)
-		global_position = res.get("pos", global_position)
-		_on_ground = bool(res.get("on_ground", false))
-		if bool(res.get("collided_x", false)):
-			velocity.x = 0.0
-			collided_horiz = true
-		if bool(res.get("collided_y", false)):
-			velocity.y = 0.0
-		if bool(res.get("collided_z", false)):
-			velocity.z = 0.0
-			collided_horiz = true
+			global_position += velocity * delta
+	elif use_rust_kinematics:
+		if grounded_before:
+			_coyote_timer = COYOTE_TIME
+		else:
+			_coyote_timer = maxf(0.0, _coyote_timer - delta)
+		_jump_buffer = maxf(0.0, _jump_buffer - delta)
+		if Input.is_action_just_pressed("jump"):
+			_jump_buffer = JUMP_BUFFER_TIME
+		var jump_triggered := false
+		if (_jump_buffer > 0.0 or wants_jump_held) and _coyote_timer > 0.0:
+			jump_triggered = true
+			_on_ground = false
+			_jump_buffer = 0.0
+			_coyote_timer = 0.0
+			var is_shallow := _water_mode == "shallow"
+			if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+				_audio_manager.play_sfx("water_splash" if is_shallow else "player_jump", -5.0 if is_shallow else -3.0)
+		var kres: Dictionary = world_bridge.step_player_kinematics(
+			global_position,
+			velocity,
+			move_dir,
+			PLAYER_WIDTH,
+			PLAYER_HEIGHT,
+			delta,
+			MOVE_SPEED,
+			grounded_before,
+			_is_sprinting,
+			_is_sneaking,
+			_water_mode == "shallow",
+			jump_triggered
+		)
+		global_position = kres.get("pos", global_position)
+		velocity = kres.get("vel", velocity)
+		_on_ground = bool(kres.get("on_ground", false))
+		collided_horiz = bool(kres.get("collided_x", false)) or bool(kres.get("collided_z", false))
+		if is_moving and _on_ground and not _is_sneaking:
+			_footstep_timer -= delta
+			if _footstep_timer <= 0.0:
+				_footstep_timer = 0.28 if _is_sprinting else 0.38
+				var ground_key: String = _get_footstep_block_key()
+				var step_db := -6.0 if _is_sprinting else -8.5
+				if _audio_manager != null and _audio_manager.has_method("play_block_sfx"):
+					_audio_manager.play_block_sfx(ground_key, "step", step_db)
+				elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
+					_audio_manager.play_sfx("player_footstep", step_db)
+		elif not is_moving:
+			_footstep_timer = 0.0
 	else:
-		global_position += velocity * delta
+		_step_land_or_shallow_movement(delta, move_dir, is_moving, wants_jump_held)
+		if world_bridge != null and world_bridge.has_method("move_player_aabb"):
+			var prevent_ledge := _is_sneaking and grounded_before and _water_mode != "deep"
+			var res: Dictionary
+			if prevent_ledge and world_bridge.has_method("move_player_aabb_ex"):
+				res = world_bridge.move_player_aabb_ex(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta, true)
+			else:
+				res = world_bridge.move_player_aabb(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta)
+			global_position = res.get("pos", global_position)
+			_on_ground = bool(res.get("on_ground", false))
+			if bool(res.get("collided_x", false)):
+				velocity.x = 0.0
+				collided_horiz = true
+			if bool(res.get("collided_y", false)):
+				velocity.y = 0.0
+			if bool(res.get("collided_z", false)):
+				velocity.z = 0.0
+				collided_horiz = true
+		else:
+			global_position += velocity * delta
 	_curr_physics_pos = global_position
 	var horiz_dist := Vector2(global_position.x - prev_pos.x, global_position.z - prev_pos.z).length()
 	_actual_horiz_speed = (horiz_dist / maxf(delta, 0.0001)) if horiz_dist <= 2.5 else 0.0

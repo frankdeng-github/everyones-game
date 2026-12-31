@@ -389,7 +389,14 @@ mod tests {
             place_block: None,
             kind: None,
             attack_damage: 1.0,
+            attack_speed: 4.0,
             heal_amount: 0.0,
+            tool_type: None,
+            mining_speed: 1.0,
+            harvest_tier: 0,
+            max_durability: 0,
+            food_hunger: 0,
+            food_saturation: 0.0,
             sounds: None,
         });
         registry
@@ -406,7 +413,14 @@ mod tests {
             place_block: None,
             kind: None,
             attack_damage: 1.0,
+            attack_speed: 4.0,
             heal_amount: 0.0,
+            tool_type: None,
+            mining_speed: 1.0,
+            harvest_tier: 0,
+            max_durability: 0,
+            food_hunger: 0,
+            food_saturation: 0.0,
             sounds: None,
         });
         registry
@@ -559,6 +573,12 @@ mod tests {
                 side: "furnace".to_string(),
             },
             drop_item: None,
+            preferred_tool: None,
+            requires_tool: false,
+            min_harvest_tier: 0,
+            slipperiness: 0.6,
+            replaceable: false,
+            gravity_fall: false,
             sound_group: None,
             sounds: None,
             components: vec![BlockComponent::Tickable {

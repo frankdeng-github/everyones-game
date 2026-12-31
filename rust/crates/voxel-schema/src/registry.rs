@@ -615,7 +615,7 @@ mod tests {
         assert_eq!(reg.block_id("air"), Some(0));
         assert_eq!(reg.block_id("everyones_game:air"), Some(0));
         assert_eq!(reg.block_id("camp_beacon"), Some(11));
-        assert_eq!(reg.recipes.len(), 5);
+        assert_eq!(reg.recipes.len(), 12);
         assert_eq!(reg.biomes.len(), 4);
         assert_eq!(reg.entities.len(), 6);
         assert_eq!(reg.structures.len(), 2);

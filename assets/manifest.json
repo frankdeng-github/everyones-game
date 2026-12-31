@@ -183,6 +183,71 @@
       "source": "starter"
     }
   ],
+  "icons": [
+    {
+      "name": "stick",
+      "path": "assets/icons/items/stick.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "starter"
+    },
+    {
+      "name": "stone_axe",
+      "path": "assets/icons/items/stone_axe.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "starter"
+    },
+    {
+      "name": "stone_pickaxe",
+      "path": "assets/icons/items/stone_pickaxe.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "starter"
+    },
+    {
+      "name": "stone_shovel",
+      "path": "assets/icons/items/stone_shovel.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "starter"
+    },
+    {
+      "name": "wood_axe",
+      "path": "assets/icons/items/wood_axe.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "starter"
+    },
+    {
+      "name": "wood_pickaxe",
+      "path": "assets/icons/items/wood_pickaxe.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "starter"
+    },
+    {
+      "name": "wood_shovel",
+      "path": "assets/icons/items/wood_shovel.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "starter"
+    }
+  ],
   "audio": [
     {
       "name": "ambient_grove",
@@ -591,110 +656,6 @@
       "duration_sec": 0.16,
       "peak_db": -1.5,
       "rms_db": -17.19
-    }
-  ],
-  "models": [
-    {
-      "name": "companion",
-      "path": "assets/models/entities/companion.glb",
-      "format": "glb",
-      "style": "voxel:companion_bot",
-      "triangles": 108,
-      "parts": [
-        "ArmL",
-        "ArmR",
-        "Head",
-        "Torso"
-      ],
-      "source": "local_voxel_blender"
-    },
-    {
-      "name": "elder_npc",
-      "path": "assets/models/entities/elder_npc.glb",
-      "format": "glb",
-      "style": "voxel:villager_npc",
-      "triangles": 120,
-      "parts": [
-        "ArmL",
-        "ArmR",
-        "Head",
-        "LegL",
-        "LegR",
-        "Torso"
-      ],
-      "source": "local_voxel_blender"
-    },
-    {
-      "name": "goblin",
-      "path": "assets/models/entities/goblin.glb",
-      "format": "glb",
-      "style": "voxel:goblin_raider",
-      "triangles": 132,
-      "parts": [
-        "ArmL",
-        "ArmR",
-        "Head",
-        "LegL",
-        "LegR",
-        "Torso"
-      ],
-      "source": "local_voxel_blender"
-    },
-    {
-      "name": "golem",
-      "path": "assets/models/entities/golem.glb",
-      "format": "glb",
-      "style": "voxel:stone_golem",
-      "triangles": 108,
-      "parts": [
-        "ArmL",
-        "ArmR",
-        "Head",
-        "LegL",
-        "LegR",
-        "Torso"
-      ],
-      "source": "local_voxel_blender"
-    },
-    {
-      "name": "hero",
-      "path": "assets/models/entities/hero.glb",
-      "format": "glb",
-      "style": "voxel:humanoid_hero",
-      "triangles": 132,
-      "parts": [
-        "ArmL",
-        "ArmR",
-        "Head",
-        "LegL",
-        "LegR",
-        "Torso"
-      ],
-      "source": "local_voxel_blender",
-      "preview_path": "assets/models/entities/hero.sheet.png"
-    },
-    {
-      "name": "slime",
-      "path": "assets/models/entities/slime.glb",
-      "format": "glb",
-      "style": "voxel:slime_cube",
-      "triangles": 60,
-      "parts": [
-        "Head",
-        "Torso"
-      ],
-      "source": "local_voxel_blender"
-    }
-  ],
-  "concepts": [
-    {
-      "name": "concept_hero",
-      "path": "assets/concepts/entities/hero.png",
-      "size": [
-        512,
-        512
-      ],
-      "source": "create_art"
     }
   ]
 }

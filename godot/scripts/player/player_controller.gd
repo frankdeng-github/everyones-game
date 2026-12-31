@@ -9,9 +9,9 @@ signal underwater_changed(is_underwater: bool)
 
 const ModelLoader = preload("res://scripts/entities/entity_model_loader.gd")
 
-const MOVE_SPEED: float = 6.5
-const SPRINT_SPEED_FACTOR: float = 1.32
-const SNEAK_SPEED_FACTOR: float = 0.35
+const MOVE_SPEED: float = 4.32
+const SPRINT_SPEED_FACTOR: float = 1.3
+const SNEAK_SPEED_FACTOR: float = 0.3
 const GROUND_ACCEL: float = 42.0
 const GROUND_DECEL: float = 38.0
 const AIR_ACCEL: float = 16.0
@@ -22,15 +22,18 @@ const SPRINT_FOV: float = 83.0
 const BASE_EYE_HEIGHT: float = 1.35
 const SNEAK_EYE_DROP: float = 0.24
 const ACTION_SWING_DURATION: float = 0.24
-# Peak ~1.27 m with GRAVITY=18 at 60 Hz: clears a full block like Minecraft.
-const JUMP_VELOCITY: float = 6.9
-const GRAVITY: float = 18.0
+const HOLD_PLACE_INTERVAL: float = 0.20
+const MINING_FX_INTERVAL: float = 0.20
+const MINING_SWING_INTERVAL: float = 0.24
+# Fallback constants when step_player_kinematics is unavailable (authoritative 1:1 MC math runs in voxel-core).
+const JUMP_VELOCITY: float = 9.28
+const GRAVITY: float = 32.0
 const WADE_SPEED_FACTOR: float = 0.65
-const WADE_HOP_VELOCITY: float = 6.3
+const WADE_HOP_VELOCITY: float = 8.6
 const SWIM_SPEED_FACTOR: float = 0.55
 const SWIM_UP_SPEED: float = 3.6
 const SWIM_DOWN_SPEED: float = 3.4
-const SHORE_MANTLE_VELOCITY: float = 6.8
+const SHORE_MANTLE_VELOCITY: float = 9.1
 const SWIM_HORIZ_ACCEL: float = 16.0
 const SWIM_HORIZ_DRAG: float = 10.0
 const SWIM_FLOAT_DEPTH: float = 1.15
@@ -65,6 +68,7 @@ var _hero_model_holder: Node3D
 var _hero_model_root: Node3D
 var _voxel_cursor: Node3D
 var _world_node: Node
+var _world_controller: Node
 var _walk_phase: float = 0.0
 var _idle_time: float = 0.0
 var _move_weight: float = 0.0
@@ -107,6 +111,18 @@ var _model_target_yaw: float = PI
 var _rmb_down: bool = false
 var _rmb_dragging: bool = false
 var _rmb_drag_accum: float = 0.0
+var _rmb_held_fp: bool = false
+var _rmb_hold_time: float = 0.0
+var _rmb_place_cooldown: float = 0.0
+var _rmb_hold_placed: bool = false
+var _lmb_held: bool = false
+var _mining_active: bool = false
+var _mining_target: Vector3i = Vector3i.ZERO
+var _mining_prev_grounded: bool = true
+var _mining_prev_underwater: bool = false
+var _mining_fx_timer: float = 0.0
+var _mining_swing_timer: float = 0.0
+var _eyes_underwater: bool = false
 var _mmb_down: bool = false
 var _water_mode: String = "dry"
 var _camera_underwater: bool = false
@@ -124,6 +140,7 @@ func _ready() -> void:
 	_voxel_cursor = get_node_or_null("../VoxelCursor")
 	_build_cursor_wireframe()
 	_world_node = get_node_or_null("../OurWorld")
+	_world_controller = get_node_or_null("../WorldController")
 	if _world_node != null and _world_node.has_signal("snapshot_updated"):
 		_world_node.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 	var hud := get_node_or_null("../HudLayer")
@@ -401,9 +418,15 @@ func _apply_orbit_delta(rel: Vector2) -> void:
 func _on_command_bar_toggled(is_open: bool) -> void:
 	_ui_blocking = is_open
 	if is_open:
+		_lmb_held = false
+		_stop_mining()
+		_rmb_held_fp = false
 		_rmb_down = false
 		_rmb_dragging = false
 		_rmb_drag_accum = 0.0
+		_rmb_hold_time = 0.0
+		_rmb_place_cooldown = 0.0
+		_rmb_hold_placed = false
 		_mmb_down = false
 	_sync_mouse_mode()
 
@@ -414,6 +437,7 @@ func teleport_to(target: Vector3) -> void:
 	_move_weight = 0.0
 	_footstep_dist = 0.0
 	_water_mode = "dry"
+	_eyes_underwater = false
 	_is_sprinting = false
 	_is_sneaking = false
 	_double_tap_sprinting = false
@@ -422,21 +446,43 @@ func teleport_to(target: Vector3) -> void:
 	_shore_mantle_timer = 0.0
 	_shore_mantle_cooldown = 0.0
 	_last_horiz_collided = false
+	_lmb_held = false
+	_stop_mining()
+	_rmb_held_fp = false
+	_rmb_down = false
+	_rmb_dragging = false
+	_rmb_drag_accum = 0.0
+	_rmb_hold_time = 0.0
+	_rmb_place_cooldown = 0.0
+	_rmb_hold_placed = false
 	_reset_visual_interpolation()
 	_set_camera_underwater(false)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and not event.pressed:
-		if event.button_index == MOUSE_BUTTON_MIDDLE:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			_lmb_held = false
+			_stop_mining()
+		elif event.button_index == MOUSE_BUTTON_MIDDLE:
 			_mmb_down = false
-		elif event.button_index == MOUSE_BUTTON_RIGHT and not is_first_person:
-			var should_place := _rmb_down and not _rmb_dragging and not _ui_blocking
-			_rmb_down = false
-			_rmb_dragging = false
-			_rmb_drag_accum = 0.0
-			if should_place:
-				_send_voxel_action(false)
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			if is_first_person:
+				_rmb_held_fp = false
+				_rmb_place_cooldown = 0.0
+			else:
+				var should_place := _rmb_down and not _rmb_dragging and not _rmb_hold_placed and not _ui_blocking
+				_rmb_down = false
+				_rmb_dragging = false
+				_rmb_drag_accum = 0.0
+				_rmb_hold_time = 0.0
+				_rmb_place_cooldown = 0.0
+				_rmb_hold_placed = false
+				if should_place:
+					_send_voxel_action(false)
 			return
+	elif not (event is InputEventMouseButton) and event.is_action_released("dig"):
+		_lmb_held = false
+		_stop_mining()
 
 	if _ui_blocking:
 		return
@@ -462,15 +508,27 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event.is_action_pressed("toggle_camera"):
 		is_first_person = not is_first_person
+		_lmb_held = false
+		_stop_mining()
+		_rmb_held_fp = false
 		_rmb_down = false
 		_rmb_dragging = false
 		_rmb_drag_accum = 0.0
+		_rmb_hold_time = 0.0
+		_rmb_place_cooldown = 0.0
+		_rmb_hold_placed = false
 		_mmb_down = false
 		_apply_camera_mode()
 		camera_mode_changed.emit(is_first_person)
 
 	if event.is_action_pressed("toggle_craft"):
 		craft_toggled.emit()
+
+	if InputMap.has_action("drop_item"):
+		if event.is_action_pressed("drop_item") and not event.is_echo():
+			_handle_drop_item(Input.is_key_pressed(KEY_CTRL))
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_Q:
+		_handle_drop_item(Input.is_key_pressed(KEY_CTRL))
 
 	if event.is_action_pressed("save_world"):
 		if _world_node != null and _world_node.has_method("save_all_dirty"):
@@ -494,17 +552,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			if is_first_person:
 				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+					_rmb_held_fp = true
+					_rmb_place_cooldown = HOLD_PLACE_INTERVAL
 					_send_voxel_action(false)
 			else:
 				_rmb_down = true
 				_rmb_dragging = false
 				_rmb_drag_accum = 0.0
+				_rmb_hold_time = 0.0
+				_rmb_place_cooldown = 0.0
+				_rmb_hold_placed = false
 	elif not (event is InputEventMouseButton):
-		if event.is_action_pressed("dig"):
+		if event.is_action_pressed("dig") and not event.is_echo():
 			_handle_left_click()
-		elif event.is_action_pressed("place"):
+		elif event.is_action_pressed("place") and not event.is_echo():
 			_send_voxel_action(false)
-		elif event.is_action_pressed("interact"):
+		elif event.is_action_pressed("interact") and not event.is_echo():
 			_handle_interact()
 
 func _apply_camera_mode() -> void:
@@ -915,11 +978,13 @@ func _step_land_or_shallow_movement(
 
 func _physics_process(delta: float) -> void:
 	_prev_physics_pos = global_position
+	var use_rust_kinematics := _world_node != null and _world_node.has_method("step_player_kinematics")
 	var use_rust_aabb := _world_node != null and _world_node.has_method("move_player_aabb")
-	var grounded := _on_ground if use_rust_aabb else is_on_floor()
+	var grounded := _on_ground if (use_rust_kinematics or use_rust_aabb) else is_on_floor()
 	var prev_water_mode := _water_mode
 	var water_info := _sample_water_state()
 	_water_mode = str(water_info.get("mode", "dry"))
+	_eyes_underwater = bool(water_info.get("eyes_water", false))
 	var surface_y := float(water_info.get("surface_y", global_position.y))
 
 	if prev_water_mode == "dry" and _water_mode != "dry":
@@ -962,43 +1027,100 @@ func _physics_process(delta: float) -> void:
 	_last_wants_jump_held = wants_jump_held
 	_last_wants_swim_down = wants_swim_down
 
-	if _water_mode == "deep":
-		_step_deep_water_movement(delta, input_dir, move_dir, is_moving, wants_jump_held, wants_swim_down, surface_y)
-	else:
-		_step_land_or_shallow_movement(delta, grounded, input_dir, move_dir, is_moving, wants_jump_held)
-
 	var prev_pos := global_position
 	var pre_move_vy := velocity.y
 	var collided_horiz := false
-	if use_rust_aabb:
-		var prevent_ledge := _is_sneaking and grounded and _water_mode != "deep"
-		var res: Dictionary
-		if prevent_ledge and _world_node.has_method("move_player_aabb_ex"):
-			res = _world_node.move_player_aabb_ex(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, velocity * delta, true)
+
+	if _water_mode == "deep":
+		_step_deep_water_movement(delta, input_dir, move_dir, is_moving, wants_jump_held, wants_swim_down, surface_y)
+		pre_move_vy = velocity.y
+		if use_rust_aabb:
+			var res_deep: Dictionary = _world_node.move_player_aabb(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, velocity * delta)
+			global_position = res_deep.get("pos", global_position)
+			_on_ground = bool(res_deep.get("on_ground", false))
+			if bool(res_deep.get("collided_x", false)):
+				velocity.x = 0.0
+				collided_horiz = true
+			if bool(res_deep.get("collided_y", false)):
+				velocity.y = 0.0
+			if bool(res_deep.get("collided_z", false)):
+				velocity.z = 0.0
+				collided_horiz = true
 		else:
-			res = _world_node.move_player_aabb(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, velocity * delta)
-		global_position = res.get("pos", global_position)
-		_on_ground = bool(res.get("on_ground", false))
-		if bool(res.get("collided_x", false)):
-			velocity.x = 0.0
-			collided_horiz = true
-		if bool(res.get("collided_y", false)):
-			velocity.y = 0.0
-		if bool(res.get("collided_z", false)):
-			velocity.z = 0.0
-			collided_horiz = true
+			move_and_slide()
+			collided_horiz = is_on_wall()
+	elif use_rust_kinematics:
+		if grounded:
+			_coyote_timer = COYOTE_TIME
+		else:
+			_coyote_timer = maxf(0.0, _coyote_timer - delta)
+		_jump_buffer = maxf(0.0, _jump_buffer - delta)
+		if not _ui_blocking and Input.is_action_just_pressed("jump"):
+			_jump_buffer = JUMP_BUFFER_TIME
+		var jump_triggered := false
+		if (_jump_buffer > 0.0 or wants_jump_held) and _coyote_timer > 0.0 and not _ui_blocking:
+			jump_triggered = true
+			_on_ground = false
+			_jump_buffer = 0.0
+			_coyote_timer = 0.0
+			var is_shallow := _water_mode == "shallow"
+			if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+				_audio_manager.play_sfx("water_splash" if is_shallow else "player_jump", -5.0 if is_shallow else -3.0)
+		if is_moving:
+			if abs(input_dir.x) > 0.1:
+				_hero_sprite.flip_h = input_dir.x < 0.0
+			_model_target_yaw = _yaw + atan2(input_dir.x, input_dir.y)
+		var kres: Dictionary = _world_node.step_player_kinematics(
+			global_position,
+			velocity,
+			move_dir,
+			PLAYER_COLLIDER_WIDTH,
+			PLAYER_COLLIDER_HEIGHT,
+			delta,
+			_move_speed,
+			grounded,
+			_is_sprinting,
+			_is_sneaking,
+			_water_mode == "shallow",
+			jump_triggered
+		)
+		global_position = kres.get("pos", global_position)
+		velocity = kres.get("vel", velocity)
+		_on_ground = bool(kres.get("on_ground", false))
+		collided_horiz = bool(kres.get("collided_x", false)) or bool(kres.get("collided_z", false))
 	else:
-		move_and_slide()
-		collided_horiz = is_on_wall()
+		_step_land_or_shallow_movement(delta, grounded, input_dir, move_dir, is_moving, wants_jump_held)
+		pre_move_vy = velocity.y
+		if use_rust_aabb:
+			var prevent_ledge := _is_sneaking and grounded and _water_mode != "deep"
+			var res: Dictionary
+			if prevent_ledge and _world_node.has_method("move_player_aabb_ex"):
+				res = _world_node.move_player_aabb_ex(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, velocity * delta, true)
+			else:
+				res = _world_node.move_player_aabb(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, velocity * delta)
+			global_position = res.get("pos", global_position)
+			_on_ground = bool(res.get("on_ground", false))
+			if bool(res.get("collided_x", false)):
+				velocity.x = 0.0
+				collided_horiz = true
+			if bool(res.get("collided_y", false)):
+				velocity.y = 0.0
+			if bool(res.get("collided_z", false)):
+				velocity.z = 0.0
+				collided_horiz = true
+		else:
+			move_and_slide()
+			collided_horiz = is_on_wall()
 	_curr_physics_pos = global_position
 	_last_horiz_collided = collided_horiz
 
-	var post_grounded := _on_ground if use_rust_aabb else is_on_floor()
-	if not grounded and post_grounded and pre_move_vy < -2.2 and _water_mode != "deep":
-		_land_impact = maxf(_land_impact, clampf(absf(pre_move_vy) / 10.5, 0.25, 1.0))
+	var post_grounded := _on_ground if (use_rust_kinematics or use_rust_aabb) else is_on_floor()
+	if not grounded and post_grounded and pre_move_vy < -2.6 and _water_mode != "deep":
+		_land_impact = maxf(_land_impact, clampf(absf(pre_move_vy) / 13.5, 0.22, 1.0))
 
 	var post_water := _sample_water_state()
 	_water_mode = str(post_water.get("mode", "dry"))
+	_eyes_underwater = bool(post_water.get("eyes_water", false))
 	var horiz_dist := Vector2(global_position.x - prev_pos.x, global_position.z - prev_pos.z).length()
 	if horiz_dist > 2.5:
 		horiz_dist = 0.0
@@ -1035,6 +1157,8 @@ func _physics_process(delta: float) -> void:
 
 	_update_camera_underwater()
 	_sync_player_pos_to_sim(false)
+	_tick_hold_mining(delta, post_grounded)
+	_tick_hold_place(delta)
 
 func _get_footstep_block_key() -> String:
 	if _world_node == null or not _world_node.has_method("get_block_key_at"):
@@ -1178,8 +1302,138 @@ func _handle_left_click() -> void:
 		elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
 			_audio_manager.play_sfx_3d("combat_hit", target_pos)
 	else:
+		_lmb_held = true
 		_trigger_action_swing()
-		_send_voxel_action(true)
+		if not voxel_hit.is_empty():
+			_start_mining_hit(voxel_hit)
+		else:
+			_face_camera_forward()
+
+func _start_mining_hit(hit: Dictionary) -> void:
+	if _world_node == null or not _world_node.has_method("send_command_json"):
+		return
+	var p: Vector3i = hit["pos"]
+	var bkey: String = str(hit.get("block_key", ""))
+	var target_center := Vector3(float(p.x) + 0.5, float(p.y) + 0.5, float(p.z) + 0.5)
+	_face_world_point(target_center)
+	_mining_active = true
+	_mining_target = p
+	_mining_prev_grounded = _on_ground
+	_mining_prev_underwater = _eyes_underwater
+	_mining_swing_timer = MINING_SWING_INTERVAL
+	_mining_fx_timer = 0.08
+	_world_node.send_command_json(JSON.stringify({
+		"type": "start_mining",
+		"x": p.x,
+		"y": p.y,
+		"z": p.z,
+		"on_ground": _on_ground,
+		"eyes_underwater": _eyes_underwater
+	}))
+	if _world_controller != null and _world_controller.has_method("emit_mining_chips"):
+		_world_controller.emit_mining_chips(p, bkey)
+	if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
+		_audio_manager.play_block_sfx_3d(bkey, "step", target_center, -10.0)
+
+func _stop_mining() -> void:
+	if not _mining_active:
+		return
+	_mining_active = false
+	_mining_fx_timer = 0.0
+	_mining_swing_timer = 0.0
+	if _world_node != null and _world_node.has_method("send_command_json"):
+		_world_node.send_command_json(JSON.stringify({"type": "stop_mining"}))
+
+func _tick_hold_mining(delta: float, post_grounded: bool) -> void:
+	if not _lmb_held or _ui_blocking:
+		if _mining_active:
+			_stop_mining()
+		return
+	if is_first_person and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_lmb_held = false
+		_stop_mining()
+		return
+	if not is_first_person and _is_mouse_over_hud():
+		if _mining_active:
+			_stop_mining()
+		return
+	var hit := _get_target_voxel()
+	if hit.is_empty():
+		if _mining_active:
+			_stop_mining()
+		return
+	var p: Vector3i = hit["pos"]
+	var bkey: String = str(hit.get("block_key", ""))
+	var target_center := Vector3(float(p.x) + 0.5, float(p.y) + 0.5, float(p.z) + 0.5)
+	if not _mining_active:
+		_start_mining_hit(hit)
+		return
+	if p != _mining_target or post_grounded != _mining_prev_grounded or _eyes_underwater != _mining_prev_underwater:
+		_mining_target = p
+		_mining_prev_grounded = post_grounded
+		_mining_prev_underwater = _eyes_underwater
+		_face_world_point(target_center)
+		if _world_node != null and _world_node.has_method("send_command_json"):
+			_world_node.send_command_json(JSON.stringify({
+				"type": "update_mining",
+				"x": p.x,
+				"y": p.y,
+				"z": p.z,
+				"on_ground": post_grounded,
+				"eyes_underwater": _eyes_underwater
+			}))
+	_mining_swing_timer -= delta
+	if _mining_swing_timer <= 0.0:
+		_mining_swing_timer = MINING_SWING_INTERVAL
+		_trigger_action_swing()
+		_face_world_point(target_center)
+	_mining_fx_timer -= delta
+	if _mining_fx_timer <= 0.0:
+		_mining_fx_timer = MINING_FX_INTERVAL
+		if _world_controller != null and _world_controller.has_method("emit_mining_chips"):
+			_world_controller.emit_mining_chips(p, bkey)
+		if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
+			_audio_manager.play_block_sfx_3d(bkey, "step", target_center, -10.0)
+
+func _tick_hold_place(delta: float) -> void:
+	if _ui_blocking:
+		return
+	if is_first_person:
+		if _rmb_held_fp and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			_rmb_place_cooldown -= delta
+			if _rmb_place_cooldown <= 0.0:
+				_rmb_place_cooldown = HOLD_PLACE_INTERVAL
+				_send_voxel_action(false)
+	elif _rmb_down and not _rmb_dragging and not _is_mouse_over_hud():
+		_rmb_hold_time += delta
+		if _rmb_hold_time >= HOLD_PLACE_INTERVAL:
+			_rmb_place_cooldown -= delta
+			if not _rmb_hold_placed or _rmb_place_cooldown <= 0.0:
+				_rmb_hold_placed = true
+				_rmb_place_cooldown = HOLD_PLACE_INTERVAL
+				_send_voxel_action(false)
+
+func _handle_drop_item(whole_stack: bool) -> void:
+	if _world_node == null or not _world_node.has_method("send_command_json") or _ui_blocking:
+		return
+	var held := hotbar_items[clampi(selected_hotbar_index, 0, hotbar_items.size() - 1)]
+	if held.is_empty():
+		return
+	var throw_dir := Vector3(0.0, 0.15, -1.0)
+	if is_first_person and _camera != null:
+		throw_dir = -_camera.global_transform.basis.z.normalized()
+	else:
+		throw_dir = Vector3(sin(_model_world_yaw), 0.18, cos(_model_world_yaw)).normalized()
+	_sync_player_pos_to_sim(true)
+	_world_node.send_command_json(JSON.stringify({
+		"type": "drop_item",
+		"slot": selected_hotbar_index,
+		"whole_stack": whole_stack,
+		"dir": [throw_dir.x, throw_dir.y, throw_dir.z]
+	}))
+	_trigger_action_swing()
+	if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+		_audio_manager.play_sfx("ui_click", -5.0)
 
 func _raycast_entity_hit(origin: Vector3, dir: Vector3, max_dist: float, eye_pos: Vector3, max_reach: float, include_npcs: bool = false) -> Dictionary:
 	var best_t := INF

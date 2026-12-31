@@ -66,6 +66,10 @@ pub enum ParsedCommand {
     },
     Heal,
     KillMobs,
+    GameRule {
+        rule: String,
+        value: Option<String>,
+    },
     Help,
 }
 
@@ -212,6 +216,18 @@ impl CommandDispatcher {
             "preset" => Ok(ParsedCommand::Preset),
             "heal" => Ok(ParsedCommand::Heal),
             "kill_mobs" => Ok(ParsedCommand::KillMobs),
+            "gamerule" => {
+                if parts.len() < 2 || parts.len() > 3 {
+                    return Err("Usage: /gamerule <keepInventory> [true|false]".to_string());
+                }
+                let rule = parts[1].to_string();
+                let value = if parts.len() == 3 {
+                    Some(parts[2].to_string())
+                } else {
+                    None
+                };
+                Ok(ParsedCommand::GameRule { rule, value })
+            }
             "summon" => {
                 if parts.len() != 2 && parts.len() != 5 {
                     return Err("Usage: /summon <entity_key> [x y z]".to_string());
@@ -244,6 +260,6 @@ impl CommandDispatcher {
     }
 
     pub fn help_text() -> &'static str {
-        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /summon <entity_key> [x y z], /heal, /kill_mobs, /help"
+        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /summon <entity_key> [x y z], /heal, /kill_mobs, /gamerule <keepInventory> [true|false], /help"
     }
 }

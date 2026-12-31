@@ -6,9 +6,16 @@
   { "key": "planks", "name": "Oak Planks", "max_stack": 64, "place_block": "planks", "kind": "block" },
   { "key": "sand", "name": "Sand", "max_stack": 64, "place_block": "sand", "kind": "block" },
   { "key": "coal", "name": "Coal", "max_stack": 64, "place_block": null, "kind": "material" },
+  { "key": "stick", "name": "木棍", "max_stack": 64, "place_block": null, "kind": "material" },
   { "key": "camp_beacon", "name": "Camp Beacon", "max_stack": 16, "place_block": "camp_beacon", "kind": "block" },
-  { "key": "wood_sword", "name": "木剑", "max_stack": 1, "place_block": null, "kind": "weapon", "attack_damage": 12.0, "sounds": { "hit": "sword_wood_hit" } },
-  { "key": "stone_sword", "name": "石剑", "max_stack": 1, "place_block": null, "kind": "weapon", "attack_damage": 18.0, "sounds": { "hit": "sword_stone_hit" } },
+  { "key": "wood_pickaxe", "name": "木镐", "max_stack": 1, "place_block": null, "kind": "tool", "tool_type": "pickaxe", "mining_speed": 2.0, "harvest_tier": 1, "max_durability": 59, "attack_damage": 2.0, "attack_speed": 1.2, "sounds": { "hit": "sword_wood_hit" } },
+  { "key": "wood_axe", "name": "木斧", "max_stack": 1, "place_block": null, "kind": "tool", "tool_type": "axe", "mining_speed": 2.0, "harvest_tier": 1, "max_durability": 59, "attack_damage": 7.0, "attack_speed": 0.8, "sounds": { "hit": "sword_wood_hit" } },
+  { "key": "wood_shovel", "name": "木锹", "max_stack": 1, "place_block": null, "kind": "tool", "tool_type": "shovel", "mining_speed": 2.0, "harvest_tier": 1, "max_durability": 59, "attack_damage": 2.5, "attack_speed": 1.0, "sounds": { "hit": "sword_wood_hit" } },
+  { "key": "stone_pickaxe", "name": "石镐", "max_stack": 1, "place_block": null, "kind": "tool", "tool_type": "pickaxe", "mining_speed": 4.0, "harvest_tier": 2, "max_durability": 131, "attack_damage": 3.0, "attack_speed": 1.2, "sounds": { "hit": "sword_stone_hit" } },
+  { "key": "stone_axe", "name": "石斧", "max_stack": 1, "place_block": null, "kind": "tool", "tool_type": "axe", "mining_speed": 4.0, "harvest_tier": 2, "max_durability": 131, "attack_damage": 9.0, "attack_speed": 0.8, "sounds": { "hit": "sword_stone_hit" } },
+  { "key": "stone_shovel", "name": "石锹", "max_stack": 1, "place_block": null, "kind": "tool", "tool_type": "shovel", "mining_speed": 4.0, "harvest_tier": 2, "max_durability": 131, "attack_damage": 3.5, "attack_speed": 1.0, "sounds": { "hit": "sword_stone_hit" } },
+  { "key": "wood_sword", "name": "木剑", "max_stack": 1, "place_block": null, "kind": "weapon", "tool_type": "sword", "mining_speed": 1.5, "harvest_tier": 1, "max_durability": 59, "attack_damage": 12.0, "attack_speed": 1.6, "sounds": { "hit": "sword_wood_hit" } },
+  { "key": "stone_sword", "name": "石剑", "max_stack": 1, "place_block": null, "kind": "weapon", "tool_type": "sword", "mining_speed": 1.5, "harvest_tier": 2, "max_durability": 131, "attack_damage": 18.0, "attack_speed": 1.6, "sounds": { "hit": "sword_stone_hit" } },
   { "key": "slime_gel", "name": "史莱姆凝胶", "max_stack": 64, "place_block": null, "kind": "material" },
   { "key": "goblin_fang", "name": "哥布林尖牙", "max_stack": 64, "place_block": null, "kind": "material" }
 ]

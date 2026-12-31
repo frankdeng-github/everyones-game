@@ -3,7 +3,7 @@
     "key": "player",
     "name": "Hero",
     "max_hp": 100.0,
-    "move_speed": 6.0,
+    "move_speed": 4.32,
     "width": 0.6,
     "height": 1.8,
     "category": "player",

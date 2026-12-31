@@ -42,6 +42,9 @@ impl ChunkTicketManager {
 
     pub fn set_unload_grace_ticks(&mut self, ticks: u32) {
         self.unload_grace_ticks = ticks;
+        for rem in self.grace_countdown.values_mut() {
+            *rem = (*rem).min(ticks);
+        }
     }
 
     pub fn add_ticket(
