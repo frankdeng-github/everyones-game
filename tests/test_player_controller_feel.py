@@ -126,3 +126,19 @@ def test_first_and_third_person_camera_toggle_and_shortcut_contract() -> None:
     assert "camera_shortcut_changed" in vtp_src
     assert "apply_camera_shortcut_keycode" in vtp_src
 
+
+def test_first_person_hand_viewmodel_boundary_and_wiring() -> None:
+    hand_path = GODOT / "runtime" / "first_person_hand.gd"
+    assert hand_path.is_file()
+    hand_src = hand_path.read_text(encoding="utf-8")
+    assert "res://studio/" not in hand_src
+    assert "res://scripts/" not in hand_src
+    assert "func set_held_item(" in hand_src
+    assert "func update_view(" in hand_src
+
+    for path in CONTROLLERS:
+        src = path.read_text(encoding="utf-8")
+        assert "first_person_hand.gd" in src, path
+        assert "func get_first_person_hand()" in src, path
+        assert "_camera.near = 0.03" in src, path
+

@@ -867,6 +867,14 @@ func _init() -> void:
 	# Third-person <-> First-person shortcut toggle & custom keybind persistence checks
 	var bindings_cls := preload("res://runtime/control_bindings.gd")
 	bindings_cls.reset_toggle_camera_keycode(false)
+	var fp_hand: Node3D = player2.call("get_first_person_hand") if player2.has_method("get_first_person_hand") else null
+	if fp_hand == null or fp_hand.visible:
+		printerr("[HEADLESS_VERIFY] FAIL: PlayerRig FirstPersonHandView should exist and stay hidden in third-person")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
 	if player2.is_first_person or hud._crosshair.visible or player2.wants_captured_mouse():
 		printerr("[HEADLESS_VERIFY] FAIL: PlayerRig should start in third-person without crosshair or mouse capture")
 		root_node2.queue_free()
@@ -879,18 +887,47 @@ func _init() -> void:
 	cam_v_ev.keycode = KEY_V
 	cam_v_ev.pressed = true
 	player2._unhandled_input(cam_v_ev)
-	if not player2.is_first_person or absf(player2._pitch) > 0.01 or player2._spring_arm.spring_length > 0.001 or absf(player2._eye_height - 1.58) > 0.02 or player2._hero_model_holder.visible or player2._hero_sprite.visible or not hud._crosshair.visible or not player2.wants_captured_mouse():
-		printerr("[HEADLESS_VERIFY] FAIL: V shortcut did not cleanly switch 3P->1P fp=%s pitch=%f arm=%f eye=%f cross=%s" % [
-			str(player2.is_first_person), player2._pitch, player2._spring_arm.spring_length, player2._eye_height, str(hud._crosshair.visible)
+	if not player2.is_first_person or absf(player2._pitch) > 0.01 or player2._spring_arm.spring_length > 0.001 or absf(player2._eye_height - 1.58) > 0.02 or player2._hero_model_holder.visible or player2._hero_sprite.visible or not hud._crosshair.visible or not player2.wants_captured_mouse() or not fp_hand.visible or player2._camera.near > 0.05:
+		printerr("[HEADLESS_VERIFY] FAIL: V shortcut did not cleanly switch 3P->1P fp=%s pitch=%f arm=%f eye=%f cross=%s hand_vis=%s" % [
+			str(player2.is_first_person), player2._pitch, player2._spring_arm.spring_length, player2._eye_height, str(hud._crosshair.visible), str(fp_hand.visible)
 		])
 		root_node2.queue_free()
 		await process_frame
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
+	# First-person hand bare + held items + swing animation verification
+	fp_hand.call("set_held_item", "", false)
+	if bool(fp_hand.call("has_held_item_visual")) or fp_hand.find_child("RightArm", true, false) == null:
+		printerr("[HEADLESS_VERIFY] FAIL: FirstPersonHandView bare hand check failed")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	for test_item in ["camp_beacon", "stone_sword", "wood_pickaxe", "torch", "apple"]:
+		fp_hand.call("set_held_item", test_item, false)
+		if str(fp_hand.call("get_held_item_key")) != test_item or not bool(fp_hand.call("has_held_item_visual")):
+			printerr("[HEADLESS_VERIFY] FAIL: FirstPersonHandView failed to build held visual for %s" % test_item)
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+	var hand_pivot := fp_hand.find_child("SwingPivot", true, false) as Node3D
+	fp_hand.call("update_view", 0.016, true, 1.0, 0.0, 0.0, false, false, 0.0, false, 0.0)
+	var rest_rot := hand_pivot.rotation_degrees
+	fp_hand.call("update_view", 0.016, true, 1.0, 0.0, 0.0, false, false, 0.4, false, 0.0)
+	if hand_pivot.rotation_degrees.distance_to(rest_rot) < 5.0:
+		printerr("[HEADLESS_VERIFY] FAIL: FirstPersonHandView swing_progress did not animate SwingPivot")
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
 	player2._unhandled_input(cam_v_ev)
-	if player2.is_first_person or hud._crosshair.visible or player2.wants_captured_mouse() or absf(player2._pitch - deg_to_rad(-38.0)) > 0.05:
-		printerr("[HEADLESS_VERIFY] FAIL: V shortcut did not cleanly switch 1P->3P fp=%s pitch=%f" % [str(player2.is_first_person), player2._pitch])
+	if player2.is_first_person or hud._crosshair.visible or player2.wants_captured_mouse() or absf(player2._pitch - deg_to_rad(-38.0)) > 0.05 or fp_hand.visible:
+		printerr("[HEADLESS_VERIFY] FAIL: V shortcut did not cleanly switch 1P->3P fp=%s pitch=%f hand_vis=%s" % [str(player2.is_first_person), player2._pitch, str(fp_hand.visible)])
 		root_node2.queue_free()
 		await process_frame
 		_cleanup_dir(save_dir)
@@ -1482,8 +1519,9 @@ func _init() -> void:
 		quit(1)
 		return
 	var rt_player := rt_root.get_node_or_null("RuntimePlayerController")
-	if rt_player == null or rt_player.is_first_person or rt_hud._crosshair.visible or not rt_player._avatar_holder.visible:
-		printerr("[HEADLESS_VERIFY] FAIL: RuntimePlayerController should start in third-person with visible avatar and hidden crosshair")
+	var rt_hand: Node3D = rt_player.call("get_first_person_hand") if (rt_player != null and rt_player.has_method("get_first_person_hand")) else null
+	if rt_player == null or rt_player.is_first_person or rt_hud._crosshair.visible or not rt_player._avatar_holder.visible or rt_hand == null or rt_hand.visible:
+		printerr("[HEADLESS_VERIFY] FAIL: RuntimePlayerController should start in third-person with visible avatar and hidden crosshair/hand")
 		rt_root.queue_free()
 		await process_frame
 		quit(1)
@@ -1493,14 +1531,14 @@ func _init() -> void:
 	rt_v_ev.keycode = KEY_V
 	rt_v_ev.pressed = true
 	rt_player._unhandled_input(rt_v_ev)
-	if not rt_player.is_first_person or absf(rt_player._pitch) > 0.01 or rt_player._spring_arm.spring_length > 0.001 or rt_player._avatar_holder.visible or not rt_hud._crosshair.visible or not rt_player.wants_captured_mouse():
+	if not rt_player.is_first_person or absf(rt_player._pitch) > 0.01 or rt_player._spring_arm.spring_length > 0.001 or rt_player._avatar_holder.visible or not rt_hud._crosshair.visible or not rt_player.wants_captured_mouse() or not rt_hand.visible:
 		printerr("[HEADLESS_VERIFY] FAIL: RuntimePlayerController V shortcut failed 3P->1P")
 		rt_root.queue_free()
 		await process_frame
 		quit(1)
 		return
 	rt_player._unhandled_input(rt_v_ev)
-	if rt_player.is_first_person or not rt_player._avatar_holder.visible or rt_hud._crosshair.visible or rt_player.wants_captured_mouse():
+	if rt_player.is_first_person or not rt_player._avatar_holder.visible or rt_hud._crosshair.visible or rt_player.wants_captured_mouse() or rt_hand.visible:
 		printerr("[HEADLESS_VERIFY] FAIL: RuntimePlayerController V shortcut failed 1P->3P")
 		rt_root.queue_free()
 		await process_frame
