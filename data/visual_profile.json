@@ -4,36 +4,36 @@
   "quality_tier": "medium",
   "lighting": {
     "sky_mode": "procedural",
-    "sun_energy_day": 1.25,
-    "sun_energy_night": 0.24,
+    "sun_energy_day": 1.40,
+    "sun_energy_night": 0.28,
     "shadow_softness": 1.6,
-    "ambient_sky_contribution": 0.72,
+    "ambient_sky_contribution": 0.58,
     "day_tint": "#FFF6E3",
     "dusk_tint": "#FF9A5A",
-    "night_tint": "#7FA0E0"
+    "night_tint": "#8DB0EE"
   },
   "post_process": {
     "tonemap_mode": "agx",
-    "exposure": 1.04,
-    "white_point": 1.0,
-    "contrast": 1.05,
-    "saturation": 1.08,
+    "exposure": 1.06,
+    "white_point": 2.4,
+    "contrast": 1.10,
+    "saturation": 1.12,
     "brightness": 1.0,
-    "color_temperature": 0.06,
+    "color_temperature": 0.10,
     "bloom_enabled": true,
-    "bloom_intensity": 0.38,
-    "bloom_threshold": 1.05,
-    "ssao_radius": 0.95,
-    "ssao_intensity": 1.35,
-    "volumetric_fog_density": 0.008,
-    "distance_fog_density": 0.0045
+    "bloom_intensity": 0.85,
+    "bloom_threshold": 0.95,
+    "ssao_radius": 0.85,
+    "ssao_intensity": 1.65,
+    "volumetric_fog_density": 0.0028,
+    "distance_fog_density": 0.0018
   },
   "terrain_material": {
     "pbr_enabled": true,
-    "micro_normal_strength": 0.32,
+    "micro_normal_strength": 0.36,
     "world_noise_strength": 0.075,
     "foliage_wind_strength": 0.045,
-    "foliage_sss_strength": 0.42,
+    "foliage_sss_strength": 0.45,
     "material_overrides": {
       "grass_top": { "roughness": 0.92, "metallic": 0.0, "specular": 0.22, "foliage_wind": false, "foliage_sss": false, "noise_scale": 1.15 },
       "grass_side": { "roughness": 0.92, "metallic": 0.0, "specular": 0.22, "foliage_wind": false, "foliage_sss": false, "noise_scale": 0.9 },
@@ -54,12 +54,12 @@
   "water": {
     "wave_amplitude": 0.055,
     "wave_speed": 1.15,
-    "caustics_strength": 0.38,
-    "foam_depth_fade": 0.65,
-    "fresnel_strength": 0.58,
+    "caustics_strength": 0.48,
+    "foam_depth_fade": 0.95,
+    "fresnel_strength": 0.52,
     "tint_shallow": "#4CBFA8",
     "tint_deep": "#1C5E8A",
-    "roughness": 0.12
+    "roughness": 0.10
   },
   "ecology": {
     "foliage_density": 0.55,
@@ -69,7 +69,7 @@
   },
   "character_and_feel": {
     "fresnel_rim_enabled": true,
-    "fresnel_rim_strength": 0.35,
+    "fresnel_rim_strength": 0.48,
     "fresnel_rim_color": "#FFE5B8",
     "hit_stop_ms": 48.0,
     "screen_shake_strength": 0.14,
