@@ -759,3 +759,112 @@ fn sky_and_block_light_bfs_propagates_across_chunk_boundaries_and_attenuates() {
     assert_eq!(l0.get_block(ChunkData::voxel_index(15, 5, 8)), 0);
     assert_eq!(l1.get_block(ChunkData::voxel_index(0, 5, 8)), 0);
 }
+
+#[test]
+fn random_ticks_defer_leaf_decay_when_neighbor_chunk_unloaded() {
+    use std::collections::{HashMap, HashSet};
+    use std::sync::Arc;
+    use voxel_core::{run_random_ticks, ChunkData, ChunkPos, SplitMix64, TerrainGenerator};
+    use voxel_schema::GameDataRegistry;
+
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data");
+    let reg = GameDataRegistry::load_from_dir(&data_dir).unwrap();
+    let leaves = reg.block_id("oak_leaves").unwrap();
+    let log = reg.block_id("oak_log").unwrap();
+
+    // Place a border oak_leaves voxel at (0, 5, 5) whose 4-block support radius crosses into (-1, 0, 0).
+    let mut c0 = ChunkData::new(ChunkPos::new(0, 0, 0));
+    c0.set(0, 5, 5, leaves);
+    let mut chunks: HashMap<ChunkPos, Arc<ChunkData>> = HashMap::new();
+    chunks.insert(ChunkPos::new(0, 0, 0), Arc::new(c0));
+    let mut dirty = HashSet::new();
+    let mut rng = SplitMix64::new(42);
+
+    // 1. Neighbor chunk (-1, 0, 0) is unloaded -> decay must defer and drop nothing.
+    for _ in 0..8 {
+        let res = run_random_ticks(
+            &mut chunks,
+            &mut dirty,
+            ChunkPos::new(0, 0, 0),
+            1.0,
+            &mut rng,
+            &reg,
+            4096,
+        );
+        assert!(
+            res.drops.is_empty(),
+            "border leaves must not decay/drop while neighbor chunk is unloaded"
+        );
+    }
+    assert_eq!(
+        chunks[&ChunkPos::new(0, 0, 0)].get(0, 5, 5),
+        leaves,
+        "border oak_leaves must remain intact while neighbor chunk (-1, 0, 0) is unloaded"
+    );
+
+    // 2. Load (-1, 0, 0) with a supporting oak_log at (-1, 5, 5) -> leaf stays intact.
+    let mut c_neg = ChunkData::new(ChunkPos::new(-1, 0, 0));
+    c_neg.set(15, 5, 5, log);
+    chunks.insert(ChunkPos::new(-1, 0, 0), Arc::new(c_neg));
+    for _ in 0..4 {
+        let res = run_random_ticks(
+            &mut chunks,
+            &mut dirty,
+            ChunkPos::new(0, 0, 0),
+            1.0,
+            &mut rng,
+            &reg,
+            4096,
+        );
+        assert!(res.drops.is_empty());
+    }
+    assert_eq!(chunks[&ChunkPos::new(0, 0, 0)].get(0, 5, 5), leaves);
+
+    // 3. Remove supporting oak_log (with all neighbor chunks around (0, 5, 5) loaded) -> leaf decays.
+    Arc::make_mut(chunks.get_mut(&ChunkPos::new(-1, 0, 0)).unwrap()).set(15, 5, 5, 0);
+    for _ in 0..16 {
+        run_random_ticks(
+            &mut chunks,
+            &mut dirty,
+            ChunkPos::new(0, 0, 0),
+            1.0,
+            &mut rng,
+            &reg,
+            4096,
+        );
+    }
+    assert_eq!(
+        chunks[&ChunkPos::new(0, 0, 0)].get(0, 5, 5),
+        0,
+        "unsupported oak_leaves must decay once neighbor chunk is loaded without oak_log"
+    );
+
+    // 4. Intact naturally generated seed-42 terrain must never decay border leaves or spawn stray drops.
+    let mut world_chunks: HashMap<ChunkPos, Arc<ChunkData>> = HashMap::new();
+    for cx in -2..=2 {
+        for cy in -1..=3 {
+            for cz in -2..=2 {
+                let cp = ChunkPos::new(cx, cy, cz);
+                world_chunks.insert(cp, Arc::new(TerrainGenerator::generate_chunk(42, cp, &reg)));
+            }
+        }
+    }
+    let mut world_dirty = HashSet::new();
+    let mut world_rng = SplitMix64::new(42 ^ 0x94d0_49bb_1331_11eb);
+    for _ in 0..20 {
+        let res = run_random_ticks(
+            &mut world_chunks,
+            &mut world_dirty,
+            ChunkPos::new(0, 1, 0),
+            1.0,
+            &mut world_rng,
+            &reg,
+            256,
+        );
+        assert!(
+            res.drops.is_empty(),
+            "intact natural terrain must not spuriously decay leaves into drops: {:?}",
+            res.drops
+        );
+    }
+}

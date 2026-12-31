@@ -133,3 +133,32 @@ All JSON files use `#[serde(deny_unknown_fields)]`.
 - **Armature-Safe Normalization**: `tools/assets/entity_3d_pipeline.py` and `tools/assets/cc0_asset_library.py` support `preserve_rig` (`auto` | `always` | `never`, default `auto`) and `CC0_RIGGED_CATALOG`, exposed via MCP `cc0_import_asset`.
 - **Godot `EntityModelLoader` Dual-Mode**: `EntityModelLoader` inspects imported GLBs for an `AnimationPlayer` and maps embedded clips to canonical states (`idle`, `walk`, `run`, `jump`, `attack`, `hurt`), falling back to procedural transform animation when no rigged clips are present.
 - **OpenGame GCD Boundary**: OpenGame GCD (`opengame.io/gcd`) remains **external-doc-only** and is never bundled or ingested into the repository.
+
+---
+
+## 10. Visual Polish Pipeline, Live Tuning, GPU Ecology, Game Feel & Dynamic BGM (PR #69)
+
+- **Schema & Project Overlay (`VisualProfileDef`, `data/visual_profile.json`)**:
+  - `rust/crates/voxel-schema/src/visual_profile.rs` defines the strict `#[serde(deny_unknown_fields)]` `VisualProfileDef` schema (`schema_version = 1`, `quality_tier`: `low` | `medium` | `high`) spanning `lighting`, `post_process`, `terrain_material`, `water`, `ecology`, and `character_and_feel`.
+  - `DataPackLoader` (`pack.rs`) deep-merges base `data/visual_profile.json` with optional `<project>/visual_profile.json` overlays; `voxel-godot` (`VoxelWorldBridge` & `EditorToolBridge`) exposes the merged profile JSON to Godot, `scripts/export_project.py` materializes the merged profile into exported bundles, and `tools/mcp/everyones_game_mcp.py` exposes `eg_get_visual_profile` / `eg_upsert_visual_profile` and `project_get_visual_profile` / `project_upsert_visual_profile`.
+- **Unified `VisualEnvironmentController` (`godot/runtime/visual_environment_controller.gd`)**:
+  - Shared runtime controller across `godot/scenes/OurWorld.tscn`, `godot/runtime/main_runtime.tscn`, and Studio `ViewportPanel` (`godot/studio/viewport_tools/viewport_panel.gd`), with zero `res://studio/` imports and safe headless Dummy-renderer degradation.
+  - Drives day/dusk/night sky & directional sun lighting, AgX/ACES/Filmic/Linear tone mapping, color grading, emissive Bloom, SSAO, optional SSIL/SDFGI Global Illumination, distance & volumetric fog, and per-user quality overrides (`user://graphics_settings.json`).
+  - Supports CC0 equirectangular HDRI sky panoramas (`lighting.sky_mode = "hdri_panorama"` + `lighting.hdri_path`, sourced via `tools/assets/cc0_asset_library.py` / Poly Haven CC0 catalogs).
+- **Stylized Voxel PBR, Micro-Normal & Water Shaders (`godot/shaders/`)**:
+  - `voxel_terrain.gdshader`: Preserves crisp 16×16 nearest-neighbor pixel edges while applying a per-layer `material_lut` (`roughness`, `metallic`, `specular`, `foliage_wind`, `foliage_sss`, `noise_scale`), analytical tangent-free pixel micro-normals (`block_normals`), macro/micro world-space noise variation, foliage wind sway + backlight SSS, and emissive output for light-emitting blocks.
+  - `voxel_water.gdshader`: Stylized water 3-piece with vertex waves, shallow/deep tinting, animated caustics, depth foam fade, and Fresnel sky reflection.
+- **Live `VisualTuningPanel` (`godot/runtime/visual_tuning_panel.gd`)**:
+  - Runtime tuning drawer with quality tier switcher, bypass-polish A/B toggle, reset, and direct save to `visual_profile.json`; bound in-game to `F4` (`hud_controller.gd` / `hud_and_menus.gd`) and docked in Studio Viewport (`viewport_panel.gd`).
+- **GPU Ecology (`godot/runtime/`)**:
+  - `FoliageInstancer` (`foliage_instancer.gd` + `foliage_wind.gdshader`): Deterministic `MultiMeshInstance3D` grass tufts and wildflowers around the active anchor with root-pinned vertex wind sway and backlight SSS.
+  - `AtmosphereParticles` (`atmosphere_particles.gd`): `GPUParticles3D` daytime sunlit dust motes and nocturnal emissive fireflies synced to daylight and quality tier.
+  - `SurfaceDecalPool` (`surface_decal_pool.gd`): Ring-buffer `Decal` pool for footprints (`sand`/`dirt`/`grass`) and impact marks.
+- **Entity Silhouette, Game Feel, Dialogue DoF & Split-Parts 3D Assembly**:
+  - `EntityModelLoader` (`godot/scripts/entities/entity_model_loader.gd` + `godot/shaders/entity_rim.gdshader`) layers additive Fresnel rim highlights, Squash & Stretch deformation, and keyword-driven Secondary Motion (`hat`, `cape`, `tail`, `ear`, `scarf`, etc.) over multi-part voxel blueprints and split-parts 3D assemblies (`entity_3d_pipeline.py` & `blender_voxel_builder.py` named Y-up `parts[]` hierarchies validated by `model_inspector.py`).
+  - Client-visual Hit Stop & micro-screen-shake (`godot/scripts/player/player_controller.gd` & `godot/runtime/player_controller.gd`, presentation-only — never freezes the 20 TPS `IntegratedServer`), camera damping, and optional NPC dialogue Depth of Field (`dof_in_dialogue_enabled`).
+- **Terminology & Layered Tuning Skill (`.agents/skills/visual-polish-terminology/SKILL.md`)**:
+  - Maps 5 visual/feel dimensions (25 standard graphics terms) directly to `visual_profile.json` fields for single-dimension MCP patches and before/after comparison card reviews.
+- **Dynamic BGM Crossfading (`godot/runtime/audio_manager.gd`, `tools/assets/audio_bridge.py`)**:
+  - `RuntimeAudioManager` manages dual crossfading BGM channels with persisted `bgm_volume` settings, transitioning smoothly between `bgm_day_grove`, `bgm_night_camp`, and `bgm_combat_tension` (with a 10 s combat hold timer).
+  - `tools/assets/audio_bridge.py` defines loopable BGM starter specs and a deterministic procedural musical loop fallback synthesizer, exposed via MCP `audio_generate_bgm`.
