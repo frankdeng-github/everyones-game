@@ -399,6 +399,85 @@ func _init() -> void:
 		quit(1)
 		return
 
+	# VisualEnvironmentController, Quality Tiers, Live Tuning Round-Trip, Hit Stop & BGM checks
+	var venv: Node = wc.call("get_visual_env") if wc.has_method("get_visual_env") else null
+	if venv == null:
+		printerr("[HEADLESS_VERIFY] FAIL: WorldController missing VisualEnvironmentController")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	var base_vp: Dictionary = venv.call("get_profile")
+	if str(base_vp.get("preset_name", "")) != "sunlit_cedar" or str(venv.call("get_effective_quality_tier")) != "medium":
+		printerr("[HEADLESS_VERIFY] FAIL: Unexpected default visual_profile: %s" % str(base_vp))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	for tier in ["low", "high", "medium"]:
+		venv.call("set_quality_tier", tier, false)
+		if str(venv.call("get_effective_quality_tier")) != tier:
+			printerr("[HEADLESS_VERIFY] FAIL: Quality tier switch failed for %s" % tier)
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+	var hud_node := root_node.get_node_or_null("HudLayer")
+	var vtp: Variant = hud_node.call("get_visual_tuning_panel") if (hud_node != null and hud_node.has_method("get_visual_tuning_panel")) else null
+	if vtp == null:
+		printerr("[HEADLESS_VERIFY] FAIL: HudLayer missing VisualTuningPanel")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	vtp.call("bind_controller", venv)
+	vtp.call("set_field", "post_process", "exposure", 1.16)
+	var vp_save_path := save_dir.path_join("visual_profile_roundtrip.json")
+	var vp_save_res: Dictionary = vtp.call("save_to_project", vp_save_path)
+	if not bool(vp_save_res.get("ok", false)) or not FileAccess.file_exists(vp_save_path):
+		printerr("[HEADLESS_VERIFY] FAIL: VisualTuningPanel save_to_project failed: %s" % str(vp_save_res))
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	var vp_file := FileAccess.open(vp_save_path, FileAccess.READ)
+	var vp_reparsed: Variant = JSON.parse_string(vp_file.get_as_text()) if vp_file != null else null
+	if vp_file != null:
+		vp_file.close()
+	if typeof(vp_reparsed) != TYPE_DICTIONARY or absf(float(((vp_reparsed as Dictionary).get("post_process", {}) as Dictionary).get("exposure", 0.0)) - 1.16) > 0.001:
+		printerr("[HEADLESS_VERIFY] FAIL: VisualTuningPanel saved JSON mismatch")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+
+	# Presentation-only Hit Stop must activate without altering Engine.time_scale
+	if player.has_method("trigger_hit_stop"):
+		player.call("trigger_hit_stop", 1.0)
+		if not bool(player.call("is_hit_stop_active")) or absf(Engine.time_scale - 1.0) > 0.001:
+			printerr("[HEADLESS_VERIFY] FAIL: Hit Stop check failed (active=%s time_scale=%s)" % [str(player.call("is_hit_stop_active")), str(Engine.time_scale)])
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+
+	# Volume-preserving Squash & Stretch + Secondary Motion spring check
+	var feel_root := Node3D.new()
+	var feel_cape := Node3D.new()
+	feel_cape.name = "Cape"
+	feel_root.add_child(feel_cape)
+	model_loader.animate_model(feel_root, 0.2, true, false, false, 0.5, 1.0, "", false, 0.0, 0.03, {"jump_stretch": 1.0, "squash_stretch_strength": 1.0, "secondary_motion_strength": 1.0})
+	if feel_root.scale.y <= 1.05 or feel_root.scale.x >= 0.99 or absf(feel_cape.rotation.x) < 0.001:
+		printerr("[HEADLESS_VERIFY] FAIL: Squash & Stretch / Secondary Motion check failed scale=%s cape_rot=%s" % [str(feel_root.scale), str(feel_cape.rotation)])
+		feel_root.queue_free()
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	feel_root.queue_free()
+
+	# BGM volume round-trip & world music state safety check
+	audio_mgr.set_bgm_volume(0.45)
+	if not audio_mgr.save_settings(audio_cfg_path) or not audio_mgr.load_settings(audio_cfg_path) or absf(audio_mgr.get_bgm_volume() - 0.45) > 0.01:
+		printerr("[HEADLESS_VERIFY] FAIL: AudioManager bgm_volume round-trip mismatch")
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
+	audio_mgr.update_world_music_state(0.2, false)
+	audio_mgr.set_bgm_volume(0.75)
+
 	var hud_initial := root_node.get_node_or_null("HudLayer")
 	if hud_initial != null and hud_initial.has_method("open_menu") and hud_initial.has_method("close_all_modals"):
 		hud_initial.open_menu()

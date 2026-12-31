@@ -16,14 +16,25 @@ const CompanionVisualScript = preload("res://scripts/companions/companion_visual
 const EntityVisualScript = preload("res://scripts/entities/entity_visual.gd")
 const DroppedItemVisualScript = preload("res://scripts/world/dropped_item_visual.gd")
 const BlockBreakFxScript = preload("res://scripts/world/block_break_fx.gd")
+const VisualEnvScript = preload("res://runtime/visual_environment_controller.gd")
+const FoliageInstancerScript = preload("res://runtime/foliage_instancer.gd")
+const AtmosphereParticlesScript = preload("res://runtime/atmosphere_particles.gd")
+const SurfaceDecalPoolScript = preload("res://runtime/surface_decal_pool.gd")
+const ModelLoaderScript = preload("res://scripts/entities/entity_model_loader.gd")
 
 var world_node: Node
 var _audio_manager: Node
 var _sun_light: DirectionalLight3D
 var _world_env: WorldEnvironment
+var _visual_env: Node
+var _foliage_instancer: Node3D
+var _atmosphere_particles: Node3D
+var _decal_pool: Node3D
 var _beacon_lights: Dictionary = {} # Vector3i -> OmniLight3D
 var _terrain_material: ShaderMaterial
 var _water_material: ShaderMaterial
+var _last_texture_layers: PackedStringArray = PackedStringArray()
+var _last_block_images: Array[Image] = []
 var _companions: Dictionary = {} # int -> CompanionVisual
 var _entities: Dictionary = {} # int -> EntityVisual
 var _dropped_items: Dictionary = {} # int -> DroppedItemVisual
@@ -35,10 +46,12 @@ var _daylight_factor: float = 1.0
 
 func _ready() -> void:
 	_setup_world_node()
-	_setup_material()
 	_audio_manager = get_node_or_null("../AudioManager")
 	_sun_light = get_node_or_null("../DirectionalLight3D") as DirectionalLight3D
 	_world_env = get_node_or_null("../WorldEnvironment") as WorldEnvironment
+	_setup_visual_env()
+	_setup_material()
+	_setup_ecology_layers()
 	_break_fx = BlockBreakFxScript.new()
 	_break_fx.name = "BlockBreakFx"
 	add_child(_break_fx)
@@ -47,6 +60,55 @@ func _ready() -> void:
 	if world_node != null and world_node.has_method("set_water_material") and _water_material != null:
 		world_node.set_water_material(_water_material)
 	call_deferred("_sync_initial_snapshot")
+
+func _setup_visual_env() -> void:
+	var host := get_parent()
+	_visual_env = get_node_or_null("VisualEnvironmentController")
+	if _visual_env == null and host != null:
+		_visual_env = host.get_node_or_null("VisualEnvironmentController")
+	if _visual_env == null:
+		_visual_env = VisualEnvScript.new()
+		_visual_env.name = "VisualEnvironmentController"
+		add_child(_visual_env)
+	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
+	_visual_env.setup(_world_env, _sun_light, _terrain_material, _water_material, env_proj, world_node, host)
+	if _visual_env.has_signal("profile_applied"):
+		_visual_env.connect("profile_applied", Callable(self, "_on_visual_profile_applied"))
+	if _visual_env.has_method("get_profile"):
+		ModelLoaderScript.apply_visual_profile(_visual_env.call("get_profile"))
+
+func _on_visual_profile_applied(profile: Dictionary) -> void:
+	ModelLoaderScript.apply_visual_profile(profile)
+
+func _setup_ecology_layers() -> void:
+	var host := get_parent()
+	if host == null:
+		return
+	var anchor := host.get_node_or_null("PlayerRig") as Node3D
+	if _foliage_instancer == null:
+		_foliage_instancer = FoliageInstancerScript.new()
+		_foliage_instancer.name = "FoliageInstancer"
+		add_child(_foliage_instancer)
+		_foliage_instancer.setup(world_node, anchor, _visual_env)
+	if _atmosphere_particles == null:
+		_atmosphere_particles = AtmosphereParticlesScript.new()
+		_atmosphere_particles.name = "AtmosphereParticles"
+		add_child(_atmosphere_particles)
+		_atmosphere_particles.setup(anchor, _visual_env)
+	if _decal_pool == null:
+		_decal_pool = SurfaceDecalPoolScript.new()
+		_decal_pool.name = "SurfaceDecalPool"
+		add_child(_decal_pool)
+		_decal_pool.setup(_visual_env)
+
+func get_visual_env() -> Node:
+	return _visual_env
+
+func get_decal_pool() -> Node3D:
+	return _decal_pool
+
+func get_foliage_instancer() -> Node3D:
+	return _foliage_instancer
 
 func _setup_material() -> void:
 	_terrain_material = ShaderMaterial.new()
@@ -57,15 +119,21 @@ func _setup_material() -> void:
 	if tex_array != null:
 		_terrain_material.set_shader_parameter("block_textures", tex_array)
 		_water_material.set_shader_parameter("block_textures", tex_array)
+	if _visual_env != null:
+		_visual_env.set_materials(_terrain_material, _water_material)
+		_visual_env.rebuild_terrain_support_textures(_last_texture_layers, _last_block_images)
+		_visual_env.apply_current_profile()
 
 func _build_texture_array() -> Texture2DArray:
 	var images: Array[Image] = []
 	var layer_paths: Array[String] = []
 
+	var layer_names: PackedStringArray = PackedStringArray()
 	var env_proj := OS.get_environment("EVERYONES_GAME_PROJECT_DIR").strip_edges()
 	if world_node != null and world_node.has_method("get_texture_layers"):
 		var layers: PackedStringArray = world_node.get_texture_layers()
 		for l in layers:
+			layer_names.append(l)
 			var chosen := "res://../assets/textures/blocks/" + l + ".png"
 			if not env_proj.is_empty():
 				var proj_tex := env_proj.path_join("assets/textures/blocks/" + l + ".png")
@@ -79,6 +147,7 @@ func _build_texture_array() -> Texture2DArray:
 			if typeof(parsed) == TYPE_DICTIONARY and parsed.has("textures"):
 				for entry in parsed["textures"]:
 					if typeof(entry) == TYPE_DICTIONARY and entry.has("path"):
+						layer_names.append(str(entry.get("name", "")))
 						var rel_p := str(entry["path"])
 						var chosen := "res://../" + rel_p
 						if not env_proj.is_empty():
@@ -104,6 +173,9 @@ func _build_texture_array() -> Texture2DArray:
 		var fallback := Image.create(16, 16, false, Image.FORMAT_RGBA8)
 		fallback.fill(Color(0.5, 0.5, 0.5, 1.0))
 		images.append(fallback)
+
+	_last_texture_layers = layer_names
+	_last_block_images = images
 
 	var tex_array := Texture2DArray.new()
 	var err := tex_array.create_from_images(images)
@@ -274,6 +346,10 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 			if _break_fx != null and _break_fx.has_method("emit_break_burst"):
 				_break_fx.emit_break_burst(bp, bkey)
 			var bcenter := Vector3(float(bp.x) + 0.5, float(bp.y) + 0.5, float(bp.z) + 0.5)
+			if _foliage_instancer != null and _foliage_instancer.has_method("mark_dirty"):
+				_foliage_instancer.mark_dirty()
+			if _decal_pool != null and _decal_pool.has_method("spawn_impact_mark"):
+				_decal_pool.spawn_impact_mark(Vector3(float(bp.x) + 0.5, float(bp.y), float(bp.z) + 0.5), 0.72)
 			if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
 				_audio_manager.play_block_sfx_3d(bkey, "break", bcenter)
 			elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
@@ -310,6 +386,11 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 					var cpos := Vector3(float(tp[0]), float(tp[1]), float(tp[2]))
 					if _break_fx != null and _break_fx.has_method("emit_crit_burst"):
 						_break_fx.emit_crit_burst(cpos)
+					if _decal_pool != null and _decal_pool.has_method("spawn_impact_mark"):
+						_decal_pool.spawn_impact_mark(cpos, 0.92)
+					var player_node := get_node_or_null("../PlayerRig")
+					if player_node != null and player_node.has_method("trigger_hit_stop"):
+						player_node.trigger_hit_stop(1.0)
 					if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
 						_audio_manager.play_sfx_3d("combat_hit", cpos, 1.5)
 
@@ -322,6 +403,14 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 			int(parsed.get("day_time_ticks", _day_time_ticks)),
 			float(parsed.get("daylight_factor", _daylight_factor))
 		)
+	if _audio_manager != null and _audio_manager.has_method("update_world_music_state"):
+		var combat_arr: Array = parsed.get("recent_combat_events", []) if typeof(parsed.get("recent_combat_events", null)) == TYPE_ARRAY else []
+		var in_combat := false
+		for cev2 in combat_arr:
+			if typeof(cev2) == TYPE_DICTIONARY and str(cev2.get("kind", "")) in ["entity_hit_player", "player_crit_entity", "player_hit_entity"]:
+				in_combat = true
+				break
+		_audio_manager.update_world_music_state(_daylight_factor, in_combat)
 
 	if parsed.has("falling_blocks") and typeof(parsed["falling_blocks"]) == TYPE_ARRAY:
 		_sync_falling_blocks(parsed["falling_blocks"])
@@ -329,6 +418,13 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 func _apply_day_night(day_ticks: int, daylight: float) -> void:
 	_day_time_ticks = day_ticks
 	_daylight_factor = clampf(daylight, 0.05, 1.0)
+	if _foliage_instancer != null and _foliage_instancer.has_method("update_daylight"):
+		_foliage_instancer.update_daylight(_daylight_factor)
+	if _atmosphere_particles != null and _atmosphere_particles.has_method("update_daylight"):
+		_atmosphere_particles.update_daylight(_daylight_factor)
+	if _visual_env != null and _visual_env.has_method("update_day_night"):
+		_visual_env.update_day_night(_day_time_ticks, _daylight_factor)
+		return
 	if _terrain_material != null:
 		_terrain_material.set_shader_parameter("daylight_factor", _daylight_factor)
 	if _water_material != null:
@@ -401,11 +497,16 @@ func _on_sim_error(message: String) -> void:
 func _on_project_reloaded(_layers: PackedStringArray = PackedStringArray()) -> void:
 	if _terrain_material == null:
 		return
+	if _visual_env != null and _visual_env.has_method("load_profile_from_sources"):
+		_visual_env.load_profile_from_sources(world_node)
 	var tex_array := _build_texture_array()
 	if tex_array != null:
 		_terrain_material.set_shader_parameter("block_textures", tex_array)
 		if _water_material != null:
 			_water_material.set_shader_parameter("block_textures", tex_array)
+	if _visual_env != null:
+		_visual_env.rebuild_terrain_support_textures(_last_texture_layers, _last_block_images)
+		_visual_env.apply_current_profile()
 
 func get_translucent_chunk_count() -> int:
 	if world_node != null and world_node.has_method("get_translucent_chunk_count"):

@@ -21,7 +21,10 @@ class TestEveryonesGameMcp(unittest.TestCase):
         self.assertIsNotNone(resp)
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 43)
+        self.assertEqual(len(tools), 46)
+        self.assertIn("eg_get_visual_profile", names)
+        self.assertIn("eg_upsert_visual_profile", names)
+        self.assertIn("audio_generate_bgm", names)
         self.assertIn("entity_get_3d_status", names)
         self.assertIn("entity_generate_3d_voxel", names)
         self.assertIn("entity_inspect_3d_model", names)
@@ -40,6 +43,8 @@ class TestEveryonesGameMcp(unittest.TestCase):
             "eg_upsert_biome",
             "eg_upsert_map",
             "eg_upsert_structure",
+            "eg_get_visual_profile",
+            "eg_upsert_visual_profile",
             "eg_run_verify",
             "art_scan_gaps",
             "art_enqueue_create_art",
@@ -66,6 +71,7 @@ class TestEveryonesGameMcp(unittest.TestCase):
             "audio_get_status",
             "audio_scan_gaps",
             "audio_generate_sfx",
+            "audio_generate_bgm",
             "godot_get_status",
             "godot_get_scene_tree",
             "godot_get_runtime_errors",

@@ -10,6 +10,7 @@ use crate::types::{
     BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, RecipeIngredient, SoundGroupDef,
     StructureDef, WorldPresetDef,
 };
+use crate::visual_profile::VisualProfileDef;
 
 #[derive(Debug, Error)]
 pub enum DataError {
@@ -39,6 +40,8 @@ pub enum DataError {
     UnsupportedPackVersion { path: String, version: u32 },
     #[error("Invalid structure '{key}': {reason}")]
     InvalidStructure { key: String, reason: String },
+    #[error("Invalid visual_profile: {reason}")]
+    InvalidVisualProfile { reason: String },
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +75,7 @@ pub struct GameDataRegistry {
     pub sound_group_ids: Vec<ResourceId>,
     pub sound_group_by_rid: HashMap<ResourceId, usize>,
     pub active_map: String,
+    pub visual_profile: VisualProfileDef,
     pub tags: TagRegistry,
     pub texture_layers: Vec<String>,
     pub texture_layer_by_name: HashMap<String, u16>,
@@ -488,6 +492,7 @@ impl GameDataRegistry {
             sound_group_ids,
             sound_group_by_rid,
             active_map,
+            visual_profile: VisualProfileDef::default(),
             tags,
             texture_layers,
             texture_layer_by_name,

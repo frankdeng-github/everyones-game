@@ -1,8 +1,20 @@
 extends RefCounted
 class_name EntityModelLoader
 
+const EntityRimShader = preload("res://shaders/entity_rim.gdshader")
+
 static var _scene_templates: Dictionary = {}
 static var _hurt_material: StandardMaterial3D = null
+static var _rim_material: ShaderMaterial = null
+static var _rim_enabled: bool = true
+static var _rim_strength: float = 0.35
+static var _rim_color: Color = Color(1.0, 0.898, 0.722)
+static var _squash_stretch_strength: float = 0.75
+static var _secondary_motion_strength: float = 0.65
+
+const SECONDARY_PART_KEYWORDS: Array[String] = [
+	"hat", "cape", "cloak", "tail", "ear", "hair", "scarf", "backpack", "wing", "feather", "ribbon", "plume", "_sec"
+]
 
 const ANIM_CLIP_PATTERNS := {
 	"idle": ["idle", "stand", "breath", "rest", "t-pose", "tpose"],
@@ -18,13 +30,60 @@ const ANIM_CLIP_PATTERNS := {
 static func clear_cache() -> void:
 	_scene_templates.clear()
 
+
+static func apply_visual_profile(profile: Dictionary) -> void:
+	var cf: Dictionary = profile.get("character_and_feel", {})
+	_rim_enabled = bool(cf.get("fresnel_rim_enabled", true))
+	_rim_strength = clampf(float(cf.get("fresnel_rim_strength", 0.35)), 0.0, 1.5)
+	_rim_color = Color.from_string(str(cf.get("fresnel_rim_color", "#FFE5B8")), Color(1.0, 0.898, 0.722))
+	_squash_stretch_strength = clampf(float(cf.get("squash_stretch_strength", 0.75)), 0.0, 2.0)
+	_secondary_motion_strength = clampf(float(cf.get("secondary_motion_strength", 0.65)), 0.0, 2.0)
+	_sync_rim_material()
+
+
+static func _get_rim_material() -> ShaderMaterial:
+	if _rim_material == null:
+		_rim_material = ShaderMaterial.new()
+		_rim_material.shader = EntityRimShader
+	_sync_rim_material()
+	return _rim_material
+
+
+static func _sync_rim_material() -> void:
+	if _rim_material == null:
+		return
+	_rim_material.set_shader_parameter("rim_strength", _rim_strength if _rim_enabled else 0.0)
+	_rim_material.set_shader_parameter("rim_color", _rim_color)
+
+
+static func _attach_rim_pass(root: Node3D) -> void:
+	if root == null or DisplayServer.get_name().to_lower().contains("headless"):
+		return
+	var rim := _get_rim_material()
+	var parts := _collect_parts(root)
+	for m in parts["meshes"]:
+		if not (m is MeshInstance3D):
+			continue
+		var mi := m as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var surf_cnt := mi.mesh.get_surface_count()
+		for s in range(surf_cnt):
+			var mat := mi.get_active_material(s)
+			if mat != null and mat.next_pass == null:
+				var dup := mat.duplicate()
+				dup.next_pass = rim
+				mi.set_surface_override_material(s, dup)
+
 static func load_model_from_path(abs_path: String) -> Node3D:
 	if abs_path.is_empty():
 		return null
 	if _scene_templates.has(abs_path):
 		var cached = _scene_templates[abs_path]
 		if cached is Node3D:
-			return (cached as Node3D).duplicate()
+			var inst := (cached as Node3D).duplicate() as Node3D
+			_attach_rim_pass(inst)
+			return inst
 		return null
 
 	if not FileAccess.file_exists(abs_path):
@@ -45,7 +104,9 @@ static func load_model_from_path(abs_path: String) -> Node3D:
 
 	var root := generated as Node3D
 	_scene_templates[abs_path] = root
-	return root.duplicate()
+	var inst := root.duplicate() as Node3D
+	_attach_rim_pass(inst)
+	return inst
 
 static func load_model(model_key: String) -> Node3D:
 	if model_key.is_empty():
@@ -77,6 +138,7 @@ static func _collect_parts(root: Node3D) -> Dictionary:
 		"leg_r": null,
 		"skeleton": null,
 		"meshes": [],
+		"secondary": [],
 	}
 	var stack: Array[Node] = [root]
 	while not stack.is_empty():
@@ -98,6 +160,15 @@ static func _collect_parts(root: Node3D) -> Dictionary:
 			parts["leg_l"] = cur
 		elif n == "LegR":
 			parts["leg_r"] = cur
+		elif cur is Node3D and cur != root:
+			var nl := String(n).to_lower()
+			for kw in SECONDARY_PART_KEYWORDS:
+				if nl.contains(kw):
+					(parts["secondary"] as Array).append({
+						"node": cur,
+						"base_rot": (cur as Node3D).rotation,
+					})
+					break
 		for ch in cur.get_children():
 			stack.append(ch)
 	root.set_meta("_eg_parts", parts)
@@ -222,9 +293,26 @@ static func animate_model(
 	var is_sneaking := bool(extra.get("is_sneaking", false))
 	var swing_progress := clampf(float(extra.get("swing_progress", 0.0)), 0.0, 1.0)
 	var land_impact := clampf(float(extra.get("land_impact", 0.0)), 0.0, 1.0)
+	var jump_stretch := clampf(float(extra.get("jump_stretch", 0.0)), 0.0, 1.0)
+	var squash_gain := clampf(float(extra.get("squash_stretch_strength", _squash_stretch_strength)), 0.0, 2.0)
+	var sec_gain := clampf(float(extra.get("secondary_motion_strength", _secondary_motion_strength)), 0.0, 2.0)
 	var has_head_aim := extra.has("head_yaw") or extra.has("head_pitch")
 	var aim_head_yaw := clampf(float(extra.get("head_yaw", 0.0)), -0.95, 0.95)
 	var aim_head_pitch := clampf(float(extra.get("head_pitch", 0.0)), -0.60, 0.60)
+
+	# Volume-preserving Squash & Stretch applied cleanly to root scale (works for both rigged and procedural models).
+	var sy := 1.0
+	if squash_gain > 0.001:
+		sy += jump_stretch * 0.14 * squash_gain
+		sy -= land_impact * 0.16 * squash_gain
+		if hurt_flash:
+			sy -= 0.08 * squash_gain
+		sy = clampf(sy, 0.74, 1.28)
+	var sxz := 1.0 / sqrt(maxf(sy, 0.25))
+	root.scale = Vector3(sxz, sy, sxz)
+
+	# Spring-damper secondary motion on accessory nodes (Hat, Cape, Tail, Ears, _sec).
+	_update_secondary_motion(root, parts, blend_delta, time, move_weight, vertical_velocity, swing_progress, sec_gain)
 
 	var anim_player := _find_animation_player(root)
 	if anim_player != null:
@@ -428,3 +516,44 @@ static func animate_model(
 		(leg_l as Node3D).rotation = leg_l_rot
 	if leg_r is Node3D:
 		(leg_r as Node3D).rotation = leg_r_rot
+
+
+static func _update_secondary_motion(
+	root: Node3D,
+	parts: Dictionary,
+	delta: float,
+	time: float,
+	move_weight: float,
+	vertical_velocity: float,
+	swing_progress: float,
+	strength: float
+) -> void:
+	var sec_list: Array = parts.get("secondary", [])
+	if sec_list.is_empty():
+		return
+	var dt := clampf(delta, 0.0, 0.08)
+	var lag_vel := clampf(-vertical_velocity * 0.045, -0.45, 0.45)
+	var target_pitch := (move_weight * 0.28 + lag_vel + sin(swing_progress * PI) * 0.22) * strength
+	var target_roll := sin(time * 4.5) * (0.04 + move_weight * 0.12) * strength
+	var cur_vec: Vector2 = root.get_meta("_eg_sec_spring", Vector2.ZERO)
+	var vel_vec: Vector2 = root.get_meta("_eg_sec_vel", Vector2.ZERO)
+	var target_vec := Vector2(target_pitch, target_roll)
+	if dt > 0.0001:
+		var stiffness := 38.0
+		var damping := 7.5
+		var accel := (target_vec - cur_vec) * stiffness - vel_vec * damping
+		vel_vec += accel * dt
+		cur_vec += vel_vec * dt
+	else:
+		cur_vec = target_vec
+	root.set_meta("_eg_sec_spring", cur_vec)
+	root.set_meta("_eg_sec_vel", vel_vec)
+	for entry in sec_list:
+		var node = entry.get("node", null)
+		if node is Node3D and is_instance_valid(node):
+			var base_rot: Vector3 = entry.get("base_rot", Vector3.ZERO)
+			(node as Node3D).rotation = Vector3(
+				base_rot.x + cur_vec.x,
+				base_rot.y,
+				base_rot.z + cur_vec.y
+			)

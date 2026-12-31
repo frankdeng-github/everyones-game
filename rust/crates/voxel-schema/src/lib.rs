@@ -11,6 +11,7 @@ pub mod storage;
 pub mod tags;
 pub mod trigger;
 pub mod types;
+pub mod visual_profile;
 pub mod world_meta;
 
 pub use components::{DataComponentMap, DataComponentValue, ItemStack};
@@ -36,6 +37,11 @@ pub use types::{
     EntityVisualType, GameMode, ItemDef, ItemKind, ItemSoundOverrides, LootDropDef, MapMarkerDef,
     MapMarkerKind, MapRegionOverride, MapRegionShape, RecipeDef, RecipeIngredient, SoundGroupDef,
     StructureDef, ToolKind, WorkbenchState, WorldGenParams, WorldPresetDef,
+};
+pub use visual_profile::{
+    BlockSurfaceMaterial, CharacterAndFeelProfile, EcologyVisualProfile, GiMode, LightingProfile,
+    PostProcessProfile, QualityTier, SkyMode, TerrainMaterialProfile, TonemapMode,
+    VisualProfileDef, WaterVisualProfile, CURRENT_VISUAL_PROFILE_SCHEMA_VERSION,
 };
 pub use world_meta::{
     BeaconSaveState, CompanionSaveState, DroppedItemSaveState, EntitySaveState, PlayerSaveState,

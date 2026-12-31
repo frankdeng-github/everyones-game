@@ -7,6 +7,7 @@ use crate::trigger::TriggerGraphDef;
 use crate::types::{
     BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, SoundGroupDef, StructureDef, WorldPresetDef,
 };
+use crate::visual_profile::VisualProfileDef;
 
 pub fn export_all_schemas() -> Value {
     json!({
@@ -21,5 +22,6 @@ pub fn export_all_schemas() -> Value {
         "world_preset": schema_for!(WorldPresetDef),
         "container_layout": schema_for!(ContainerLayoutDef),
         "trigger_graph": schema_for!(TriggerGraphDef),
+        "visual_profile": schema_for!(VisualProfileDef),
     })
 }

@@ -70,6 +70,7 @@ SKILL_NAMES: tuple[str, ...] = (
     "game-ui-workflow",
     "game-vfx-workflow",
     "gameplay-visual-review",
+    "visual-polish-terminology",
     "workspace-authoring",
     "feature-handoff",
 )

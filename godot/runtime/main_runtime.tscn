@@ -1,16 +1,25 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://runtime/world_renderer.gd" id="1_wr"]
 [ext_resource type="Script" path="res://runtime/player_controller.gd" id="2_pc"]
 [ext_resource type="Script" path="res://runtime/hud_and_menus.gd" id="3_hud"]
 [ext_resource type="Script" path="res://runtime/audio_manager.gd" id="4_am"]
 
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_runtime"]
+sky_top_color = Color(0.24, 0.54, 0.86, 1)
+sky_horizon_color = Color(0.75, 0.85, 0.94, 1)
+
+[sub_resource type="Sky" id="Sky_runtime"]
+sky_material = SubResource("ProceduralSkyMaterial_runtime")
+
 [sub_resource type="Environment" id="Environment_runtime"]
-background_mode = 1
-background_color = Color(0.55, 0.78, 0.96, 1)
-ambient_light_source = 2
-ambient_light_color = Color(0.85, 0.9, 0.98, 1)
-ambient_light_energy = 0.65
+background_mode = 2
+sky = SubResource("Sky_runtime")
+ambient_light_source = 3
+ambient_light_sky_contribution = 0.72
+fog_enabled = true
+fog_light_color = Color(0.75, 0.85, 0.94, 1)
+fog_density = 0.0045
 
 [node name="MainRuntime" type="Node3D"]
 
@@ -20,6 +29,7 @@ environment = SubResource("Environment_runtime")
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866025, -0.353553, 0.353553, 0, 0.707107, 0.707107, -0.5, -0.612372, 0.612372, 0, 32, 0)
 shadow_enabled = true
+shadow_blur = 1.6
 
 [node name="VoxelWorldBridge" type="VoxelWorldBridge" parent="."]
 

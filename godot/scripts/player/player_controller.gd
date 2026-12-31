@@ -81,6 +81,18 @@ var _footstep_cooldown: float = 0.0
 var _attack_anim_timer: float = 0.0
 var _action_swing_timer: float = 0.0
 var _land_impact: float = 0.0
+var _jump_stretch: float = 0.0
+var _hit_stop_timer: float = 0.0
+var _hit_stop_ms: float = 48.0
+var _screen_shake_strength: float = 0.14
+var _shake_trauma: float = 0.0
+var _camera_damping: float = 14.0
+var _dof_in_dialogue_enabled: bool = true
+var _dof_blur_amount: float = 0.08
+var _dialogue_dof_active: bool = false
+var _dof_current_blur: float = 0.0
+var _cam_attrs: CameraAttributesPractical = null
+var _step_right_foot: bool = false
 var _on_ground: bool = false
 var _last_synced_pos: Vector3 = Vector3.INF
 var _prev_physics_pos: Vector3 = Vector3.ZERO
@@ -161,6 +173,9 @@ func _ready() -> void:
 			hud.connect("command_bar_toggled", Callable(self, "_on_command_bar_toggled"))
 		if hud.has_signal("ui_blocking_changed"):
 			hud.connect("ui_blocking_changed", Callable(self, "_on_command_bar_toggled"))
+		if hud.has_signal("dialogue_focus_changed"):
+			hud.connect("dialogue_focus_changed", Callable(self, "_on_dialogue_focus_changed"))
+	call_deferred("_bind_visual_feel_profile")
 	_apply_camera_mode()
 	_reset_visual_interpolation()
 	call_deferred("_snap_to_surface")
@@ -375,6 +390,13 @@ func _setup_camera_rig() -> void:
 	_camera.name = "PlayerCamera"
 	_camera.fov = BASE_FOV
 	_camera.current = true
+	if not DisplayServer.get_name().to_lower().contains("headless"):
+		_cam_attrs = CameraAttributesPractical.new()
+		_cam_attrs.dof_blur_far_enabled = false
+		_cam_attrs.dof_blur_far_distance = 7.5
+		_cam_attrs.dof_blur_far_transition = 5.0
+		_cam_attrs.dof_blur_amount = 0.0
+		_camera.attributes = _cam_attrs
 	_spring_arm.add_child(_camera)
 
 func _build_cursor_wireframe() -> void:
@@ -649,14 +671,62 @@ func _trigger_action_swing() -> void:
 	_action_swing_timer = ACTION_SWING_DURATION
 	_attack_anim_timer = ACTION_SWING_DURATION
 
+func _bind_visual_feel_profile() -> void:
+	var venv: Node = null
+	if _world_controller != null and _world_controller.has_method("get_visual_env"):
+		venv = _world_controller.call("get_visual_env")
+	elif get_parent() != null:
+		venv = get_parent().get_node_or_null("VisualEnvironmentController")
+	if venv != null:
+		if venv.has_signal("profile_applied"):
+			var cb := Callable(self, "apply_visual_profile")
+			if not venv.is_connected("profile_applied", cb):
+				venv.connect("profile_applied", cb)
+		if venv.has_method("get_profile"):
+			apply_visual_profile(venv.call("get_profile"))
+
+
+func apply_visual_profile(profile: Dictionary) -> void:
+	var cf: Dictionary = profile.get("character_and_feel", {})
+	_hit_stop_ms = clampf(float(cf.get("hit_stop_ms", 48.0)), 0.0, 150.0)
+	_screen_shake_strength = clampf(float(cf.get("screen_shake_strength", 0.14)), 0.0, 1.0)
+	_camera_damping = clampf(float(cf.get("camera_damping", 14.0)), 2.0, 40.0)
+	_dof_in_dialogue_enabled = bool(cf.get("dof_in_dialogue_enabled", true))
+	_dof_blur_amount = clampf(float(cf.get("dof_blur_amount", 0.08)), 0.0, 0.5)
+
+
+func _on_dialogue_focus_changed(active: bool) -> void:
+	_dialogue_dof_active = active
+
+
+## Client-side presentation-only hit stop + subtle camera impulse (never freezes 20 TPS simulation).
+func trigger_hit_stop(intensity: float = 1.0) -> void:
+	var dur_s := (_hit_stop_ms * 0.001) * clampf(intensity, 0.25, 1.4)
+	if dur_s > 0.001:
+		_hit_stop_timer = maxf(_hit_stop_timer, dur_s)
+	_shake_trauma = clampf(_shake_trauma + 0.65 * clampf(intensity, 0.2, 1.2), 0.0, 1.0)
+
+
+func is_hit_stop_active() -> bool:
+	return _hit_stop_timer > 0.0
+
+
 func _process(delta: float) -> void:
-	_idle_time += delta
+	var anim_dt := delta
+	if _hit_stop_timer > 0.0:
+		_hit_stop_timer = maxf(0.0, _hit_stop_timer - delta)
+		anim_dt = 0.0
+	_idle_time += anim_dt
 	if _land_impact > 0.0:
-		_land_impact = maxf(0.0, _land_impact - delta * 6.5)
+		_land_impact = maxf(0.0, _land_impact - anim_dt * 6.5)
+	if _jump_stretch > 0.0:
+		_jump_stretch = maxf(0.0, _jump_stretch - anim_dt * 7.5)
 	if _action_swing_timer > 0.0:
-		_action_swing_timer = maxf(0.0, _action_swing_timer - delta)
+		_action_swing_timer = maxf(0.0, _action_swing_timer - anim_dt)
 	if _attack_anim_timer > 0.0:
-		_attack_anim_timer = maxf(0.0, _attack_anim_timer - delta)
+		_attack_anim_timer = maxf(0.0, _attack_anim_timer - anim_dt)
+	if _shake_trauma > 0.0:
+		_shake_trauma = maxf(0.0, _shake_trauma - delta * 4.2)
 
 	var alpha := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
 	var interp_pos := _prev_physics_pos.lerp(_curr_physics_pos, alpha)
@@ -674,8 +744,8 @@ func _process(delta: float) -> void:
 				_cam_follow_y = desired_y
 				_cam_follow_initialized = true
 			else:
-				_cam_follow_y = lerpf(_cam_follow_y, desired_y, 1.0 - exp(-18.0 * delta))
-				_cam_follow_y = clampf(_cam_follow_y, desired_y - 0.45, desired_y + 0.45)
+				_cam_follow_y = lerpf(_cam_follow_y, desired_y, 1.0 - exp(-_camera_damping * delta))
+				_cam_follow_y = clampf(_cam_follow_y, desired_y - 0.55, desired_y + 0.55)
 			_spring_arm.position = Vector3(visual_offset.x, _cam_follow_y - global_position.y, visual_offset.z)
 
 	if _camera != null:
@@ -684,7 +754,22 @@ func _process(delta: float) -> void:
 		_camera.fov = lerpf(_camera.fov, target_fov, 1.0 - exp(-10.0 * delta))
 		if _hurt_tilt > 0.0:
 			_hurt_tilt = move_toward(_hurt_tilt, 0.0, delta * 0.85)
-		_camera.rotation.z = _hurt_tilt
+		var shake_amp := _shake_trauma * _shake_trauma * _screen_shake_strength
+		var shake_roll := sin(Time.get_ticks_msec() * 0.055) * shake_amp * 0.25 if shake_amp > 0.0005 else 0.0
+		var shake_off := Vector3(
+			sin(Time.get_ticks_msec() * 0.071) * shake_amp * 0.16,
+			cos(Time.get_ticks_msec() * 0.089) * shake_amp * 0.14,
+			0.0
+		) if shake_amp > 0.0005 else Vector3.ZERO
+		_camera.h_offset = shake_off.x
+		_camera.v_offset = shake_off.y
+		_camera.rotation.z = _hurt_tilt + shake_roll
+		if _cam_attrs != null:
+			var want_dof := _dialogue_dof_active and _dof_in_dialogue_enabled
+			var target_blur := _dof_blur_amount if want_dof else 0.0
+			_dof_current_blur = lerpf(_dof_current_blur, target_blur, 1.0 - exp(-8.0 * delta))
+			_cam_attrs.dof_blur_far_enabled = _dof_current_blur > 0.004
+			_cam_attrs.dof_blur_amount = _dof_current_blur
 
 	_update_camera_collision(delta)
 	_update_head_look_and_body_follow(interp_pos)
@@ -743,12 +828,13 @@ func _process(delta: float) -> void:
 			anim_override,
 			airborne_for_anim,
 			velocity.y,
-			delta,
+			anim_dt,
 			{
 				"is_sprinting": _is_sprinting,
 				"is_sneaking": _is_sneaking,
 				"swing_progress": swing_prog,
 				"land_impact": _land_impact,
+				"jump_stretch": _jump_stretch,
 				"head_yaw": _head_target_yaw,
 				"head_pitch": _head_target_pitch,
 			}
@@ -1156,6 +1242,7 @@ func _physics_process(delta: float) -> void:
 		var jump_triggered := false
 		if (_jump_buffer > 0.0 or wants_jump_held) and _coyote_timer > 0.0 and not _ui_blocking:
 			jump_triggered = true
+			_jump_stretch = 1.0
 			_on_ground = false
 			_jump_buffer = 0.0
 			_coyote_timer = 0.0
@@ -1244,6 +1331,11 @@ func _physics_process(delta: float) -> void:
 				_footstep_cooldown = 0.14 if _is_sprinting else 0.18
 				var ground_key: String = _get_footstep_block_key()
 				var step_db := -6.0 if _is_sprinting else -8.5
+				_step_right_foot = not _step_right_foot
+				if _world_controller != null and _world_controller.has_method("get_decal_pool"):
+					var dpool: Node = _world_controller.call("get_decal_pool")
+					if dpool != null and dpool.has_method("spawn_footprint"):
+						dpool.call("spawn_footprint", global_position, _model_world_yaw, ground_key, _step_right_foot)
 				if _audio_manager != null and _audio_manager.has_method("play_block_sfx"):
 					_audio_manager.play_block_sfx(ground_key, "step", step_db)
 				elif _audio_manager != null and _audio_manager.has_method("play_sfx"):
@@ -1392,6 +1484,7 @@ func _handle_left_click() -> void:
 				_audio_manager.play_sfx("interact_chime", -3.0)
 			return
 		_trigger_action_swing()
+		trigger_hit_stop(0.55)
 		_sync_player_pos_to_sim(true)
 		var attack_dir := (target_pos - eye_pos).normalized()
 		if attack_dir.length_squared() < 0.0001:

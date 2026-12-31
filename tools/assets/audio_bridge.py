@@ -104,6 +104,30 @@ DEFAULT_AUDIO_SPECS: list[dict[str, Any]] = [
         "loop": True,
         "prompt": "peaceful sunlit forest grove breeze and distant gentle leaves rustling, seamless ambient bed",
     },
+    {
+        "id": "bgm_day_grove",
+        "category": "bgm",
+        "layer": "ai",
+        "duration": 24.0,
+        "loop": True,
+        "prompt": "warm acoustic sunlit cedar marimba and soft plucked strings exploration theme, cozy voxel sandbox loop, calm",
+    },
+    {
+        "id": "bgm_night_camp",
+        "category": "bgm",
+        "layer": "ai",
+        "duration": 24.0,
+        "loop": True,
+        "prompt": "gentle nocturnal campfire ambient music, warm low wooden pad and sparse soft bell harmonics, peaceful loop",
+    },
+    {
+        "id": "bgm_combat_tension",
+        "category": "bgm",
+        "layer": "ai",
+        "duration": 18.0,
+        "loop": True,
+        "prompt": "compact rhythmic percussion and warm bowed cello tension loop for stylized voxel adventure combat",
+    },
     # Material group: earth
     {
         "id": "earth_break",
@@ -707,6 +731,34 @@ def synthesize_procedural_wav(
             env = (1.0 - math.exp(-t * 95.0)) * math.exp(-t * (14.0 if is_break else 26.0))
             pat = math.sin(2.0 * math.pi * 130.0 * t) * math.exp(-t * 42.0) * 0.22
             samples[i] = grain * env * 0.65 + pat
+    elif asset_id.startswith("bgm_"):
+        # Deterministic warm musical loop synthesizer (pentatonic cedar marimba / nocturnal pad / combat pulse)
+        is_combat = "combat" in asset_id or "boss" in asset_id or "battle" in asset_id
+        is_night = "night" in asset_id or "camp" in asset_id or "cave" in asset_id
+        scale = [220.0, 261.63, 293.66, 329.63, 392.0, 440.0] if is_night else (
+            [146.83, 174.61, 196.0, 220.0, 261.63, 293.66] if is_combat else [261.63, 293.66, 329.63, 392.0, 440.0, 523.25]
+        )
+        step_sec = 0.25 if is_combat else (1.5 if is_night else 0.5)
+        n_steps = max(4, int(round(duration_sec / step_sec)))
+        melody = [scale[rng.randrange(len(scale))] for _ in range(n_steps)]
+        bass_root = scale[0] * 0.5
+        for i in range(n):
+            t = i / sample_rate
+            step_idx = min(n_steps - 1, int(t / step_sec))
+            lt = t - step_idx * step_sec
+            note_hz = melody[step_idx]
+            pad = 0.20 * math.sin(2.0 * math.pi * bass_root * t) + 0.12 * math.sin(2.0 * math.pi * bass_root * 1.5 * t)
+            if is_combat:
+                pluck = 0.34 * math.sin(2.0 * math.pi * note_hz * lt) * math.exp(-lt * 10.5)
+                pulse = 0.28 * math.sin(2.0 * math.pi * (82.0 * math.exp(-lt * 18.0) + 46.0) * lt) * math.exp(-lt * 14.0) if (step_idx % 2 == 0) else 0.0
+                samples[i] = pad * 0.7 + pluck + pulse
+            elif is_night:
+                bell = 0.26 * (math.sin(2.0 * math.pi * note_hz * lt) + 0.35 * math.sin(2.0 * math.pi * note_hz * 2.0 * lt)) * math.exp(-lt * 2.2)
+                shimmer = 0.06 * math.sin(2.0 * math.pi * (note_hz * 1.5) * t) * (0.5 + 0.5 * math.sin(2.0 * math.pi * 0.25 * t))
+                samples[i] = pad * 0.85 + bell + shimmer
+            else:
+                marimba = 0.32 * (math.sin(2.0 * math.pi * note_hz * lt) + 0.22 * math.sin(2.0 * math.pi * note_hz * 3.0 * lt) * math.exp(-lt * 14.0)) * math.exp(-lt * 5.2)
+                samples[i] = pad * 0.75 + marimba
     elif asset_id.startswith("foliage_"):
         # Fluttering leaf rustle + snappy twig on break
         is_break = asset_id.endswith("_break")
@@ -1180,7 +1232,7 @@ def main(argv: list[str] | None = None) -> int:
     p_gen.add_argument("--mirli-url", default=DEFAULT_MIRLI_URL)
     p_gen.add_argument("--asset-id", required=True)
     p_gen.add_argument("--prompt", default=None)
-    p_gen.add_argument("--category", default=None, choices=["sfx", "ui", "ambient"])
+    p_gen.add_argument("--category", default=None, choices=["sfx", "ui", "ambient", "bgm"])
     p_gen.add_argument("--duration", type=float, default=None)
     p_gen.add_argument("--loop", action="store_true", default=None)
     p_gen.add_argument("--provider", default="auto", choices=["auto", "mirli", "hybrid", "procedural"])

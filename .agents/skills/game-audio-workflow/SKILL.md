@@ -12,7 +12,7 @@ Manage sound effect and ambience production with strict `candidate` -> `review` 
    - Check audio backend health with `audio_get_status`.
    - Scan missing cues via `audio_scan_gaps` and inspect catalog entries with `eg_get_catalog`.
 2. **Candidate Generation**:
-   - Generate SFX and ambience takes using `audio_generate_sfx` (supports `auto`, `mirli`, `hybrid`, and `procedural` backends).
+   - Generate SFX and ambience takes using `audio_generate_sfx` (supports `auto`, `mirli`, `hybrid`, and `procedural` backends), and loopable dynamic music tracks (`bgm_day_grove`, `bgm_night_camp`, `bgm_combat_tension`) using `audio_generate_bgm`.
    - Record every generated take in an `audio` template card via `workspace_upsert_card` with `expected_etag`.
    - Never overwrite an existing take in place; append new takes and mark superseded ones `rejected` with `review_note`.
 3. **Integration & Verification**:

@@ -24,7 +24,7 @@ class TestProjectMcpSandbox(unittest.TestCase):
     def test_project_isolation_and_tools_list(self) -> None:
         mcp.configure_project(None)
         resp_legacy = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
-        self.assertEqual(len(resp_legacy["result"]["tools"]), 43)
+        self.assertEqual(len(resp_legacy["result"]["tools"]), 46)
 
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "proj"
@@ -35,6 +35,9 @@ class TestProjectMcpSandbox(unittest.TestCase):
             resp_proj = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
             names = {t["name"] for t in resp_proj["result"]["tools"]}
             self.assertIn("project_get_manifest", names)
+            self.assertIn("project_get_visual_profile", names)
+            self.assertIn("project_upsert_visual_profile", names)
+            self.assertIn("audio_generate_bgm", names)
             self.assertIn("entity_list_animations", names)
             self.assertIn("entity_upsert_animation", names)
             self.assertIn("entity_delete_animation", names)
