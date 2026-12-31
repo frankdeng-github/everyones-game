@@ -1,7 +1,8 @@
 use voxel_core::{
     aabb_intersects_voxel, chunk_and_local_to_world, depenetrate_aabb, is_aabb_colliding,
-    raycast_voxel, sweep_aabb, world_to_chunk_and_local, Aabb, ChunkData, ChunkPos, DimChunkPos,
-    DimensionId, WorldVoxelPos, CHUNK_SIZE, PLAYER_COLLIDER_HEIGHT, PLAYER_COLLIDER_WIDTH,
+    raycast_voxel, sweep_aabb, sweep_aabb_ex, world_to_chunk_and_local, Aabb, ChunkData, ChunkPos,
+    DimChunkPos, DimensionId, WorldVoxelPos, CHUNK_SIZE, PLAYER_COLLIDER_HEIGHT,
+    PLAYER_COLLIDER_WIDTH,
 };
 
 #[test]
@@ -497,5 +498,54 @@ fn aabb_voxel_intersection_and_depenetration_prevent_jump_place_trap() {
         unstuck_top.min[1] >= 11.0,
         "expected upward depenetration to y >= 11.0, got {:?}",
         unstuck_top
+    );
+}
+
+#[test]
+fn sweep_aabb_clamps_landing_surface_and_guards_sneak_ledge() {
+    let single_block = |x: i32, y: i32, z: i32| x == 5 && y == 0 && z == 5;
+
+    // Falling onto y=0 from y=1.07 must clamp flush to y=1.0 instead of hovering.
+    let falling = Aabb::from_foot_center(
+        5.5,
+        1.07,
+        5.5,
+        PLAYER_COLLIDER_WIDTH,
+        PLAYER_COLLIDER_HEIGHT,
+    );
+    let land = sweep_aabb(falling, [0.0, -0.20, 0.0], single_block);
+    assert!(land.on_ground);
+    assert!(land.collided_y);
+    assert!(
+        (land.min[1] - 1.0).abs() < 1e-4,
+        "expected flush landing at y=1.0, got {}",
+        land.min[1]
+    );
+
+    // Sneaking diagonally off a single block must keep the player supported on the ledge.
+    let mut cur =
+        Aabb::from_foot_center(5.5, 1.0, 5.5, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT);
+    for _ in 0..30 {
+        let step = sweep_aabb_ex(cur, [0.06, -0.05, 0.04], true, single_block);
+        cur = Aabb::new(
+            step.min,
+            [
+                step.min[0] + PLAYER_COLLIDER_WIDTH,
+                step.min[1] + PLAYER_COLLIDER_HEIGHT,
+                step.min[2] + PLAYER_COLLIDER_WIDTH,
+            ],
+        );
+        assert!(step.on_ground);
+        assert!(
+            is_aabb_colliding(cur.translate([0.0, -0.08, 0.0]), single_block),
+            "sneak edge guard allowed AABB {:?} to lose ground support",
+            cur
+        );
+    }
+    // Should still reach near the lip of x=6.0 (min_x close to 6.0) rather than dead-stopping at 5.5.
+    assert!(
+        cur.min[0] > 5.9,
+        "expected sneak to reach near edge, got {}",
+        cur.min[0]
     );
 }

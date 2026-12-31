@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use voxel_core::{
-    aabb_intersects_voxel, depenetrate_aabb, raycast_voxel, sweep_aabb, world_to_chunk_and_local,
-    Aabb, ChunkData, ChunkPos, DimChunkPos, DimensionId, RaycastHit, SweepResult, WorldVoxelPos,
+    aabb_intersects_voxel, depenetrate_aabb, raycast_voxel, sweep_aabb_ex,
+    world_to_chunk_and_local, Aabb, ChunkData, ChunkPos, DimChunkPos, DimensionId, RaycastHit,
+    SweepResult, WorldVoxelPos,
 };
 use voxel_core::{ClientPacket, ClientTransport, ServerPacket, SimCommand, WorldSnapshot};
 use voxel_schema::GameDataRegistry;
@@ -73,6 +74,17 @@ impl ClientWorld {
         height: f32,
         delta: [f32; 3],
     ) -> SweepResult {
+        self.sweep_player_aabb_ex(foot_pos, width, height, delta, false)
+    }
+
+    pub fn sweep_player_aabb_ex(
+        &self,
+        foot_pos: [f32; 3],
+        width: f32,
+        height: f32,
+        delta: [f32; 3],
+        prevent_ledge_fall: bool,
+    ) -> SweepResult {
         let aabb = Aabb::from_foot_center(foot_pos[0], foot_pos[1], foot_pos[2], width, height);
         let foot_voxel = WorldVoxelPos::new(
             foot_pos[0].floor() as i32,
@@ -103,7 +115,7 @@ impl ClientWorld {
         };
 
         let start = depenetrate_aabb(aabb, is_solid);
-        let mut res = sweep_aabb(start, delta, is_solid);
+        let mut res = sweep_aabb_ex(start, delta, prevent_ledge_fall, is_solid);
         res.delta_applied[0] += start.min[0] - aabb.min[0];
         res.delta_applied[1] += start.min[1] - aabb.min[1];
         res.delta_applied[2] += start.min[2] - aabb.min[2];

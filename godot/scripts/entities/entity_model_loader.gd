@@ -103,15 +103,38 @@ static func _collect_parts(root: Node3D) -> Dictionary:
 	root.set_meta("_eg_parts", parts)
 	return parts
 
-# Distance covered per step (half a walk cycle). ~0.6x body height matches the
-# 0.65 rad leg swing of a hip-pivoted voxel leg, so feet do not skate.
+# Distance covered per step (half a walk cycle). Kept for backwards compatibility.
 static func stride_for_height(entity_height: float) -> float:
 	return clampf(entity_height * 0.6, 0.6, 1.6)
+
+# Physically matched half-cycle stride from the model's real hip height so feet do not skate.
+static func stride_for_model(root: Node3D, entity_height: float = 1.8, swing_amp: float = 0.72) -> float:
+	var hip_h := 0.0
+	if root != null:
+		var parts := _collect_parts(root)
+		var leg_l = parts["leg_l"]
+		if leg_l is Node3D:
+			hip_h = absf((leg_l as Node3D).position.y)
+	if hip_h < 0.05:
+		hip_h = clampf(entity_height * 0.37, 0.25, 1.1)
+	return clampf(2.0 * hip_h * sin(clampf(swing_amp, 0.2, 1.15)), 0.35, 1.5)
 
 static func advance_walk_phase(walk_phase: float, horiz_dist: float, entity_height: float = 1.8) -> float:
 	if horiz_dist <= 0.0001:
 		return walk_phase
 	var stride := stride_for_height(entity_height)
+	return wrapf(walk_phase + (horiz_dist / stride) * PI, 0.0, TAU)
+
+static func advance_walk_phase_for_model(
+	walk_phase: float,
+	horiz_dist: float,
+	root: Node3D,
+	entity_height: float = 1.8,
+	swing_amp: float = 0.72
+) -> float:
+	if horiz_dist <= 0.0001:
+		return walk_phase
+	var stride := stride_for_model(root, entity_height, swing_amp)
 	return wrapf(walk_phase + (horiz_dist / stride) * PI, 0.0, TAU)
 
 static func _find_animation_player(root: Node3D) -> AnimationPlayer:
@@ -162,6 +185,20 @@ static func _apply_hurt_flash(root: Node3D, parts: Dictionary, hurt_flash: bool)
 			if m is MeshInstance3D:
 				(m as MeshInstance3D).material_override = mat
 
+static func _blend_pose(root: Node3D, target: Dictionary, blend_delta: float, rate: float) -> Dictionary:
+	if blend_delta <= 0.0 or not root.has_meta("_eg_pose"):
+		root.set_meta("_eg_pose", target.duplicate())
+		return target
+	var prev: Dictionary = root.get_meta("_eg_pose")
+	var alpha := 1.0 - exp(-rate * clampf(blend_delta, 0.0, 0.1))
+	var blended := {}
+	for key in target.keys():
+		var tv: Vector3 = target[key]
+		var pv: Vector3 = prev.get(key, tv)
+		blended[key] = pv.lerp(tv, alpha)
+	root.set_meta("_eg_pose", blended)
+	return blended
+
 static func animate_model(
 	root: Node3D,
 	time: float,
@@ -172,12 +209,22 @@ static func animate_model(
 	move_weight: float = -1.0,
 	state_override: String = "",
 	is_airborne: bool = false,
-	vertical_velocity: float = 0.0
+	vertical_velocity: float = 0.0,
+	blend_delta: float = 0.0,
+	extra: Dictionary = {}
 ) -> void:
 	if root == null:
 		return
 	var parts := _collect_parts(root)
 	_apply_hurt_flash(root, parts, hurt_flash)
+
+	var is_sprinting := bool(extra.get("is_sprinting", false))
+	var is_sneaking := bool(extra.get("is_sneaking", false))
+	var swing_progress := clampf(float(extra.get("swing_progress", 0.0)), 0.0, 1.0)
+	var land_impact := clampf(float(extra.get("land_impact", 0.0)), 0.0, 1.0)
+	var has_head_aim := extra.has("head_yaw") or extra.has("head_pitch")
+	var aim_head_yaw := clampf(float(extra.get("head_yaw", 0.0)), -0.95, 0.95)
+	var aim_head_pitch := clampf(float(extra.get("head_pitch", 0.0)), -0.60, 0.60)
 
 	var anim_player := _find_animation_player(root)
 	if anim_player != null:
@@ -186,7 +233,7 @@ static func animate_model(
 		if target_state == "wade":
 			if hurt_flash and clip_map.has("hurt"):
 				target_state = "hurt"
-			elif is_attacking:
+			elif is_attacking or swing_progress > 0.01:
 				target_state = "attack"
 			elif is_moving or move_weight > 0.05:
 				target_state = "walk"
@@ -195,10 +242,12 @@ static func animate_model(
 		elif target_state.is_empty():
 			if hurt_flash and clip_map.has("hurt"):
 				target_state = "hurt"
-			elif is_attacking:
+			elif is_attacking or swing_progress > 0.01:
 				target_state = "attack"
 			elif is_airborne:
 				target_state = "jump"
+			elif is_sprinting and (is_moving or move_weight > 0.05):
+				target_state = "run"
 			elif is_moving or move_weight > 0.05:
 				target_state = "walk"
 			else:
@@ -230,145 +279,152 @@ static func animate_model(
 	var leg_r = parts["leg_r"]
 
 	var override_lower := state_override.to_lower()
+	var weight := clampf(move_weight, 0.0, 1.0) if move_weight >= 0.0 else (1.0 if is_moving else 0.0)
+	var phase := walk_phase if not is_nan(walk_phase) else (time * 8.0)
+
+	var target := {
+		"root_pos": Vector3.ZERO,
+		"root_rot": Vector3.ZERO,
+		"torso": Vector3.ZERO,
+		"head": Vector3.ZERO,
+		"arm_l": Vector3.ZERO,
+		"arm_r": Vector3.ZERO,
+		"leg_l": Vector3.ZERO,
+		"leg_r": Vector3.ZERO,
+	}
+	var blend_rate := 16.0
+
 	if override_lower == "swim":
 		var stroke := time * 6.5
 		var kick := sin(time * 13.0) * 0.44
-		root.rotation = Vector3(1.28, 0.0, sin(stroke) * 0.07)
-		root.position = Vector3(0.0, 0.72 + sin(stroke) * 0.04, -0.52)
-		if torso is Node3D:
-			(torso as Node3D).rotation = Vector3(0.0, sin(stroke) * 0.10, 0.0)
-		if head is Node3D:
-			(head as Node3D).rotation = Vector3(-0.92, -sin(stroke) * 0.08, 0.0)
-		if arm_l is Node3D:
-			(arm_l as Node3D).rotation = Vector3(-1.45 - sin(stroke) * 1.15, 0.0, 0.55 + cos(stroke) * 0.35)
-		if arm_r is Node3D:
-			if is_attacking:
-				(arm_r as Node3D).rotation = Vector3(-1.35 + sin(time * 18.0) * 0.45, 0.0, 0.0)
-			else:
-				(arm_r as Node3D).rotation = Vector3(-1.45 + sin(stroke) * 1.15, 0.0, -0.55 + cos(stroke) * 0.35)
-		if leg_l is Node3D:
-			(leg_l as Node3D).rotation = Vector3(kick, 0.0, 0.06)
-		if leg_r is Node3D:
-			(leg_r as Node3D).rotation = Vector3(-kick, 0.0, -0.06)
-		return
-
-	if override_lower == "tread":
+		blend_rate = 12.0
+		target["root_rot"] = Vector3(1.28, 0.0, sin(stroke) * 0.07)
+		target["root_pos"] = Vector3(0.0, 0.72 + sin(stroke) * 0.04, -0.52)
+		target["torso"] = Vector3(0.0, sin(stroke) * 0.10, 0.0)
+		target["head"] = Vector3(-0.92 + (aim_head_pitch * 0.3 if has_head_aim else 0.0), -sin(stroke) * 0.08 + (aim_head_yaw * 0.35 if has_head_aim else 0.0), 0.0)
+		target["arm_l"] = Vector3(-1.45 - sin(stroke) * 1.15, 0.0, 0.55 + cos(stroke) * 0.35)
+		target["arm_r"] = Vector3(-1.45 + sin(stroke) * 1.15, 0.0, -0.55 + cos(stroke) * 0.35)
+		target["leg_l"] = Vector3(kick, 0.0, 0.06)
+		target["leg_r"] = Vector3(-kick, 0.0, -0.06)
+	elif override_lower == "tread":
 		var bob_t := time * 3.9
 		var bob := sin(bob_t)
 		var kick := sin(time * 7.8) * 0.34
-		root.rotation = Vector3(-0.08, 0.0, bob * 0.04)
-		root.position = Vector3(0.0, 0.05 + bob * 0.05, 0.0)
-		if torso is Node3D:
-			(torso as Node3D).rotation = Vector3(-0.05, 0.0, 0.0)
-		if head is Node3D:
-			(head as Node3D).rotation = Vector3(0.07, sin(time * 1.5) * 0.09, 0.0)
-		if arm_l is Node3D:
-			(arm_l as Node3D).rotation = Vector3(-0.48 - cos(bob_t) * 0.18, 0.0, 0.95 + sin(bob_t) * 0.20)
-		if arm_r is Node3D:
-			if is_attacking:
-				(arm_r as Node3D).rotation = Vector3(-1.35 + sin(time * 18.0) * 0.45, 0.0, 0.0)
-			else:
-				(arm_r as Node3D).rotation = Vector3(-0.48 + sin(bob_t) * 0.18, 0.0, -0.95 - cos(bob_t) * 0.20)
+		blend_rate = 12.0
+		target["root_rot"] = Vector3(-0.08, 0.0, bob * 0.04)
+		target["root_pos"] = Vector3(0.0, 0.05 + bob * 0.05, 0.0)
+		target["torso"] = Vector3(-0.05, 0.0, 0.0)
+		target["head"] = Vector3(0.07 + (aim_head_pitch * 0.5 if has_head_aim else 0.0), aim_head_yaw if has_head_aim else sin(time * 1.5) * 0.09, 0.0)
+		target["arm_l"] = Vector3(-0.48 - cos(bob_t) * 0.18, 0.0, 0.95 + sin(bob_t) * 0.20)
+		target["arm_r"] = Vector3(-0.48 + sin(bob_t) * 0.18, 0.0, -0.95 - cos(bob_t) * 0.20)
+		target["leg_l"] = Vector3(kick, 0.0, 0.08)
+		target["leg_r"] = Vector3(-kick, 0.0, -0.08)
+	elif (is_airborne or override_lower == "jump") and override_lower != "wade":
+		# Restrained Minecraft-like jump/fall: mild athletic balance & momentum stride,
+		# smoothly blended via blend_delta so 1-block hops never jerk.
+		blend_rate = 14.0
+		var air_v := clampf(vertical_velocity / 7.5, -1.0, 1.0) if is_airborne else cos(time * 6.0)
+		var air_stride := sin(phase) * 0.30 * weight
+		if air_v >= 0.0:
+			target["torso"] = Vector3(0.05 * weight + 0.04 * air_v, -air_stride * 0.18, 0.0)
+			target["head"] = Vector3(
+				aim_head_pitch if has_head_aim else -0.06 * air_v,
+				aim_head_yaw if has_head_aim else 0.0,
+				0.0
+			)
+			target["arm_l"] = Vector3(-0.18 * air_v - air_stride * 0.75, 0.0, 0.12 + 0.10 * air_v)
+			target["arm_r"] = Vector3(-0.18 * air_v + air_stride * 0.75, 0.0, -(0.12 + 0.10 * air_v))
+			target["leg_l"] = Vector3(-0.26 * air_v + air_stride, 0.0, 0.02)
+			target["leg_r"] = Vector3(0.20 * air_v - air_stride, 0.0, -0.02)
+		else:
+			var fall := clampf(-air_v, 0.0, 1.0)
+			target["torso"] = Vector3(0.09 * fall + 0.05 * weight, -air_stride * 0.10, 0.0)
+			target["head"] = Vector3(
+				aim_head_pitch if has_head_aim else 0.06 * fall,
+				aim_head_yaw if has_head_aim else 0.0,
+				0.0
+			)
+			target["arm_l"] = Vector3(-0.14 * fall - air_stride * 0.50, 0.0, 0.16 + 0.18 * fall)
+			target["arm_r"] = Vector3(-0.14 * fall + air_stride * 0.50, 0.0, -(0.16 + 0.18 * fall))
+			target["leg_l"] = Vector3(-0.14 * fall + air_stride * 0.55, 0.0, 0.03)
+			target["leg_r"] = Vector3(0.14 * fall - air_stride * 0.55, 0.0, -0.03)
+	else:
+		blend_rate = 18.0
+		var swing_amp := 0.42 if is_sneaking else (0.92 if is_sprinting else 0.72)
+		var arm_amp := 0.34 if is_sneaking else (0.88 if is_sprinting else 0.62)
+		var leg_swing := sin(phase) * swing_amp * weight
+		var arm_swing := sin(phase) * arm_amp * weight
+		var idle_w := 1.0 - weight
+		var idle_breath := sin(time * 2.1) * 0.014 * idle_w
+		var idle_arm_z := (0.055 + sin(time * 1.9) * 0.022) * idle_w
+		var idle_arm_x := sin(time * 1.3) * 0.03 * idle_w
+		var hip_height := 0.67
 		if leg_l is Node3D:
-			(leg_l as Node3D).rotation = Vector3(kick, 0.0, 0.08)
-		if leg_r is Node3D:
-			(leg_r as Node3D).rotation = Vector3(-kick, 0.0, -0.08)
-		return
+			var ly := absf((leg_l as Node3D).position.y)
+			if ly > 0.05:
+				hip_height = clampf(ly, 0.05, 2.0)
+		var walk_bob := -(1.0 - cos(leg_swing)) * hip_height * 0.42
+		var crouch_drop := -0.18 if is_sneaking else 0.0
+		var crouch_z := -0.05 if is_sneaking else 0.0
+		var torso_lean := 0.42 if is_sneaking else ((0.15 if is_sprinting else 0.05) * weight)
+		var torso_twist := -sin(phase) * (0.11 if is_sprinting else 0.065) * weight
+		var torso_sway := cos(phase) * (0.035 if is_sprinting else 0.02) * weight
+		var arm_flare := (0.08 if is_sprinting else 0.05) * weight + idle_arm_z
+		var sneak_arm_x := 0.18 if is_sneaking else 0.0
 
-	root.rotation = Vector3.ZERO
-	root.position.x = 0.0
-	root.position.z = 0.0
+		target["root_pos"] = Vector3(0.0, lerpf(idle_breath, walk_bob, weight) + crouch_drop, crouch_z)
+		target["torso"] = Vector3(torso_lean, torso_twist, torso_sway)
+		target["head"] = Vector3(
+			(aim_head_pitch if has_head_aim else 0.0) - (0.16 if is_sneaking else 0.0),
+			aim_head_yaw if has_head_aim else sin(time * 1.4) * 0.08 * idle_w,
+			0.0
+		)
+		target["arm_l"] = Vector3(-arm_swing + idle_arm_x + sneak_arm_x, 0.0, arm_flare)
+		target["arm_r"] = Vector3(arm_swing - idle_arm_x + sneak_arm_x, 0.0, -arm_flare)
+		target["leg_l"] = Vector3(leg_swing, 0.0, 0.0)
+		target["leg_r"] = Vector3(-leg_swing, 0.0, 0.0)
 
-	if (is_airborne or override_lower == "jump") and override_lower != "wade":
-		# Iconic Mario-style asymmetric fist-pump jump: right fist punches overhead,
-		# left arm sweeps back/out, opposite left leg tucks high forward, right leg trails back.
-		var air_blend := clampf(vertical_velocity / 8.5, -1.0, 1.0) if is_airborne else cos(time * 8.6)
-		if air_blend >= 0.0:
-			var lift := clampf(air_blend, 0.0, 1.0)
-			if torso is Node3D:
-				(torso as Node3D).rotation.x = -0.16 * lift
-				(torso as Node3D).rotation.y = 0.22 * lift
-				(torso as Node3D).rotation.z = 0.11 * lift
-			if head is Node3D:
-				(head as Node3D).rotation.x = -0.22 * lift
-				(head as Node3D).rotation.y = -0.16 * lift
-			if arm_r is Node3D:
-				if is_attacking:
-					(arm_r as Node3D).rotation.x = -1.35 + sin(time * 18.0) * 0.45
-					(arm_r as Node3D).rotation.z = 0.0
-				else:
-					(arm_r as Node3D).rotation.x = -0.55 - 2.25 * lift
-					(arm_r as Node3D).rotation.z = -0.24 - 0.08 * (1.0 - lift)
-			if arm_l is Node3D:
-				(arm_l as Node3D).rotation.x = 0.25 + 0.56 * lift
-				(arm_l as Node3D).rotation.z = 0.52 + 0.16 * lift
-			if leg_l is Node3D:
-				(leg_l as Node3D).rotation.x = -0.24 - 0.92 * lift
-			if leg_r is Node3D:
-				(leg_r as Node3D).rotation.x = 0.20 + 0.56 * lift
-		else:
-			var fall_t := clampf(-air_blend, 0.0, 1.0)
-			if torso is Node3D:
-				(torso as Node3D).rotation.x = 0.14 * fall_t
-				(torso as Node3D).rotation.y = 0.08 * (1.0 - fall_t)
-				(torso as Node3D).rotation.z = 0.04 * (1.0 - fall_t)
-			if head is Node3D:
-				(head as Node3D).rotation.x = 0.12 * fall_t
-				(head as Node3D).rotation.y = -0.05 * (1.0 - fall_t)
-			if arm_r is Node3D:
-				if is_attacking:
-					(arm_r as Node3D).rotation.x = -1.35 + sin(time * 18.0) * 0.45
-					(arm_r as Node3D).rotation.z = 0.0
-				else:
-					(arm_r as Node3D).rotation.x = -1.40 + 0.85 * fall_t
-					(arm_r as Node3D).rotation.z = -0.35 - 0.22 * fall_t
-			if arm_l is Node3D:
-				(arm_l as Node3D).rotation.x = 0.15 - 0.55 * fall_t
-				(arm_l as Node3D).rotation.z = 0.56 + 0.18 * fall_t
-			if leg_l is Node3D:
-				(leg_l as Node3D).rotation.x = -0.42 + 0.24 * fall_t
-			if leg_r is Node3D:
-				(leg_r as Node3D).rotation.x = 0.34 - 0.16 * fall_t
-		root.position.y = 0.0
-		return
+	var pose := _blend_pose(root, target, blend_delta, blend_rate)
 
-	var weight := clampf(move_weight, 0.0, 1.0) if move_weight >= 0.0 else (1.0 if is_moving else 0.0)
-	var phase := walk_phase if not is_nan(walk_phase) else (time * 8.0)
-	var swing := sin(phase) * 0.65 * weight
-	var idle_bob := sin(time * 2.5) * 0.025
-	# Hips are lowest when the legs are spread (double support) and highest when
-	# they pass under the body; dropping the root keeps the feet near the ground.
-	var hip_height := 0.0
-	if leg_l is Node3D:
-		hip_height = clampf((leg_l as Node3D).position.y, 0.0, 2.0)
-	var walk_bob := -(1.0 - cos(swing)) * hip_height * 0.55
+	var root_pos: Vector3 = pose["root_pos"]
+	var root_rot: Vector3 = pose["root_rot"]
+	var torso_rot: Vector3 = pose["torso"]
+	var head_rot: Vector3 = pose["head"]
+	var arm_l_rot: Vector3 = pose["arm_l"]
+	var arm_r_rot: Vector3 = pose["arm_r"]
+	var leg_l_rot: Vector3 = pose["leg_l"]
+	var leg_r_rot: Vector3 = pose["leg_r"]
 
+	# Landing cushion overlay (soft squat absorb when touching down from a jump).
+	if land_impact > 0.001 and override_lower != "swim" and override_lower != "tread":
+		root_pos.y -= 0.085 * land_impact
+		torso_rot.x += 0.10 * land_impact
+		arm_l_rot.z += 0.12 * land_impact
+		arm_r_rot.z -= 0.12 * land_impact
+
+	# Crisp Minecraft-style right-arm swing overlay (shared by dig, attack, place, interact).
+	if swing_progress > 0.001:
+		var s := sin(sqrt(swing_progress) * PI)
+		arm_r_rot.x += -1.45 * s
+		arm_r_rot.y += 0.30 * s
+		arm_r_rot.z += -0.16 * s
+		torso_rot.y += -0.14 * s
+	elif is_attacking:
+		var s := 0.5 + 0.5 * sin(time * 16.0)
+		arm_r_rot.x = -0.75 - 0.85 * s
+		arm_r_rot.y += 0.25 * s
+
+	root.position = root_pos
+	root.rotation = root_rot
 	if torso is Node3D:
-		(torso as Node3D).rotation.x = 0.06 * weight
-		(torso as Node3D).rotation.y = 0.0
-		(torso as Node3D).rotation.z = 0.0
-
+		(torso as Node3D).rotation = torso_rot
 	if head is Node3D:
-		(head as Node3D).rotation.x = 0.0
-		(head as Node3D).rotation.y = sin(time * 1.4) * 0.08 * (1.0 - weight)
-
+		(head as Node3D).rotation = head_rot
 	if arm_l is Node3D:
-		(arm_l as Node3D).rotation.x = -swing * 0.8
-		(arm_l as Node3D).rotation.z = 0.0
-
+		(arm_l as Node3D).rotation = arm_l_rot
 	if arm_r is Node3D:
-		(arm_r as Node3D).rotation.z = 0.0
-		if is_attacking:
-			(arm_r as Node3D).rotation.x = -1.35 + sin(time * 18.0) * 0.45
-		else:
-			(arm_r as Node3D).rotation.x = swing * 0.8
-
+		(arm_r as Node3D).rotation = arm_r_rot
 	if leg_l is Node3D:
-		(leg_l as Node3D).rotation.x = swing
-		(leg_l as Node3D).rotation.z = 0.0
-
+		(leg_l as Node3D).rotation = leg_l_rot
 	if leg_r is Node3D:
-		(leg_r as Node3D).rotation.x = -swing
-		(leg_r as Node3D).rotation.z = 0.0
-
-	root.position.y = lerpf(idle_bob, walk_bob, weight)
+		(leg_r as Node3D).rotation = leg_r_rot

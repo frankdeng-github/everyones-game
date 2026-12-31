@@ -18,6 +18,8 @@ var _has_snapshot: bool = false
 var _walk_phase: float = 0.0
 var _move_weight: float = 0.0
 var _move_hold_timer: float = 0.0
+var _target_yaw: float = 0.0
+var _has_yaw: bool = false
 var _time: float = 0.0
 var _is_moving: bool = false
 var _is_attacking: bool = false
@@ -123,7 +125,13 @@ func apply_snapshot(data: Dictionary) -> void:
 		if _model_root != null:
 			_model_holder.visible = true
 			_sprite.visible = false
-			_model_holder.rotation.y = float(data.get("yaw", 0.0))
+			var next_yaw := float(data.get("yaw", 0.0))
+			if not _has_yaw:
+				_has_yaw = true
+				_target_yaw = next_yaw
+				_model_holder.rotation.y = next_yaw
+			else:
+				_target_yaw = next_yaw
 		else:
 			_model_holder.visible = false
 			_sprite.visible = true
@@ -179,11 +187,12 @@ func _process(delta: float) -> void:
 	var moving_now := horiz_dist > 0.0005 or _move_hold_timer > 0.0
 	_is_moving = moving_now
 	if horiz_dist > 0.0005:
-		_walk_phase = ModelLoader.advance_walk_phase(_walk_phase, horiz_dist, _height)
+		_walk_phase = ModelLoader.advance_walk_phase_for_model(_walk_phase, horiz_dist, _model_root, _height)
 	_move_weight = move_toward(_move_weight, 1.0 if moving_now else 0.0, delta * 10.0)
 
 	if _model_root != null and _model_holder.visible:
 		global_position = _render_pos
+		_model_holder.rotation.y = lerp_angle(_model_holder.rotation.y, _target_yaw, 1.0 - exp(-12.0 * delta))
 		ModelLoader.animate_model(
 			_model_root,
 			_time,
@@ -191,7 +200,11 @@ func _process(delta: float) -> void:
 			_is_attacking,
 			_hurt_flash,
 			_walk_phase,
-			_move_weight
+			_move_weight,
+			"",
+			false,
+			0.0,
+			delta
 		)
 		return
 	var bob: float = lerpf(
