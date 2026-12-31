@@ -1781,3 +1781,126 @@ fn day_night_torch_water_flow_falling_sand_and_random_ticks() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn chopping_tree_trunk_decays_disconnected_leaves_quickly_and_respects_connectivity() {
+    use voxel_core::{WorldVoxelPos, LEAF_PERSISTENT_BIT};
+
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, Arc::clone(&reg), Box::new(server_tx));
+
+    let grass = reg.block_id("grass").unwrap();
+    let log = reg.block_id("oak_log").unwrap();
+    let leaves = reg.block_id("oak_leaves").unwrap();
+
+    // Load a 3x3 chunk block around (0,0,0) so no neighbor chunk is unloaded.
+    for cx in -1..=1 {
+        for cy in -1..=1 {
+            for cz in -1..=1 {
+                let mut c = ChunkData::new(ChunkPos::new(cx, cy, cz));
+                if cx == 0 && cy == 0 && cz == 0 {
+                    for z in 0..16 {
+                        for x in 0..16 {
+                            c.set(x, 1, z, grass);
+                        }
+                    }
+                    // Build a full oak tree centered at (6, 2..=5, 6) with 5x5x2 + 3x3 canopy.
+                    for dy in 4..=6usize {
+                        let r: i32 = if dy == 6 { 1 } else { 2 };
+                        for dx in -r..=r {
+                            for dz in -r..=r {
+                                if dx.abs() == 2 && dz.abs() == 2 {
+                                    continue;
+                                }
+                                c.set((6 + dx) as usize, dy, (6 + dz) as usize, leaves);
+                            }
+                        }
+                    }
+                    for dy in 2..=5usize {
+                        c.set(6, dy, 6, log);
+                    }
+                    // Place an unrelated oak_log cabin pillar just 2 blocks away across an air gap
+                    // (x=10, z=6 — only 2 blocks from edge leaf x=8, so air-jumping would falsely support it).
+                    for dy in 2..=5usize {
+                        c.set(10, dy, 6, log);
+                    }
+                    // Place a persistent (player-placed) decorative leaf hedge at (2, 2, 2).
+                    c.set(2, 2, 2, leaves);
+                    let pidx = ChunkData::voxel_index(2, 2, 2) as u16;
+                    c.set_state_meta(pidx, LEAF_PERSISTENT_BIT);
+                }
+                srv.insert_chunk_for_test(
+                    DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(cx, cy, cz)),
+                    c,
+                );
+            }
+        }
+    }
+    srv.player_pos = [6.5, 2.0, 4.5];
+    srv.tick(0.05);
+
+    let mut canopy_positions = Vec::new();
+    for dy in 4..=6i32 {
+        let r: i32 = if dy == 6 { 1 } else { 2 };
+        for dx in -r..=r {
+            for dz in -r..=r {
+                if dx.abs() == 2 && dz.abs() == 2 {
+                    continue;
+                }
+                if dx == 0 && dz == 0 && dy <= 5 {
+                    continue; // trunk positions
+                }
+                canopy_positions.push(WorldVoxelPos::new(6 + dx, dy, 6 + dz));
+            }
+        }
+    }
+    assert!(canopy_positions.len() > 35);
+
+    // 1. Chop bottom 3 logs (y=2, 3, 4); top log at y=5 still supports the entire canopy.
+    for y in 2..=4 {
+        client_tx.send(ClientPacket::Command(SimCommand::BreakBlock {
+            x: 6,
+            y,
+            z: 6,
+        }));
+    }
+    for _ in 0..80 {
+        srv.tick(0.05);
+    }
+    let remaining_while_supported = canopy_positions
+        .iter()
+        .filter(|&&p| srv.read_block_at(p) == leaves)
+        .count();
+    assert_eq!(
+        remaining_while_supported,
+        canopy_positions.len(),
+        "canopy must stay intact while final trunk log at y=5 still connects to leaves"
+    );
+
+    // 2. Chop final supporting log at y=5 -> entire canopy must decay cleanly within ~6 seconds
+    // despite the nearby oak_log cabin wall across the 2-block air gap.
+    client_tx.send(ClientPacket::Command(SimCommand::BreakBlock {
+        x: 6,
+        y: 5,
+        z: 6,
+    }));
+    for _ in 0..130 {
+        srv.tick(0.05);
+    }
+    let remaining_after_chop = canopy_positions
+        .iter()
+        .filter(|&&p| srv.read_block_at(p) == leaves)
+        .count();
+    assert_eq!(
+        remaining_after_chop, 0,
+        "all disconnected tree leaves must decay promptly after chopping last trunk log, {remaining_after_chop} remained"
+    );
+
+    // 3. Player-placed persistent leaf hedge must never decay.
+    assert_eq!(
+        srv.read_block_at(WorldVoxelPos::new(2, 2, 2)),
+        leaves,
+        "persistent player-placed leaf block must never decay"
+    );
+}

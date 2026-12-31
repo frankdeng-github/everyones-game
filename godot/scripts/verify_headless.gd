@@ -445,11 +445,14 @@ func _init() -> void:
 		quit(1)
 		return
 
-	# F4 VisualTuningPanel floating resize/reset clamping + read-only foliage surface query check
-	vtp.call("set_floating_rect", Vector2(40.0, 40.0), Vector2(620.0, 560.0))
+	# F4 VisualTuningPanel floating resize/reset clamping, responsive font scaling & read-only foliage query check
+	vtp.call("set_floating_rect", Vector2(40.0, 40.0), Vector2(460.0, 400.0))
+	var small_font_sz: int = int(vtp.call("get_body_font_size"))
+	vtp.call("set_floating_rect", Vector2(40.0, 40.0), Vector2(820.0, 620.0))
 	var resized_sz: Vector2 = vtp.size
-	if resized_sz.x < 400.0 or resized_sz.y < 340.0:
-		printerr("[HEADLESS_VERIFY] FAIL: VisualTuningPanel set_floating_rect size too small: %s" % str(resized_sz))
+	var large_font_sz: int = int(vtp.call("get_body_font_size"))
+	if resized_sz.x < 400.0 or resized_sz.y < 340.0 or large_font_sz <= small_font_sz:
+		printerr("[HEADLESS_VERIFY] FAIL: VisualTuningPanel scaling mismatch size=%s font %d->%d" % [str(resized_sz), small_font_sz, large_font_sz])
 		_cleanup_dir(save_dir)
 		quit(1)
 		return
