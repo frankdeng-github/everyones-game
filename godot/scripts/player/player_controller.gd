@@ -8,6 +8,7 @@ signal world_saved
 signal underwater_changed(is_underwater: bool)
 
 const ModelLoader = preload("res://scripts/entities/entity_model_loader.gd")
+const ControlBindings = preload("res://runtime/control_bindings.gd")
 
 const MOVE_SPEED: float = 4.32
 const SPRINT_SPEED_FACTOR: float = 1.3
@@ -23,6 +24,7 @@ const CREATIVE_FLY_VERT_SPEED: float = 7.5
 const BASE_FOV: float = 75.0
 const SPRINT_FOV: float = 83.0
 const BASE_EYE_HEIGHT: float = 1.35
+const FIRST_PERSON_EYE_HEIGHT: float = 1.58
 const SNEAK_EYE_DROP: float = 0.24
 const ACTION_SWING_DURATION: float = 0.24
 const HOLD_PLACE_INTERVAL: float = 0.20
@@ -64,6 +66,8 @@ var hotbar_items: Array[String] = ["", "", "", "", "", "", "", "", ""]
 
 var _yaw: float = 0.0
 var _pitch: float = deg_to_rad(THIRD_PERSON_PITCH_DEG)
+var _third_person_pitch: float = deg_to_rad(THIRD_PERSON_PITCH_DEG)
+var _first_person_pitch: float = 0.0
 var _spring_arm: SpringArm3D
 var _camera: Camera3D
 var _hero_sprite: Sprite3D
@@ -156,6 +160,7 @@ var _last_synced_grounded: bool = true
 var _last_synced_flying: bool = false
 
 func _ready() -> void:
+	ControlBindings.load_bindings()
 	_load_player_config()
 	_setup_collision()
 	_setup_hero_sprite()
@@ -463,10 +468,51 @@ func select_hotbar_slot(slot_idx: int) -> void:
 
 func _apply_orbit_delta(rel: Vector2) -> void:
 	_yaw -= rel.x * MOUSE_SENSITIVITY
-	_pitch = clamp(_pitch - rel.y * MOUSE_SENSITIVITY, deg_to_rad(-85.0), deg_to_rad(75.0))
+	var min_pitch := deg_to_rad(-88.0) if is_first_person else deg_to_rad(-85.0)
+	var max_pitch := deg_to_rad(88.0) if is_first_person else deg_to_rad(75.0)
+	_pitch = clamp(_pitch - rel.y * MOUSE_SENSITIVITY, min_pitch, max_pitch)
+	if is_first_person:
+		_first_person_pitch = _pitch
+	else:
+		_third_person_pitch = _pitch
 	rotation.y = _yaw
 	if _spring_arm != null:
 		_spring_arm.rotation.x = _pitch
+
+func get_camera_mode_name() -> String:
+	return "第一人称" if is_first_person else "第三人称"
+
+func toggle_camera_mode() -> void:
+	set_first_person(not is_first_person)
+
+func set_first_person(enabled: bool) -> void:
+	if enabled == is_first_person:
+		return
+	if is_first_person:
+		_first_person_pitch = _pitch
+	else:
+		_third_person_pitch = _pitch
+	is_first_person = enabled
+	_lmb_held = false
+	_stop_mining()
+	_stop_eating()
+	_rmb_held_fp = false
+	_rmb_down = false
+	_rmb_dragging = false
+	_rmb_drag_accum = 0.0
+	_rmb_hold_time = 0.0
+	_rmb_place_cooldown = 0.0
+	_rmb_hold_placed = false
+	_mmb_down = false
+	if is_first_person:
+		_pitch = clampf(_first_person_pitch, deg_to_rad(-88.0), deg_to_rad(88.0))
+		_camera_too_close = false
+	else:
+		_pitch = clampf(_third_person_pitch, deg_to_rad(-85.0), deg_to_rad(75.0))
+	_apply_camera_mode()
+	if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+		_audio_manager.play_sfx("ui_click", -6.0)
+	camera_mode_changed.emit(is_first_person)
 
 func _on_command_bar_toggled(is_open: bool) -> void:
 	_ui_blocking = is_open
@@ -576,20 +622,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				_last_jump_tap_time = now_j
 
-	if event.is_action_pressed("toggle_camera"):
-		is_first_person = not is_first_person
-		_lmb_held = false
-		_stop_mining()
-		_rmb_held_fp = false
-		_rmb_down = false
-		_rmb_dragging = false
-		_rmb_drag_accum = 0.0
-		_rmb_hold_time = 0.0
-		_rmb_place_cooldown = 0.0
-		_rmb_hold_placed = false
-		_mmb_down = false
-		_apply_camera_mode()
-		camera_mode_changed.emit(is_first_person)
+	if ControlBindings.is_toggle_camera_pressed(event):
+		toggle_camera_mode()
+		var vp := get_viewport()
+		if vp != null:
+			vp.set_input_as_handled()
+		return
 
 	if event.is_action_pressed("toggle_craft"):
 		craft_toggled.emit()
@@ -617,11 +655,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_MIDDLE:
 			_mmb_down = true
 		elif event.button_index == MOUSE_BUTTON_LEFT:
-			if not is_first_person or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			if is_first_person and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not DisplayServer.get_name().to_lower().contains("headless"):
+				_sync_mouse_mode()
+			elif not is_first_person or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 				_handle_left_click()
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			if is_first_person:
-				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+				if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not DisplayServer.get_name().to_lower().contains("headless"):
+					_sync_mouse_mode()
+				elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 					if _can_eat_selected_item():
 						_start_eating()
 					else:
@@ -649,17 +691,23 @@ func _unhandled_input(event: InputEvent) -> void:
 func _apply_camera_mode() -> void:
 	if _spring_arm == null:
 		return
+	var base_eye := FIRST_PERSON_EYE_HEIGHT if is_first_person else BASE_EYE_HEIGHT
+	_eye_height = base_eye - (SNEAK_EYE_DROP if _is_sneaking else 0.0)
 	if is_first_person:
 		_spring_arm.spring_length = 0.0
+		_spring_arm.rotation.x = _pitch
+		_spring_arm.position = Vector3(0.0, _eye_height, 0.0)
+		_camera_too_close = false
 		_hero_sprite.visible = false
 		if _hero_model_holder != null:
 			_hero_model_holder.visible = false
 	else:
-		_pitch = deg_to_rad(THIRD_PERSON_PITCH_DEG)
 		_spring_arm.rotation.x = _pitch
+		_spring_arm.position = Vector3(0.0, _eye_height, 0.0)
 		_camera_distance = THIRD_PERSON_DISTANCE
 		_spring_arm.spring_length = _desired_camera_distance()
 		_camera_distance = _spring_arm.spring_length
+		_camera_too_close = _camera_distance < CAMERA_HIDE_BODY_DISTANCE
 		_model_world_yaw = _yaw + PI
 		_model_target_yaw = _model_world_yaw
 		_apply_player_visual(_current_player_visual_type, _current_player_model)
@@ -731,7 +779,8 @@ func _process(delta: float) -> void:
 	var alpha := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
 	var interp_pos := _prev_physics_pos.lerp(_curr_physics_pos, alpha)
 	var visual_offset := interp_pos - global_position
-	var target_eye := BASE_EYE_HEIGHT - (SNEAK_EYE_DROP if _is_sneaking else 0.0)
+	var base_eye := FIRST_PERSON_EYE_HEIGHT if is_first_person else BASE_EYE_HEIGHT
+	var target_eye := base_eye - (SNEAK_EYE_DROP if _is_sneaking else 0.0)
 	_eye_height = lerpf(_eye_height, target_eye, 1.0 - exp(-16.0 * delta))
 
 	if _spring_arm != null:
@@ -1460,7 +1509,7 @@ func _handle_left_click() -> void:
 		return
 	var origin: Vector3 = ray["origin"]
 	var dir: Vector3 = ray["dir"]
-	var eye_pos := global_position + Vector3(0.0, 1.4, 0.0)
+	var eye_pos := _spring_arm.global_position if _spring_arm != null else global_position + Vector3(0.0, _eye_height, 0.0)
 	var max_reach := 5.5
 	var cam_max_dist := origin.distance_to(eye_pos) + max_reach + 3.0
 	var entity_hit := _raycast_entity_hit(origin, dir, cam_max_dist, eye_pos, max_reach, true)
@@ -1715,7 +1764,7 @@ func _handle_interact() -> void:
 	if not ray.is_empty():
 		var origin: Vector3 = ray["origin"]
 		var dir: Vector3 = ray["dir"]
-		var eye_pos := global_position + Vector3(0.0, 1.4, 0.0)
+		var eye_pos := _spring_arm.global_position if _spring_arm != null else global_position + Vector3(0.0, _eye_height, 0.0)
 		var aimed := _raycast_entity_hit(origin, dir, origin.distance_to(eye_pos) + REACH_DISTANCE + 3.0, eye_pos, REACH_DISTANCE, true)
 		if str(aimed.get("category", "")) == "npc" and int(aimed.get("id", -1)) >= 0:
 			best_id = int(aimed["id"])
