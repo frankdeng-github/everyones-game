@@ -16,6 +16,16 @@ var _status_pill: PanelContainer
 var _status_label: Label
 var _hp_label: Label
 var _hp_bar: ProgressBar
+var _mode_badge_label: Label
+var _vitals_row: HBoxContainer
+var _heart_fills: Array[ColorRect] = []
+var _hunger_fills: Array[ColorRect] = []
+var _air_row: HBoxContainer
+var _air_fills: Array[ColorRect] = []
+var _cooldown_bg: ColorRect
+var _cooldown_fill: ColorRect
+var _eat_bar_bg: ColorRect
+var _eat_bar_fill: ColorRect
 var _hint_pill: PanelContainer
 var _held_item_label: Label
 var _hotbar_container: HBoxContainer
@@ -208,14 +218,14 @@ func _build_ui() -> void:
 	_hp_label = Label.new()
 	_hp_label.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
 	_hp_label.add_theme_font_size_override("font_size", 12)
-	_hp_label.text = "♥ 100 / 100"
+	_hp_label.text = "♥ 20 / 20"
 	hp_row.add_child(_hp_label)
 
 	_hp_bar = ProgressBar.new()
 	_hp_bar.custom_minimum_size = Vector2(120, 10)
 	_hp_bar.min_value = 0.0
-	_hp_bar.max_value = 100.0
-	_hp_bar.value = 100.0
+	_hp_bar.max_value = 20.0
+	_hp_bar.value = 20.0
 	_hp_bar.show_percentage = false
 	var hp_bg := StyleBoxFlat.new()
 	hp_bg.bg_color = Color(0.18, 0.14, 0.12, 0.8)
@@ -226,6 +236,32 @@ func _build_ui() -> void:
 	_hp_bar.add_theme_stylebox_override("background", hp_bg)
 	_hp_bar.add_theme_stylebox_override("fill", hp_fill)
 	hp_row.add_child(_hp_bar)
+
+	_mode_badge_label = Label.new()
+	_mode_badge_label.add_theme_color_override("font_color", UiTheme.ACCENT_AMBER)
+	_mode_badge_label.add_theme_font_size_override("font_size", 12)
+	_mode_badge_label.text = "✦ 创造模式 · 双击空格飞行"
+	_mode_badge_label.visible = false
+	status_vbox.add_child(_mode_badge_label)
+
+	# Attack cooldown gauge under center crosshair
+	_cooldown_bg = ColorRect.new()
+	_cooldown_bg.color = Color(0.12, 0.10, 0.09, 0.78)
+	_cooldown_bg.set_anchors_preset(Control.PRESET_CENTER)
+	_cooldown_bg.offset_left = -22
+	_cooldown_bg.offset_top = 12
+	_cooldown_bg.offset_right = 22
+	_cooldown_bg.offset_bottom = 16
+	_cooldown_bg.visible = false
+	_cooldown_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_cooldown_bg)
+
+	_cooldown_fill = ColorRect.new()
+	_cooldown_fill.color = Color(0.97, 0.90, 0.62, 0.95)
+	_cooldown_fill.position = Vector2(0, 0)
+	_cooldown_fill.size = Vector2(44, 4)
+	_cooldown_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cooldown_bg.add_child(_cooldown_fill)
 
 	# Bottom-right subtle keycap hint pill
 	_hint_pill = PanelContainer.new()
@@ -248,16 +284,17 @@ func _build_ui() -> void:
 	var hint_label := Label.new()
 	hint_label.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
 	hint_label.add_theme_font_size_override("font_size", 12)
-	hint_label.text = "左键 挖掘/攻击  |  右键 放置/拖动视角  |  点击/滚轮 选物品  |  C 制作台  |  V 视角"
+	hint_label.text = "左键 挖掘/攻击  |  右键 放置/进食  |  Q 丢弃  |  C 制作台  |  V 视角"
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_margin.add_child(hint_label)
 
-	# Bottom-center hotbar + held item label
+	# Bottom-center hotbar + MC 10-heart / 10-hunger / 10-bubble survival vitals + held item label
 	var hotbar_vbox := VBoxContainer.new()
 	hotbar_vbox.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	hotbar_vbox.offset_top = -104
+	hotbar_vbox.offset_top = -152
 	hotbar_vbox.offset_bottom = -16
 	hotbar_vbox.alignment = BoxContainer.ALIGNMENT_END
+	hotbar_vbox.add_theme_constant_override("separation", 4)
 	hotbar_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(hotbar_vbox)
 
@@ -266,6 +303,106 @@ func _build_ui() -> void:
 	_held_item_label.add_theme_color_override("font_color", UiTheme.TEXT_LIGHT)
 	_held_item_label.add_theme_font_size_override("font_size", 14)
 	hotbar_vbox.add_child(_held_item_label)
+
+	var eat_center := CenterContainer.new()
+	eat_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hotbar_vbox.add_child(eat_center)
+
+	_eat_bar_bg = ColorRect.new()
+	_eat_bar_bg.custom_minimum_size = Vector2(120, 6)
+	_eat_bar_bg.color = Color(0.14, 0.11, 0.09, 0.85)
+	_eat_bar_bg.visible = false
+	_eat_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	eat_center.add_child(_eat_bar_bg)
+
+	_eat_bar_fill = ColorRect.new()
+	_eat_bar_fill.color = Color(0.92, 0.68, 0.24, 1.0)
+	_eat_bar_fill.position = Vector2(0, 0)
+	_eat_bar_fill.size = Vector2(0, 6)
+	_eat_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_eat_bar_bg.add_child(_eat_bar_fill)
+
+	var vitals_center := CenterContainer.new()
+	vitals_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hotbar_vbox.add_child(vitals_center)
+
+	var vitals_col := VBoxContainer.new()
+	vitals_col.add_theme_constant_override("separation", 3)
+	vitals_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vitals_center.add_child(vitals_col)
+
+	_air_row = HBoxContainer.new()
+	_air_row.alignment = BoxContainer.ALIGNMENT_END
+	_air_row.custom_minimum_size = Vector2(496, 12)
+	_air_row.add_theme_constant_override("separation", 4)
+	_air_row.visible = false
+	_air_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vitals_col.add_child(_air_row)
+	for _ai in range(10):
+		var b_bg := PanelContainer.new()
+		b_bg.custom_minimum_size = Vector2(12, 12)
+		b_bg.add_theme_stylebox_override("panel", UiTheme.make_panel_style(Color(0.08, 0.22, 0.30, 0.82), 6, Color(0.28, 0.68, 0.82, 0.7), 1))
+		b_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_air_row.add_child(b_bg)
+		var b_fill := ColorRect.new()
+		b_fill.color = Color(0.32, 0.82, 0.94, 0.95)
+		b_fill.set_anchors_preset(Control.PRESET_FULL_RECT)
+		b_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b_bg.add_child(b_fill)
+		_air_fills.append(b_fill)
+
+	_vitals_row = HBoxContainer.new()
+	_vitals_row.custom_minimum_size = Vector2(496, 14)
+	_vitals_row.add_theme_constant_override("separation", 12)
+	_vitals_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vitals_col.add_child(_vitals_row)
+
+	var hearts_box := HBoxContainer.new()
+	hearts_box.add_theme_constant_override("separation", 4)
+	hearts_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hearts_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vitals_row.add_child(hearts_box)
+	for _hi in range(10):
+		var h_slot := Control.new()
+		h_slot.custom_minimum_size = Vector2(14, 12)
+		h_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hearts_box.add_child(h_slot)
+		var h_bg := ColorRect.new()
+		h_bg.color = Color(0.18, 0.13, 0.11, 0.88)
+		h_bg.size = Vector2(14, 12)
+		h_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		h_slot.add_child(h_bg)
+		var h_fill := ColorRect.new()
+		h_fill.color = Color(0.86, 0.28, 0.22, 1.0)
+		h_fill.position = Vector2(1, 1)
+		h_fill.size = Vector2(12, 10)
+		h_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		h_slot.add_child(h_fill)
+		_heart_fills.append(h_fill)
+
+	var hunger_box := HBoxContainer.new()
+	hunger_box.add_theme_constant_override("separation", 4)
+	hunger_box.alignment = BoxContainer.ALIGNMENT_END
+	hunger_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hunger_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vitals_row.add_child(hunger_box)
+	for _fi in range(10):
+		var f_slot := Control.new()
+		f_slot.custom_minimum_size = Vector2(14, 12)
+		f_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hunger_box.add_child(f_slot)
+		var f_bg := ColorRect.new()
+		f_bg.color = Color(0.18, 0.14, 0.10, 0.88)
+		f_bg.size = Vector2(14, 12)
+		f_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		f_slot.add_child(f_bg)
+		var f_fill := ColorRect.new()
+		f_fill.color = Color(0.88, 0.62, 0.20, 1.0)
+		f_fill.position = Vector2(1, 1)
+		f_fill.size = Vector2(12, 10)
+		f_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		f_slot.add_child(f_fill)
+		_hunger_fills.append(f_fill)
 
 	var hotbar_center := CenterContainer.new()
 	hotbar_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -852,13 +989,57 @@ func _update_status_pill() -> void:
 		_cached_active_map = active_map
 		_cached_map_display_name = _resolve_map_display_name()
 	_status_label.text = "%s · 位置 %d, %d, %d" % [_cached_map_display_name, int(round(pos.x)), int(round(pos.y)), int(round(pos.z))]
-	var hp := float(_snapshot_data.get("player_hp", 100.0))
-	var max_hp := float(_snapshot_data.get("player_max_hp", 100.0))
+	var hp := float(_snapshot_data.get("player_hp", 20.0))
+	var max_hp := float(_snapshot_data.get("player_max_hp", 20.0))
+	var hunger := int(_snapshot_data.get("player_hunger", 20))
+	var air_ticks := int(_snapshot_data.get("player_air_ticks", 300))
+	var max_air := maxi(1, int(_snapshot_data.get("player_max_air_ticks", 300)))
+	var game_mode := str(_snapshot_data.get("game_mode", "survival"))
+	var is_creative := game_mode == "creative"
+	var attack_charge := float(_snapshot_data.get("attack_charge", 1.0))
+	var eating_progress := float(_snapshot_data.get("eating_progress", 0.0))
+
 	if _hp_label != null:
+		_hp_label.visible = not is_creative
 		_hp_label.text = "♥ %d / %d" % [int(round(hp)), int(round(max_hp))]
 	if _hp_bar != null:
+		_hp_bar.visible = not is_creative
 		_hp_bar.max_value = maxf(1.0, max_hp)
 		_hp_bar.value = clampf(hp, 0.0, max_hp)
+	if _mode_badge_label != null:
+		_mode_badge_label.visible = is_creative
+
+	if _vitals_row != null:
+		_vitals_row.visible = not is_creative
+	if not is_creative:
+		var scaled_hp := clampf(hp / maxf(1.0, max_hp) * 20.0, 0.0, 20.0)
+		for hi in range(_heart_fills.size()):
+			var slot_hp := clampf(scaled_hp - float(hi * 2), 0.0, 2.0)
+			_heart_fills[hi].visible = slot_hp > 0.05
+			_heart_fills[hi].size.x = 12.0 if slot_hp >= 1.5 else 6.0
+		var hunger_col := Color(0.92, 0.36, 0.18, 1.0) if hunger <= 6 else Color(0.88, 0.62, 0.20, 1.0)
+		for fi in range(_hunger_fills.size()):
+			var slot_f := clampi(hunger - fi * 2, 0, 2)
+			_hunger_fills[fi].visible = slot_f > 0
+			_hunger_fills[fi].size.x = 12.0 if slot_f >= 2 else 6.0
+			_hunger_fills[fi].color = hunger_col
+	if _air_row != null:
+		var show_air := (not is_creative) and air_ticks < max_air
+		_air_row.visible = show_air
+		if show_air:
+			var bubbles := int(ceil(float(air_ticks) / float(max_air) * 10.0))
+			for ai in range(_air_fills.size()):
+				_air_fills[ai].visible = ai < bubbles
+	if _cooldown_bg != null and _cooldown_fill != null:
+		var show_cd := attack_charge < 0.99
+		_cooldown_bg.visible = show_cd
+		if show_cd:
+			_cooldown_fill.size.x = clampf(attack_charge, 0.0, 1.0) * 44.0
+	if _eat_bar_bg != null and _eat_bar_fill != null:
+		var show_eat := eating_progress > 0.01
+		_eat_bar_bg.visible = show_eat
+		if show_eat:
+			_eat_bar_fill.size.x = clampf(eating_progress, 0.0, 1.0) * 120.0
 
 func _on_camera_mode_changed(first_person: bool) -> void:
 	if _crosshair != null:
@@ -1101,6 +1282,24 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 						_audio_manager.play_entity_sfx_3d(attacker_key, "attack", attacker_pos, -2.0)
 					if _audio_manager.has_method("play_entity_sfx"):
 						_audio_manager.play_entity_sfx("player", "hurt", -2.0)
+			elif ev_kind == "fall_damage":
+				show_toast("摔落 -%d 生命" % int(round(float(ev.get("damage", 0)))))
+				if _audio_manager != null and _audio_manager.has_method("play_entity_sfx"):
+					_audio_manager.play_entity_sfx("player", "hurt", -2.0)
+			elif ev_kind == "drown_damage":
+				show_toast("溺水 -%d 生命" % int(round(float(ev.get("damage", 0)))))
+				if _audio_manager != null and _audio_manager.has_method("play_entity_sfx"):
+					_audio_manager.play_entity_sfx("player", "hurt", -2.0)
+			elif ev_kind == "suffocate_damage":
+				show_toast("窒息 -%d 生命" % int(round(float(ev.get("damage", 0)))))
+				if _audio_manager != null and _audio_manager.has_method("play_entity_sfx"):
+					_audio_manager.play_entity_sfx("player", "hurt", -2.0)
+			elif ev_kind == "starve_damage":
+				show_toast("饥饿 -%d 生命" % int(round(float(ev.get("damage", 0)))))
+			elif ev_kind == "player_crit_entity":
+				show_toast("暴击！-%d" % int(round(float(ev.get("damage", 0)))), 1.4)
+			elif ev_kind == "food_eaten":
+				show_toast("已进食，恢复饱食度", 1.5)
 			elif ev_kind == "loot_drop":
 				var msg := str(ev.get("message", ""))
 				if not msg.is_empty():

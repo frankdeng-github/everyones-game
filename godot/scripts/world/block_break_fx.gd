@@ -61,7 +61,13 @@ func emit_mine_chips(voxel_pos: Vector3i, block_key: String) -> void:
 func emit_break_burst(voxel_pos: Vector3i, block_key: String) -> void:
 	_spawn_particles(Vector3(float(voxel_pos.x) + 0.5, float(voxel_pos.y) + 0.5, float(voxel_pos.z) + 0.5), block_key, 14, 3.6, 0.48)
 
+func emit_crit_burst(world_pos: Vector3) -> void:
+	_spawn_tinted_particles(world_pos + Vector3(0.0, 0.9, 0.0), Color(1.0, 0.86, 0.28), 16, 4.4, 0.45)
+
 func _spawn_particles(world_pos: Vector3, block_key: String, amount: int, speed: float, lifetime: float) -> void:
+	_spawn_tinted_particles(world_pos, _tint_for_block(block_key), amount, speed, lifetime)
+
+func _spawn_tinted_particles(world_pos: Vector3, tint: Color, amount: int, speed: float, lifetime: float) -> void:
 	if _active_bursts.size() >= 12:
 		var oldest: Dictionary = _active_bursts.pop_front()
 		var old_node = oldest.get("node", null)
@@ -85,7 +91,7 @@ func _spawn_particles(world_pos: Vector3, block_key: String, amount: int, speed:
 	p.scale_amount_max = 1.15
 
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = _tint_for_block(block_key)
+	mat.albedo_color = tint
 	mat.roughness = 0.9
 	p.material_override = mat
 

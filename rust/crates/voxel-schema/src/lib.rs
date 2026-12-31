@@ -33,7 +33,7 @@ pub use trigger::{TriggerEdgeDef, TriggerGraphDef, TriggerNodeDef, TriggerNodeKi
 pub use types::{
     BiomeDef, BlockComponent, BlockDef, BlockSoundOverrides, BlockTextures, EntityAiProfile,
     EntityCategory, EntityDef, EntityFaction, EntitySoundOverrides, EntitySpawnRules,
-    EntityVisualType, ItemDef, ItemKind, ItemSoundOverrides, LootDropDef, MapMarkerDef,
+    EntityVisualType, GameMode, ItemDef, ItemKind, ItemSoundOverrides, LootDropDef, MapMarkerDef,
     MapMarkerKind, MapRegionOverride, MapRegionShape, RecipeDef, RecipeIngredient, SoundGroupDef,
     StructureDef, ToolKind, WorkbenchState, WorldGenParams, WorldPresetDef,
 };

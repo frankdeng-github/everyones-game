@@ -532,15 +532,17 @@ func _init() -> void:
 
 	var sword_slot: int = player.hotbar_items.find("stone_sword")
 	if sword_slot >= 0:
-		player.selected_hotbar_index = sword_slot
+		player.select_hotbar_slot(sword_slot)
+	for _charge_i in range(14):
+		world_node.step(0.05)
 
-	# Move player near stone_golem and attack until defeated
+	# Move player near stone_golem and attack until defeated (respecting 1.6/s sword cooldown & i-frames)
 	var p_pos: Vector3 = player.global_position
 	var aim_dir := (golem_pos - p_pos).normalized()
 	if aim_dir.length_squared() < 0.01:
 		aim_dir = Vector3(0.0, 0.0, 1.0)
 	var golem_defeated := false
-	for attempt in range(25):
+	for attempt in range(16):
 		var origin := Vector3(golem_pos.x - aim_dir.x * 1.5, golem_pos.y + 0.8, golem_pos.z - aim_dir.z * 1.5)
 		var dir := (Vector3(golem_pos.x, golem_pos.y + 0.8, golem_pos.z) - origin).normalized()
 		world_node.send_command_json(JSON.stringify({
@@ -549,8 +551,9 @@ func _init() -> void:
 			"dir": [dir.x, dir.y, dir.z],
 			"max_dist": 4.5,
 		}))
-		for f in range(8):
-			await process_frame
+		for _step_i in range(14):
+			world_node.step(0.05)
+		await process_frame
 		var s_chk = JSON.parse_string(world_node.get_snapshot_json())
 		var still_alive := false
 		for ent in s_chk.get("entities", []):
@@ -973,9 +976,9 @@ func _init() -> void:
 			return
 		var ledge_pos := Vector3(8.5, float(by) + 1.0, 8.5)
 		for _step_i in range(20):
-			var lres: Dictionary = world_node2.move_player_aabb_ex(ledge_pos, 0.7, 1.75, Vector3(0.08, -0.05, 0.0), true)
+			var lres: Dictionary = world_node2.move_player_aabb_ex(ledge_pos, 0.7, 1.75, Vector3(-0.08, -0.05, 0.0), true)
 			ledge_pos = lres.get("pos", ledge_pos)
-		if ledge_pos.y < float(by) + 0.99 or ledge_pos.x > 9.351:
+		if ledge_pos.y < float(by) + 0.99 or ledge_pos.x < 7.649:
 			printerr("[HEADLESS_VERIFY] FAIL: move_player_aabb_ex sneak ledge guard fell off block: %s (by=%d)" % [str(ledge_pos), by])
 			root_node2.queue_free()
 			await process_frame
@@ -1084,6 +1087,45 @@ func _init() -> void:
 		var planks_after_q := _count_item(snap_after_q, "planks")
 		if planks_after_q < planks_before_q:
 			world_node2.execute_command("/give planks %d" % (planks_before_q - planks_after_q))
+
+		# Phase 2 E2E: native 20 HP scale, 10-heart/10-hunger/10-bubble HUD, and /gamemode creative|survival
+		var snap_p2 = JSON.parse_string(world_node2.get_snapshot_json())
+		if absf(float(snap_p2.get("player_max_hp", 0.0)) - 20.0) > 0.01 or str(snap_p2.get("game_mode", "")) != "survival" or int(snap_p2.get("player_hunger", -1)) < 0:
+			printerr("[HEADLESS_VERIFY] FAIL: Phase 2 20-HP survival snapshot mismatch: max_hp=%s mode=%s hunger=%s" % [str(snap_p2.get("player_max_hp")), str(snap_p2.get("game_mode")), str(snap_p2.get("player_hunger"))])
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		if hud._heart_fills.size() != 10 or hud._hunger_fills.size() != 10 or hud._air_fills.size() != 10:
+			printerr("[HEADLESS_VERIFY] FAIL: HUD missing 10-heart/10-hunger/10-bubble vitals bars")
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var gm_c = JSON.parse_string(world_node2.execute_command("/gamemode creative"))
+		await process_frame
+		hud._update_status_pill()
+		var snap_gm_c = JSON.parse_string(world_node2.get_snapshot_json())
+		if typeof(gm_c) != TYPE_DICTIONARY or not bool(gm_c.get("ok", false)) or str(snap_gm_c.get("game_mode", "")) != "creative" or not hud._mode_badge_label.visible or hud._vitals_row.visible:
+			printerr("[HEADLESS_VERIFY] FAIL: /gamemode creative HUD/state mismatch: %s" % str(gm_c))
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
+		var gm_s = JSON.parse_string(world_node2.execute_command("/gamemode survival"))
+		await process_frame
+		hud._update_status_pill()
+		var snap_gm_s = JSON.parse_string(world_node2.get_snapshot_json())
+		if typeof(gm_s) != TYPE_DICTIONARY or not bool(gm_s.get("ok", false)) or str(snap_gm_s.get("game_mode", "")) != "survival" or hud._mode_badge_label.visible or not hud._vitals_row.visible:
+			printerr("[HEADLESS_VERIFY] FAIL: /gamemode survival HUD/state mismatch: %s" % str(gm_s))
+			root_node2.queue_free()
+			await process_frame
+			_cleanup_dir(save_dir)
+			quit(1)
+			return
 
 	# M2 reload_project_hot assertion
 	if world_node2.has_method("reload_project_hot"):

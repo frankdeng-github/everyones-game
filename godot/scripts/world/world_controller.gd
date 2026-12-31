@@ -293,6 +293,19 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 				_dropped_items[existing_did].queue_free()
 				_dropped_items.erase(existing_did)
 
+	if parsed.has("recent_combat_events") and typeof(parsed["recent_combat_events"]) == TYPE_ARRAY:
+		for cev in parsed["recent_combat_events"]:
+			if typeof(cev) != TYPE_DICTIONARY:
+				continue
+			if str(cev.get("kind", "")) == "player_crit_entity":
+				var tp = cev.get("target_pos", [])
+				if typeof(tp) == TYPE_ARRAY and tp.size() >= 3:
+					var cpos := Vector3(float(tp[0]), float(tp[1]), float(tp[2]))
+					if _break_fx != null and _break_fx.has_method("emit_crit_burst"):
+						_break_fx.emit_crit_burst(cpos)
+					if _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):
+						_audio_manager.play_sfx_3d("combat_hit", cpos, 1.5)
+
 	if int(parsed.get("recent_pickup_count", 0)) > 0:
 		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 			_audio_manager.play_sfx("ui_click", -2.0)

@@ -16,6 +16,28 @@ pub enum SimCommand {
         y: f32,
         z: f32,
     },
+    SyncPlayerMotion {
+        x: f32,
+        y: f32,
+        z: f32,
+        #[serde(default = "default_true")]
+        on_ground: bool,
+        #[serde(default)]
+        vel_y: f32,
+        #[serde(default)]
+        in_water: bool,
+        #[serde(default)]
+        is_sprinting: bool,
+        #[serde(default)]
+        is_flying: bool,
+    },
+    StartEating {
+        slot: usize,
+    },
+    StopEating,
+    ConsumeItem {
+        slot: usize,
+    },
     BreakBlock {
         x: i32,
         y: i32,
@@ -239,6 +261,22 @@ pub struct WorldSnapshot {
     pub player_max_hp: f32,
     #[serde(default)]
     pub player_dead: bool,
+    #[serde(default)]
+    pub player_hunger: u8,
+    #[serde(default)]
+    pub player_saturation: f32,
+    #[serde(default)]
+    pub player_air_ticks: i16,
+    #[serde(default)]
+    pub player_max_air_ticks: i16,
+    #[serde(default)]
+    pub game_mode: String,
+    #[serde(default)]
+    pub attack_charge: f32,
+    #[serde(default)]
+    pub eating_progress: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player_knockback: Option<[f32; 3]>,
     #[serde(default)]
     pub player_sprite: String,
     #[serde(default)]

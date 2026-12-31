@@ -254,7 +254,12 @@ fn world_meta_and_data_fixer_migrations() {
             position: [1.5, 22.0, -3.5],
             selected_hotbar: 2,
             inventory: vec![ItemStack::new(ResourceId::parse("planks").unwrap(), 16)],
-            hp: Some(85.0),
+            hp: Some(17.0),
+            hunger: 20,
+            saturation: 5.0,
+            exhaustion: 0.0,
+            air_ticks: 300,
+            game_mode: voxel_schema::GameMode::Survival,
         },
         companions: vec![CompanionSaveState {
             id: 1,
