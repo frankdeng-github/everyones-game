@@ -115,6 +115,20 @@ pub struct WorldMetaSave {
     pub keep_inventory: bool,
     #[serde(default = "default_day_time_ticks")]
     pub day_time_ticks: u64,
+    #[serde(default = "default_weather_kind")]
+    pub weather: String,
+    #[serde(default)]
+    pub weather_remaining_ticks: u64,
+    #[serde(default = "default_true_meta")]
+    pub do_weather_cycle: bool,
+}
+
+fn default_weather_kind() -> String {
+    "clear".to_string()
+}
+
+fn default_true_meta() -> bool {
+    true
 }
 
 impl WorldMetaSave {

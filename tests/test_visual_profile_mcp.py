@@ -60,6 +60,13 @@ def test_project_visual_profile_sandbox_patch_and_validation(tmp_path: Path) -> 
         )
         assert bad_range["ok"] is False
 
+        # Invalid weather enum rejected
+        bad_weather = mcp.dispatch_tool(
+            "project_upsert_visual_profile",
+            {"patch": {"weather": {"default_weather": "blizzard"}}},
+        )
+        assert bad_weather["ok"] is False
+
         # Valid patch merges and writes inside project sandbox only
         updated = mcp.dispatch_tool(
             "project_upsert_visual_profile",
@@ -68,6 +75,11 @@ def test_project_visual_profile_sandbox_patch_and_validation(tmp_path: Path) -> 
                     "quality_tier": "high",
                     "water": {"caustics_strength": 0.62},
                     "character_and_feel": {"hit_stop_ms": 55.0},
+                    "weather": {
+                        "default_weather": "rain",
+                        "cloud_coverage": 0.65,
+                        "wet_ground_gloss": 0.72,
+                    },
                 }
             },
         )
@@ -77,6 +89,8 @@ def test_project_visual_profile_sandbox_patch_and_validation(tmp_path: Path) -> 
         assert saved["quality_tier"] == "high"
         assert saved["water"]["caustics_strength"] == 0.62
         assert saved["post_process"]["tonemap_mode"] == "agx"
+        assert saved["weather"]["default_weather"] == "rain"
+        assert saved["weather"]["cloud_coverage"] == 0.65
     finally:
         mcp.configure_project(None, ROOT / "data")
 

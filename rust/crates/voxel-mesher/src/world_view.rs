@@ -541,6 +541,37 @@ impl ClientWorld {
         spots
     }
 
+    /// Read-only highest solid/liquid Y coordinate in currently loaded client chunks at `(wx, wz)`.
+    /// Returns `None` if no loaded non-air block exists in that column.
+    pub fn loaded_column_top_y(&self, wx: i32, wz: i32) -> Option<i32> {
+        let cx = wx.div_euclid(CHUNK_SIZE_I32);
+        let cz = wz.div_euclid(CHUNK_SIZE_I32);
+        let lx = wx.rem_euclid(CHUNK_SIZE_I32) as usize;
+        let lz = wz.rem_euclid(CHUNK_SIZE_I32) as usize;
+        let air_id = self.registry.block_id("air").unwrap_or(0);
+        let mut best_y: Option<i32> = None;
+        for (dpos, chunk) in &self.chunks {
+            if dpos.dim != self.active_dimension || dpos.pos.x != cx || dpos.pos.z != cz {
+                continue;
+            }
+            let base_y = dpos.pos.y * CHUNK_SIZE_I32;
+            if let Some(cur_best) = best_y {
+                if base_y + CHUNK_SIZE_I32 - 1 <= cur_best {
+                    continue;
+                }
+            }
+            for ly in (0..16usize).rev() {
+                let id = chunk.get(lx, ly, lz);
+                if id != air_id {
+                    let wy = base_y + ly as i32;
+                    best_y = Some(best_y.map_or(wy, |b| b.max(wy)));
+                    break;
+                }
+            }
+        }
+        best_y
+    }
+
     pub fn water_flow_at(&self, pos: [f32; 3]) -> [f32; 3] {
         let Some(water_id) = self.registry.block_id("water") else {
             return [0.0, 0.0, 0.0];

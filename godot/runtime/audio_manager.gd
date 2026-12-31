@@ -30,9 +30,13 @@ var _entity_bindings: Dictionary = {} # entity_key -> Dictionary
 var _players_2d: Array[AudioStreamPlayer] = []
 var _players_3d: Array[AudioStreamPlayer3D] = []
 var _ambient_player: AudioStreamPlayer
+var _rain_player: AudioStreamPlayer
+var _thunder_player: AudioStreamPlayer
 var _bgm_players: Array[AudioStreamPlayer] = []
 var _next_2d_idx: int = 0
 var _next_3d_idx: int = 0
+var _rain_strength_audio: float = 0.0
+var _rain_sheltered: bool = false
 
 func _ready() -> void:
 	_setup_pools()
@@ -66,6 +70,14 @@ func _setup_pools() -> void:
 	_ambient_player = AudioStreamPlayer.new()
 	_ambient_player.name = "AmbientPlayer"
 	add_child(_ambient_player)
+	_rain_player = AudioStreamPlayer.new()
+	_rain_player.name = "RainAmbientPlayer"
+	_rain_player.stream = _build_procedural_rain_stream()
+	add_child(_rain_player)
+	_thunder_player = AudioStreamPlayer.new()
+	_thunder_player.name = "ThunderSfxPlayer"
+	_thunder_player.stream = _build_procedural_thunder_stream()
+	add_child(_thunder_player)
 	for b in range(2):
 		var bp := AudioStreamPlayer.new()
 		bp.name = "BgmPlayer_%d" % b
@@ -380,6 +392,7 @@ func is_muted() -> bool:
 func set_muted(muted: bool) -> void:
 	_muted = muted
 	_refresh_ambient_playback()
+	_refresh_rain_playback()
 	_refresh_bgm_playback()
 	_persist_if_interactive()
 
@@ -389,6 +402,7 @@ func get_master_volume() -> float:
 func set_master_volume(vol: float) -> void:
 	_master_volume = clampf(vol, 0.0, 1.0)
 	_refresh_ambient_playback()
+	_refresh_rain_playback()
 	_refresh_bgm_playback()
 	_persist_if_interactive()
 
@@ -405,6 +419,7 @@ func get_ambient_volume() -> float:
 func set_ambient_volume(vol: float) -> void:
 	_ambient_volume = clampf(vol, 0.0, 1.0)
 	_refresh_ambient_playback()
+	_refresh_rain_playback()
 	_persist_if_interactive()
 
 func get_bgm_volume() -> float:
@@ -609,3 +624,91 @@ func update_world_music_state(daylight: float, in_combat: bool) -> void:
 		desired = "bgm_day_grove"
 	if not desired.is_empty() and desired != _current_bgm_cue:
 		play_bgm(desired, -10.0, 1.8)
+
+
+func set_weather_audio(rain_strength: float, sheltered: bool) -> void:
+	_rain_strength_audio = clampf(rain_strength, 0.0, 1.0)
+	_rain_sheltered = sheltered
+	_refresh_rain_playback()
+
+
+func _refresh_rain_playback() -> void:
+	if _rain_player == null or DisplayServer.get_name() == "headless":
+		return
+	var gain := _master_volume * _ambient_volume * _rain_strength_audio
+	if _muted or gain <= 0.01:
+		if _rain_player.playing:
+			_rain_player.stop()
+		return
+	var shelter_db := -9.5 if _rain_sheltered else 0.0
+	_rain_player.volume_db = -10.0 + shelter_db + linear_to_db(gain)
+	_rain_player.pitch_scale = 0.78 if _rain_sheltered else 1.0
+	if not _rain_player.playing:
+		_rain_player.play()
+
+
+func play_thunder() -> void:
+	if _thunder_player == null or DisplayServer.get_name() == "headless":
+		return
+	var gain := _master_volume * _sfx_volume
+	if _muted or gain <= 0.005:
+		return
+	_thunder_player.volume_db = -6.0 + linear_to_db(gain)
+	_thunder_player.pitch_scale = randf_range(0.84, 1.08)
+	_thunder_player.play()
+
+
+static func _build_procedural_rain_stream() -> AudioStreamWAV:
+	var sr := 16000
+	var samples := sr * 2 # 2-second seamless filtered rain loop
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4099
+	var lp1 := 0.0
+	var lp2 := 0.0
+	for i in range(samples):
+		var white := rng.randf_range(-1.0, 1.0)
+		# Soft pink-ish rainfall spectrum (warm drizzle + gentle hiss)
+		lp1 = lp1 * 0.78 + white * 0.22
+		lp2 = lp2 * 0.94 + lp1 * 0.06
+		var sample := clampf((lp1 * 0.55 + lp2 * 0.85) * 0.65, -0.95, 0.95)
+		var s16 := int(round(sample * 32767.0))
+		data[i * 2] = s16 & 0xFF
+		data[i * 2 + 1] = (s16 >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sr
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = samples
+	wav.data = data
+	return wav
+
+
+static func _build_procedural_thunder_stream() -> AudioStreamWAV:
+	var sr := 16000
+	var samples := int(sr * 2.2)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8191
+	var lp := 0.0
+	for i in range(samples):
+		var t := float(i) / float(samples)
+		var env := pow(1.0 - t, 1.9) * minf(t * 28.0, 1.0)
+		var rumble := 0.72 + 0.28 * sin(t * 34.0)
+		var white := rng.randf_range(-1.0, 1.0)
+		lp = lp * 0.94 + white * 0.06
+		var crack := white * exp(-t * 18.0) * 0.35
+		var sample := clampf((lp * 2.2 * rumble + crack) * env, -0.95, 0.95)
+		var s16 := int(round(sample * 32767.0))
+		data[i * 2] = s16 & 0xFF
+		data[i * 2 + 1] = (s16 >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sr
+	wav.stereo = false
+	wav.data = data
+	return wav

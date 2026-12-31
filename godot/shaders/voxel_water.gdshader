@@ -18,6 +18,7 @@ uniform vec3 tint_shallow : source_color = vec3(0.298, 0.749, 0.659);
 uniform vec3 tint_deep : source_color = vec3(0.110, 0.369, 0.541);
 uniform vec3 sky_reflect_color : source_color = vec3(0.72, 0.86, 0.98);
 uniform float water_roughness : hint_range(0.02, 1.0) = 0.10;
+uniform float rain_strength : hint_range(0.0, 1.0) = 0.0;
 
 varying vec2 v_meta;
 varying vec3 v_world_pos;
@@ -148,6 +149,18 @@ void fragment() {
 		foam_mask = clamp(max(collar * 0.88, lap_band * 0.58), 0.0, 1.0);
 		vec3 foam_col = vec3(0.95, 0.98, 0.99) * max(light_rgb, vec3(0.34));
 		shaded_water = mix(shaded_water, foam_col, foam_mask * 0.82);
+	}
+
+	// Concentric raindrop impact rings across open water surfaces during rainfall.
+	if (rain_strength > 0.02 && v_is_top > 0.5) {
+		float sky_open = smoothstep(0.55, 0.90, COLOR.g);
+		vec2 wcell = floor(v_world_pos.xz * 1.45);
+		vec2 wuv = fract(v_world_pos.xz * 1.45) - 0.5;
+		float wseed = hash21(wcell + vec2(3.7, 9.1));
+		float wphase = fract(TIME * 1.55 + wseed * 6.283);
+		float wring = 1.0 - smoothstep(0.0, 0.055, abs(length(wuv) - wphase * 0.45));
+		float r_amt = wring * (1.0 - wphase) * rain_strength * sky_open;
+		shaded_water += vec3(0.68, 0.82, 0.92) * r_amt * 0.45 * max(daylight_factor, 0.25);
 	}
 
 	ALBEDO = shaded_water;

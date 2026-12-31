@@ -535,13 +535,14 @@ def _tool_project_export(args: dict[str, Any]) -> dict[str, Any]:
 
 
 _VISUAL_PROFILE_SCHEMA_KEYS: dict[str, set[str]] = {
-    "": {"schema_version", "preset_name", "quality_tier", "lighting", "post_process", "terrain_material", "water", "ecology", "character_and_feel"},
+    "": {"schema_version", "preset_name", "quality_tier", "lighting", "post_process", "terrain_material", "water", "ecology", "character_and_feel", "weather"},
     "lighting": {"sky_mode", "hdri_path", "sun_energy_day", "sun_energy_night", "shadow_softness", "ambient_sky_contribution", "day_tint", "dusk_tint", "night_tint"},
     "post_process": {"tonemap_mode", "exposure", "white_point", "contrast", "saturation", "brightness", "color_temperature", "bloom_enabled", "bloom_intensity", "bloom_threshold", "ssao_enabled", "ssao_radius", "ssao_intensity", "gi_mode", "volumetric_fog_enabled", "volumetric_fog_density", "distance_fog_density"},
     "terrain_material": {"pbr_enabled", "micro_normal_strength", "world_noise_strength", "foliage_wind_strength", "foliage_sss_strength", "material_overrides"},
     "water": {"wave_amplitude", "wave_speed", "caustics_strength", "foam_depth_fade", "fresnel_strength", "tint_shallow", "tint_deep", "roughness"},
     "ecology": {"foliage_instancing_enabled", "foliage_density", "foliage_draw_distance", "ambient_particles_enabled", "fireflies_night_only", "decals_enabled", "max_decals"},
     "character_and_feel": {"fresnel_rim_enabled", "fresnel_rim_strength", "fresnel_rim_color", "hit_stop_ms", "screen_shake_strength", "squash_stretch_strength", "secondary_motion_strength", "camera_damping", "dof_in_dialogue_enabled", "dof_blur_amount"},
+    "weather": {"enabled", "default_weather", "auto_cycle_enabled", "clear_duration_sec", "rain_duration_sec", "thunder_chance", "clouds_enabled", "cloud_height", "cloud_coverage", "cloud_speed", "stars_enabled", "star_density", "moon_phases_enabled", "rain_intensity", "wet_ground_enabled", "wet_ground_gloss", "lightning_enabled"},
 }
 
 _VISUAL_PROFILE_RANGES: dict[tuple[str, str], tuple[float, float]] = {
@@ -580,6 +581,15 @@ _VISUAL_PROFILE_RANGES: dict[tuple[str, str], tuple[float, float]] = {
     ("character_and_feel", "secondary_motion_strength"): (0.0, 2.0),
     ("character_and_feel", "camera_damping"): (2.0, 40.0),
     ("character_and_feel", "dof_blur_amount"): (0.0, 0.5),
+    ("weather", "clear_duration_sec"): (10.0, 86400.0),
+    ("weather", "rain_duration_sec"): (10.0, 86400.0),
+    ("weather", "thunder_chance"): (0.0, 1.0),
+    ("weather", "cloud_height"): (24.0, 256.0),
+    ("weather", "cloud_coverage"): (0.0, 1.0),
+    ("weather", "cloud_speed"): (0.0, 5.0),
+    ("weather", "star_density"): (0.0, 1.5),
+    ("weather", "rain_intensity"): (0.0, 2.0),
+    ("weather", "wet_ground_gloss"): (0.0, 1.0),
 }
 
 
@@ -635,6 +645,11 @@ def _validate_visual_profile_dict(profile: dict[str, Any]) -> list[str]:
         sm = lt.get("sky_mode")
         if sm is not None and sm not in ("procedural", "hdri_panorama"):
             errs.append(f"Invalid lighting.sky_mode: {sm!r}")
+    wt = profile.get("weather")
+    if isinstance(wt, dict):
+        dw = wt.get("default_weather")
+        if dw is not None and dw not in ("clear", "rain", "thunder"):
+            errs.append(f"Invalid weather.default_weather: {dw!r}")
     return errs
 
 

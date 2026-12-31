@@ -181,7 +181,11 @@ func _bind_visual_tuning() -> void:
 		return
 	var renderer := parent.get_node_or_null("RuntimeWorldRenderer")
 	var venv: Node = renderer.call("get_visual_env") if (renderer != null and renderer.has_method("get_visual_env")) else parent.get_node_or_null("VisualEnvironmentController")
-	if venv != null and _visual_tuning_panel.has_method("bind_controller"):
+	var audio_mgr := parent.get_node_or_null("AudioManager")
+	var world_bridge := get_node_or_null(world_bridge_path)
+	if _visual_tuning_panel.has_method("bind_runtime_services"):
+		_visual_tuning_panel.call("bind_runtime_services", venv, audio_mgr, world_bridge)
+	elif venv != null and _visual_tuning_panel.has_method("bind_controller"):
 		_visual_tuning_panel.bind_controller(venv)
 
 func toggle_visual_tuning() -> void:

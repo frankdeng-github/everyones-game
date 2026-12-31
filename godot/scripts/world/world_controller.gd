@@ -20,6 +20,8 @@ const VisualEnvScript = preload("res://runtime/visual_environment_controller.gd"
 const FoliageInstancerScript = preload("res://runtime/foliage_instancer.gd")
 const AtmosphereParticlesScript = preload("res://runtime/atmosphere_particles.gd")
 const SurfaceDecalPoolScript = preload("res://runtime/surface_decal_pool.gd")
+const VoxelCloudLayerScript = preload("res://runtime/voxel_cloud_layer.gd")
+const WeatherFxControllerScript = preload("res://runtime/weather_fx_controller.gd")
 const ModelLoaderScript = preload("res://scripts/entities/entity_model_loader.gd")
 
 var world_node: Node
@@ -30,6 +32,8 @@ var _visual_env: Node
 var _foliage_instancer: Node3D
 var _atmosphere_particles: Node3D
 var _decal_pool: Node3D
+var _cloud_layer: Node3D
+var _weather_fx: Node3D
 var _beacon_lights: Dictionary = {} # Vector3i -> OmniLight3D
 var _terrain_material: ShaderMaterial
 var _water_material: ShaderMaterial
@@ -79,6 +83,11 @@ func _setup_visual_env() -> void:
 
 func _on_visual_profile_applied(profile: Dictionary) -> void:
 	ModelLoaderScript.apply_visual_profile(profile)
+	var bypass := bool(_visual_env.call("is_bypass_polish")) if (_visual_env != null and _visual_env.has_method("is_bypass_polish")) else false
+	if _cloud_layer != null and _cloud_layer.has_method("set_bypass_polish"):
+		_cloud_layer.call("set_bypass_polish", bypass)
+	if _weather_fx != null and _weather_fx.has_method("set_bypass_polish"):
+		_weather_fx.call("set_bypass_polish", bypass)
 
 func _setup_ecology_layers() -> void:
 	var host := get_parent()
@@ -100,6 +109,16 @@ func _setup_ecology_layers() -> void:
 		_decal_pool.name = "SurfaceDecalPool"
 		add_child(_decal_pool)
 		_decal_pool.setup(_visual_env)
+	if _cloud_layer == null:
+		_cloud_layer = VoxelCloudLayerScript.new()
+		_cloud_layer.name = "VoxelCloudLayer"
+		add_child(_cloud_layer)
+		_cloud_layer.setup(anchor, _visual_env)
+	if _weather_fx == null:
+		_weather_fx = WeatherFxControllerScript.new()
+		_weather_fx.name = "WeatherFxController"
+		add_child(_weather_fx)
+		_weather_fx.setup(world_node, anchor, _visual_env, _audio_manager)
 
 func get_visual_env() -> Node:
 	return _visual_env
@@ -109,6 +128,12 @@ func get_decal_pool() -> Node3D:
 
 func get_foliage_instancer() -> Node3D:
 	return _foliage_instancer
+
+func get_cloud_layer() -> Node3D:
+	return _cloud_layer
+
+func get_weather_fx() -> Node3D:
+	return _weather_fx
 
 func _setup_material() -> void:
 	_terrain_material = ShaderMaterial.new()
@@ -403,6 +428,19 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 			int(parsed.get("day_time_ticks", _day_time_ticks)),
 			float(parsed.get("daylight_factor", _daylight_factor))
 		)
+	if parsed.has("weather") or parsed.has("rain_strength"):
+		var wname := str(parsed.get("weather", "clear"))
+		var rstr := float(parsed.get("rain_strength", 0.0))
+		var tstr := float(parsed.get("thunder_strength", 0.0))
+		var lflash := float(parsed.get("lightning_flash", 0.0))
+		var lpos: Variant = parsed.get("lightning_pos", null)
+		var mphase := int(parsed.get("moon_phase", 0))
+		if _visual_env != null and _visual_env.has_method("update_weather"):
+			_visual_env.call("update_weather", wname, rstr, tstr, lflash, mphase)
+		if _cloud_layer != null and _cloud_layer.has_method("update_state"):
+			_cloud_layer.call("update_state", _day_time_ticks, _daylight_factor, rstr, tstr, lflash)
+		if _weather_fx != null and _weather_fx.has_method("update_weather"):
+			_weather_fx.call("update_weather", rstr, tstr, lflash, lpos)
 	if _audio_manager != null and _audio_manager.has_method("update_world_music_state"):
 		var combat_arr: Array = parsed.get("recent_combat_events", []) if typeof(parsed.get("recent_combat_events", null)) == TYPE_ARRAY else []
 		var in_combat := false

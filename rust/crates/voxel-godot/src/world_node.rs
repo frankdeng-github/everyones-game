@@ -1396,6 +1396,15 @@ macro_rules! define_world_bridge_class {
             }
 
             #[func]
+            pub fn get_loaded_column_top_y(&self, wx: i32, wz: i32) -> i32 {
+                self.core
+                    .client
+                    .as_ref()
+                    .and_then(|cli| cli.loaded_column_top_y(wx, wz))
+                    .unwrap_or(-9999)
+            }
+
+            #[func]
             pub fn get_water_flow_at(&self, pos: Vector3) -> Vector3 {
                 if let Some(cli) = self.core.client.as_ref() {
                     let f = cli.water_flow_at([pos.x, pos.y, pos.z]);
