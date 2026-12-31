@@ -185,6 +185,24 @@
   ],
   "icons": [
     {
+      "name": "apple",
+      "path": "assets/icons/items/apple.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "starter"
+    },
+    {
+      "name": "bread",
+      "path": "assets/icons/items/bread.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "starter"
+    },
+    {
       "name": "stick",
       "path": "assets/icons/items/stick.png",
       "size": [

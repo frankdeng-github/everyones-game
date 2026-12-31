@@ -1,5 +1,5 @@
 use crate::DimensionId;
-use voxel_schema::GameDataRegistry;
+use voxel_schema::{GameDataRegistry, GameMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandResult {
@@ -69,6 +69,9 @@ pub enum ParsedCommand {
     GameRule {
         rule: String,
         value: Option<String>,
+    },
+    GameMode {
+        mode: GameMode,
     },
     Help,
 }
@@ -228,6 +231,18 @@ impl CommandDispatcher {
                 };
                 Ok(ParsedCommand::GameRule { rule, value })
             }
+            "gamemode" => {
+                if parts.len() != 2 {
+                    return Err("Usage: /gamemode <survival|creative>".to_string());
+                }
+                let Some(mode) = GameMode::parse_loose(parts[1]) else {
+                    return Err(format!(
+                        "Unknown gamemode '{}' (use survival or creative)",
+                        parts[1]
+                    ));
+                };
+                Ok(ParsedCommand::GameMode { mode })
+            }
             "summon" => {
                 if parts.len() != 2 && parts.len() != 5 {
                     return Err("Usage: /summon <entity_key> [x y z]".to_string());
@@ -260,6 +275,6 @@ impl CommandDispatcher {
     }
 
     pub fn help_text() -> &'static str {
-        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /summon <entity_key> [x y z], /heal, /kill_mobs, /gamerule <keepInventory> [true|false], /help"
+        "Commands: /tp <x> <y> <z>, /give <item> [count], /setblock <x> <y> <z> <block>, /save, /companion <follow|gather|idle>, /dim <id>, /place_structure <key> [x y z], /save_structure <key> <x1> <y1> <z1> <x2> <y2> <z2>, /preset, /summon <entity_key> [x y z], /heal, /kill_mobs, /gamerule <keepInventory> [true|false], /gamemode <survival|creative>, /help"
     }
 }

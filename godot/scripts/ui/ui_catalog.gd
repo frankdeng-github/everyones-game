@@ -30,6 +30,8 @@ const ITEM_NAMES: Dictionary = {
 	"stone_shovel": "石锹",
 	"wood_sword": "木剑",
 	"stone_sword": "石剑",
+	"apple": "红苹果",
+	"bread": "烤面包",
 	"slime_gel": "史莱姆凝胶",
 	"goblin_fang": "哥布林尖牙",
 	"air": "空气",
@@ -97,6 +99,10 @@ static func get_attack_damage(item_id: String) -> float:
 static func get_item_kind(item_id: String) -> String:
 	var meta := get_item_meta(item_id)
 	return str(meta.get("kind", ""))
+
+static func get_food_hunger(item_id: String) -> int:
+	var meta := get_item_meta(item_id)
+	return int(meta.get("food_hunger", 0))
 
 static func get_recipes() -> Array:
 	_ensure_recipes_loaded()

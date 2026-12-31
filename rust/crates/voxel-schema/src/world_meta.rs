@@ -7,8 +7,21 @@ use serde::{Deserialize, Serialize};
 use crate::components::ItemStack;
 use crate::resource_id::ResourceId;
 use crate::storage::StorageError;
+use crate::types::GameMode;
 
 pub const WORLD_META_FILE: &str = "world_meta.json";
+
+fn default_hunger() -> u8 {
+    20
+}
+
+fn default_saturation() -> f32 {
+    5.0
+}
+
+fn default_air_ticks() -> i16 {
+    300
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayerSaveState {
@@ -18,6 +31,16 @@ pub struct PlayerSaveState {
     pub inventory: Vec<ItemStack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hp: Option<f32>,
+    #[serde(default = "default_hunger")]
+    pub hunger: u8,
+    #[serde(default = "default_saturation")]
+    pub saturation: f32,
+    #[serde(default)]
+    pub exhaustion: f32,
+    #[serde(default = "default_air_ticks")]
+    pub air_ticks: i16,
+    #[serde(default)]
+    pub game_mode: GameMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

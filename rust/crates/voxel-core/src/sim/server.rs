@@ -28,6 +28,10 @@ use crate::gen_pool::{GenPool, GenTask};
 use crate::items::{DroppedItemManager, ITEM_PICKUP_DELAY_BREAK};
 use crate::mining::{damage_item_stack, item_stack_damage, MiningState, MiningTickOutcome};
 use crate::storage_io::{StorageIo, StorageResult};
+use crate::survival::{
+    SurvivalState, EXHAUSTION_ATTACK, EXHAUSTION_MINE_BLOCK, MAX_AIR_TICKS, MAX_HUNGER,
+    MAX_SATURATION,
+};
 use crate::tickets::{chunk_priority, ChunkTicketManager, TicketKind};
 
 const HOTBAR_SIZE: usize = 9;
@@ -79,12 +83,14 @@ pub struct IntegratedServer {
     pub entities: EntityManager,
     pub dropped_items: DroppedItemManager,
     pub mining: MiningState,
+    pub survival: SurvivalState,
     pub keep_inventory: bool,
     pub containers: ContainerManager,
     pub block_ticker: BlockEntityTicker,
     recent_combat_events: Vec<CombatEvent>,
     recent_break_events: Vec<BlockBreakEvent>,
     recent_pickup_count: u16,
+    pending_player_knockback: Option<[f32; 3]>,
     active_dialogue: Option<DialogueSnapshot>,
     tick_count: u64,
     last_tick_ms: f32,
@@ -197,22 +203,34 @@ impl IntegratedServer {
             .entity_by_id("player")
             .map(|d| d.max_hp)
             .filter(|&hp| hp > 0.0)
-            .unwrap_or(100.0);
+            .unwrap_or(20.0);
         let mut player_hp = player_max_hp;
         let mut entities = EntityManager::new(effective_seed);
         let mut dropped_items = DroppedItemManager::new(effective_seed);
+        let mut survival = SurvivalState::new(player_pos);
         let mut keep_inventory = false;
         let spawn_pos = player_pos;
 
         if let Some(meta) = loaded_meta {
             if let Some(hp) = meta.player.hp {
-                player_hp = hp.clamp(1.0, player_max_hp);
+                if hp > player_max_hp && hp <= 100.0 && player_max_hp <= 25.0 {
+                    // Legacy 100-HP save migration onto native 20-HP scale.
+                    player_hp = ((hp / 100.0) * player_max_hp).clamp(1.0, player_max_hp);
+                } else {
+                    player_hp = hp.clamp(1.0, player_max_hp);
+                }
             }
+            survival.hunger = meta.player.hunger.min(MAX_HUNGER);
+            survival.saturation = meta.player.saturation.clamp(0.0, survival.hunger as f32);
+            survival.exhaustion = meta.player.exhaustion.clamp(0.0, 40.0);
+            survival.air_ticks = meta.player.air_ticks.clamp(0, MAX_AIR_TICKS);
+            survival.set_game_mode(meta.player.game_mode);
             entities.load_from_save(&registry, &meta.entities);
             dropped_items.load_from_save(&meta.dropped_items);
             keep_inventory = meta.keep_inventory;
             active_dimension = DimensionId(meta.player.dimension.clone());
             player_pos = meta.player.position;
+            survival.reset_motion_anchor(player_pos);
             selected_hotbar = meta.player.selected_hotbar.min(HOTBAR_SIZE - 1);
             inventory = meta.player.inventory;
             camp_stockpile = meta.camp_stockpile;
@@ -252,6 +270,7 @@ impl IntegratedServer {
             add_item_stack(&mut inventory, "camp_beacon", 1);
             add_item_stack(&mut inventory, "planks", 16);
             add_item_stack(&mut inventory, "cobblestone", 16);
+            add_item_stack(&mut inventory, "apple", 4);
         }
 
         dimensions.entry(active_dimension.clone()).or_default();
@@ -290,10 +309,12 @@ impl IntegratedServer {
             entities,
             dropped_items,
             mining: MiningState::default(),
+            survival,
             keep_inventory,
             recent_combat_events: Vec::new(),
             recent_break_events: Vec::new(),
             recent_pickup_count: 0,
+            pending_player_knockback: None,
             active_dialogue: None,
             tick_count,
             last_tick_ms: 0.0,
@@ -444,6 +465,10 @@ impl IntegratedServer {
         self.snapshot_dirty = true;
     }
 
+    pub fn build_world_meta_for_test(&self) -> WorldMetaSave {
+        self.build_world_meta()
+    }
+
     pub fn insert_chunk_for_test(&mut self, pos: DimChunkPos, chunk: ChunkData) {
         let arc_chunk = Arc::new(chunk);
         self.pending_gen.remove(&pos);
@@ -530,6 +555,7 @@ impl IntegratedServer {
         self.recent_combat_events.clear();
         self.recent_break_events.clear();
         self.recent_pickup_count = 0;
+        self.pending_player_knockback = None;
 
         // 1. Drain inbound client packets
         let mut inbound = Vec::new();
@@ -692,42 +718,34 @@ impl IntegratedServer {
                 ground_y_at: &ground_y_at,
                 biome_at: &biome_at,
             };
-            let ent_res = self.entities.tick(
+            let mut ent_res = self.entities.tick(
                 clamped_dt,
                 self.tick_count,
                 dim,
                 self.player_pos,
+                self.survival.is_creative(),
                 registry,
                 self.active_preset.as_deref(),
                 &view,
             );
             if ent_res.player_damage > 0.0 {
-                self.player_hp -= ent_res.player_damage;
-                if self.player_hp <= 0.0 {
-                    let death_pos = self.player_pos;
-                    if !self.keep_inventory && !self.inventory.is_empty() {
-                        let dropped: Vec<ItemStack> = std::mem::take(&mut self.inventory);
-                        for stack in dropped {
-                            self.dropped_items.spawn_drop(
-                                self.active_dimension.clone(),
-                                [death_pos[0], death_pos[1] + 0.5, death_pos[2]],
-                                stack,
-                                ITEM_PICKUP_DELAY_BREAK,
-                            );
+                let dealt =
+                    self.survival
+                        .apply_damage(&mut self.player_hp, ent_res.player_damage, false);
+                if dealt > 0.0 {
+                    for ev in &mut ent_res.combat_events {
+                        if ev.kind == "entity_hit_player" {
+                            ev.damage = dealt;
                         }
                     }
-                    self.mining.stop();
-                    self.player_hp = self.player_max_hp;
-                    self.player_pos = self.spawn_pos;
-                    self.recent_combat_events.push(CombatEvent {
-                        kind: "player_respawned".to_string(),
-                        attacker_id: None,
-                        target_id: Some(0),
-                        damage: 0.0,
-                        target_pos: self.spawn_pos,
-                        message: "Player respawned at spawn".to_string(),
-                    });
+                    if ent_res.player_knockback.is_some() {
+                        self.pending_player_knockback = ent_res.player_knockback;
+                    }
                     self.snapshot_dirty = true;
+                } else {
+                    ent_res
+                        .combat_events
+                        .retain(|ev| ev.kind != "entity_hit_player");
                 }
             }
             if !ent_res.combat_events.is_empty() {
@@ -737,46 +755,57 @@ impl IntegratedServer {
             if ent_res.changed {
                 self.snapshot_dirty = true;
             }
+            self.check_player_death();
         }
 
         // 6b. Tick authoritative hold-to-mine progress
         {
-            let target_block = if self.mining.active {
+            if self.survival.is_creative() && self.mining.active {
+                let dim = self.mining.dimension.clone();
                 let [tx, ty, tz] = self.mining.target;
-                self.dimensions
-                    .get(&self.mining.dimension)
-                    .and_then(|dw| {
-                        let (cpos, lpos) = world_to_chunk_and_local(WorldVoxelPos::new(tx, ty, tz));
-                        dw.chunks
-                            .get(&cpos)
-                            .map(|c| c.get(lpos.x as usize, lpos.y as usize, lpos.z as usize))
-                    })
-                    .and_then(|bid| self.registry.block(bid))
-                    .cloned()
+                self.break_block_in_dim(dim, tx, ty, tz, false);
+                self.mining.stop();
+                self.snapshot_dirty = true;
             } else {
-                None
-            };
-            let held_item = self
-                .inventory
-                .get(self.selected_hotbar)
-                .and_then(|st| self.registry.item_by_id(st.item.as_str()))
-                .cloned();
-            match self.mining.tick(target_block.as_ref(), held_item.as_ref()) {
-                MiningTickOutcome::Idle => {}
-                MiningTickOutcome::Changed => {
-                    self.snapshot_dirty = true;
-                }
-                MiningTickOutcome::Completed {
-                    dimension,
-                    target: [tx, ty, tz],
-                    can_harvest,
-                    durability_cost,
-                } => {
-                    self.break_block_in_dim(dimension, tx, ty, tz, can_harvest);
-                    if durability_cost > 0 {
-                        self.damage_selected_tool(durability_cost);
+                let target_block = if self.mining.active {
+                    let [tx, ty, tz] = self.mining.target;
+                    self.dimensions
+                        .get(&self.mining.dimension)
+                        .and_then(|dw| {
+                            let (cpos, lpos) =
+                                world_to_chunk_and_local(WorldVoxelPos::new(tx, ty, tz));
+                            dw.chunks
+                                .get(&cpos)
+                                .map(|c| c.get(lpos.x as usize, lpos.y as usize, lpos.z as usize))
+                        })
+                        .and_then(|bid| self.registry.block(bid))
+                        .cloned()
+                } else {
+                    None
+                };
+                let held_item = self
+                    .inventory
+                    .get(self.selected_hotbar)
+                    .and_then(|st| self.registry.item_by_id(st.item.as_str()))
+                    .cloned();
+                match self.mining.tick(target_block.as_ref(), held_item.as_ref()) {
+                    MiningTickOutcome::Idle => {}
+                    MiningTickOutcome::Changed => {
+                        self.snapshot_dirty = true;
                     }
-                    self.snapshot_dirty = true;
+                    MiningTickOutcome::Completed {
+                        dimension,
+                        target: [tx, ty, tz],
+                        can_harvest,
+                        durability_cost,
+                    } => {
+                        self.break_block_in_dim(dimension, tx, ty, tz, can_harvest);
+                        self.survival.add_exhaustion(EXHAUSTION_MINE_BLOCK);
+                        if durability_cost > 0 {
+                            self.damage_selected_tool(durability_cost);
+                        }
+                        self.snapshot_dirty = true;
+                    }
                 }
             }
         }
@@ -827,6 +856,89 @@ impl IntegratedServer {
             if item_res.changed {
                 self.snapshot_dirty = true;
             }
+        }
+
+        // 6d. Tick survival vitals (drowning, suffocation, hunger regen/starve, eating, attack charge)
+        {
+            let eye_voxel = WorldVoxelPos::new(
+                self.player_pos[0].floor() as i32,
+                (self.player_pos[1] + 1.50).floor() as i32,
+                self.player_pos[2].floor() as i32,
+            );
+            let head_block_id = self.read_block_at(eye_voxel);
+            let head_def = self.registry.block(head_block_id);
+            let eyes_underwater = head_def.is_some_and(|b| {
+                !b.solid && b.transparent && b.id != 0 && b.key.ends_with("water")
+            });
+            let head_suffocating = head_def.is_some_and(|b| b.solid && !b.transparent);
+            let held_food = if self.survival.eating_active {
+                self.inventory
+                    .get(self.survival.eating_slot)
+                    .and_then(|st| self.registry.item_by_id(st.item.as_str()))
+                    .filter(|d| d.food_hunger > 0 || d.food_saturation > 0.0)
+                    .map(|d| (d.food_hunger, d.food_saturation))
+            } else {
+                None
+            };
+            let surv_res = self.survival.tick(
+                &mut self.player_hp,
+                self.player_max_hp,
+                eyes_underwater,
+                head_suffocating,
+                held_food,
+            );
+            if surv_res.drown_damage > 0.0 {
+                self.recent_combat_events.push(CombatEvent {
+                    kind: "drown_damage".to_string(),
+                    attacker_id: None,
+                    target_id: Some(0),
+                    damage: surv_res.drown_damage,
+                    target_pos: self.player_pos,
+                    message: format!("Drowned for {:.1} damage", surv_res.drown_damage),
+                });
+            }
+            if surv_res.suffocate_damage > 0.0 {
+                self.recent_combat_events.push(CombatEvent {
+                    kind: "suffocate_damage".to_string(),
+                    attacker_id: None,
+                    target_id: Some(0),
+                    damage: surv_res.suffocate_damage,
+                    target_pos: self.player_pos,
+                    message: format!("Suffocated for {:.1} damage", surv_res.suffocate_damage),
+                });
+            }
+            if surv_res.starve_damage > 0.0 {
+                self.recent_combat_events.push(CombatEvent {
+                    kind: "starve_damage".to_string(),
+                    attacker_id: None,
+                    target_id: Some(0),
+                    damage: surv_res.starve_damage,
+                    target_pos: self.player_pos,
+                    message: format!("Starved for {:.1} damage", surv_res.starve_damage),
+                });
+            }
+            if let Some(ate_slot) = surv_res.ate_slot {
+                if ate_slot < self.inventory.len() {
+                    let food_key = self.inventory[ate_slot].item.short_key().to_string();
+                    if self.inventory[ate_slot].count <= 1 {
+                        self.inventory.remove(ate_slot);
+                    } else {
+                        self.inventory[ate_slot].count -= 1;
+                    }
+                    self.recent_combat_events.push(CombatEvent {
+                        kind: "food_eaten".to_string(),
+                        attacker_id: None,
+                        target_id: Some(0),
+                        damage: 0.0,
+                        target_pos: self.player_pos,
+                        message: format!("Ate {food_key}"),
+                    });
+                }
+            }
+            if surv_res.changed {
+                self.snapshot_dirty = true;
+            }
+            self.check_player_death();
         }
 
         // 7. Clear active_dialogue if player moved > 8 blocks away or entity is gone
@@ -932,6 +1044,13 @@ impl IntegratedServer {
         let player_def = self.registry.entity_by_id("player");
         let companion_def = self.registry.entity_by_id("pixel_companion");
 
+        let held_attack_speed = self
+            .inventory
+            .get(self.selected_hotbar)
+            .and_then(|st| self.registry.item_by_id(st.item.as_str()))
+            .map(|d| d.attack_speed)
+            .unwrap_or(4.0);
+
         WorldSnapshot {
             dimension: self.active_dimension.as_str().to_string(),
             active_map: self
@@ -943,6 +1062,14 @@ impl IntegratedServer {
             player_hp: self.player_hp,
             player_max_hp: self.player_max_hp,
             player_dead: self.player_hp <= 0.0,
+            player_hunger: self.survival.hunger,
+            player_saturation: self.survival.saturation,
+            player_air_ticks: self.survival.air_ticks,
+            player_max_air_ticks: MAX_AIR_TICKS,
+            game_mode: self.survival.game_mode.as_str().to_string(),
+            attack_charge: self.survival.attack_charge(held_attack_speed),
+            eating_progress: self.survival.eating_progress(),
+            player_knockback: self.pending_player_knockback,
             player_sprite: player_def
                 .map(|d| d.resolved_sprite().to_string())
                 .unwrap_or_else(|| "hero".to_string()),
@@ -1061,11 +1188,44 @@ impl IntegratedServer {
         }
     }
 
+    fn check_player_death(&mut self) {
+        if self.player_hp > 0.0 || self.survival.is_creative() {
+            return;
+        }
+        let death_pos = self.player_pos;
+        if !self.keep_inventory && !self.inventory.is_empty() {
+            let dropped: Vec<ItemStack> = std::mem::take(&mut self.inventory);
+            for stack in dropped {
+                self.dropped_items.spawn_drop(
+                    self.active_dimension.clone(),
+                    [death_pos[0], death_pos[1] + 0.5, death_pos[2]],
+                    stack,
+                    ITEM_PICKUP_DELAY_BREAK,
+                );
+            }
+        }
+        self.mining.stop();
+        self.player_hp = self.player_max_hp;
+        self.set_player_pos_internal(self.spawn_pos);
+        self.survival.reset_on_respawn(self.spawn_pos);
+        self.pending_player_knockback = None;
+        self.recent_combat_events.push(CombatEvent {
+            kind: "player_respawned".to_string(),
+            attacker_id: None,
+            target_id: Some(0),
+            damage: 0.0,
+            target_pos: self.spawn_pos,
+            message: "Player respawned at spawn".to_string(),
+        });
+        self.snapshot_dirty = true;
+    }
+
     fn break_block_in_dim(&mut self, dim: DimensionId, x: i32, y: i32, z: i32, spawn_drop: bool) {
         let dw = self.dimensions.entry(dim.clone()).or_default();
         if let Some((block_key, drop_item, delta)) = break_voxel(&self.registry, &dim, dw, x, y, z)
         {
             self.transport.send(delta);
+            let is_oak_leaves = block_key == "oak_leaves" || block_key.ends_with(":oak_leaves");
             self.recent_break_events
                 .push(BlockBreakEvent { x, y, z, block_key });
             if spawn_drop {
@@ -1077,6 +1237,21 @@ impl IntegratedServer {
                             ItemStack::new(rid, 1),
                             ITEM_PICKUP_DELAY_BREAK,
                         );
+                    }
+                } else if is_oak_leaves {
+                    let h = (x as u64).wrapping_mul(73_856_093)
+                        ^ (y as u64).wrapping_mul(19_349_663)
+                        ^ (z as u64).wrapping_mul(83_492_791)
+                        ^ self.tick_count;
+                    if h.is_multiple_of(20) {
+                        if let Ok(rid) = ResourceId::parse("apple") {
+                            self.dropped_items.spawn_drop(
+                                dim.clone(),
+                                [x as f32 + 0.5, y as f32 + 0.35, z as f32 + 0.5],
+                                ItemStack::new(rid, 1),
+                                ITEM_PICKUP_DELAY_BREAK,
+                            );
+                        }
                     }
                 }
             }
@@ -1091,7 +1266,8 @@ impl IntegratedServer {
 
     fn cmd_break_block(&mut self, x: i32, y: i32, z: i32) {
         let dim = self.active_dimension.clone();
-        self.break_block_in_dim(dim, x, y, z, true);
+        let spawn_drop = !self.survival.is_creative();
+        self.break_block_in_dim(dim, x, y, z, spawn_drop);
     }
 
     fn cmd_drop_item(&mut self, slot: usize, whole_stack: bool, dir: Option<[f32; 3]>) {
@@ -1195,7 +1371,9 @@ impl IntegratedServer {
                 }
             }
         }
-        if !consume_item_stack(&mut self.inventory, &item_def.key, 1) {
+        if !self.survival.is_creative()
+            && !consume_item_stack(&mut self.inventory, &item_def.key, 1)
+        {
             self.transport.send(ServerPacket::Error {
                 message: format!("Insufficient {item_key}"),
             });
@@ -1262,20 +1440,44 @@ impl IntegratedServer {
             .entity_by_id("player")
             .map(|d| d.attack_damage)
             .filter(|&d| d > 0.0)
-            .unwrap_or(6.0);
-        let weapon_dmg = self
+            .unwrap_or(1.0);
+        let held_def = self
             .inventory
             .get(self.selected_hotbar)
             .and_then(|stack| self.registry.item_by_id(stack.item.as_str()))
-            .map(|item| item.attack_damage)
-            .unwrap_or(0.0);
-        let total_dmg = base_dmg + weapon_dmg;
+            .cloned();
+        let weapon_dmg = held_def.as_ref().map(|i| i.attack_damage).unwrap_or(0.0);
+        let attack_speed = held_def.as_ref().map(|i| i.attack_speed).unwrap_or(4.0);
+        let raw_dmg = if weapon_dmg > 0.0 {
+            weapon_dmg
+        } else {
+            base_dmg
+        };
+        let charge = self.survival.attack_charge(attack_speed);
+        let dmg_mult = self.survival.attack_damage_multiplier(attack_speed);
+        let is_crit = !self.survival.on_ground
+            && self.survival.vel_y < -0.1
+            && !self.survival.in_water
+            && !self.survival.is_sprinting
+            && !self.survival.is_flying
+            && charge > 0.9;
+        let total_dmg = raw_dmg * dmg_mult * if is_crit { 1.5 } else { 1.0 };
+        let kb = if self.survival.is_sprinting {
+            10.0
+        } else {
+            7.0
+        };
+        self.survival.reset_attack_charge();
+        self.snapshot_dirty = true;
+
         if let Some(hit) = self.entities.handle_player_attack(
             self.active_dimension.clone(),
             origin,
             dir,
             max_dist,
             total_dmg,
+            is_crit,
+            kb,
             &self.registry,
             self.active_preset.as_deref(),
         ) {
@@ -1298,9 +1500,95 @@ impl IntegratedServer {
                     );
                 }
             }
-            self.damage_selected_tool(1);
+            self.survival.add_exhaustion(EXHAUSTION_ATTACK);
+            if !self.survival.is_creative() {
+                self.damage_selected_tool(1);
+            }
             self.recent_combat_events.extend(hit.events);
             self.snapshot_dirty = true;
+        }
+    }
+
+    fn cmd_start_eating(&mut self, slot: usize) {
+        let Some(stack) = self.inventory.get(slot) else {
+            return;
+        };
+        let Some(def) = self.registry.item_by_id(stack.item.as_str()) else {
+            return;
+        };
+        if def.food_hunger == 0 && def.food_saturation <= 0.0 {
+            return;
+        }
+        if !self.survival.is_creative() && self.survival.hunger >= MAX_HUNGER {
+            return;
+        }
+        if self.survival.start_eating(slot) {
+            self.snapshot_dirty = true;
+        }
+    }
+
+    fn cmd_consume_item(&mut self, slot: usize) {
+        let Some(stack) = self.inventory.get(slot) else {
+            return;
+        };
+        let Some(def) = self.registry.item_by_id(stack.item.as_str()).cloned() else {
+            return;
+        };
+        if !self
+            .survival
+            .consume_food(def.food_hunger, def.food_saturation)
+        {
+            return;
+        }
+        if !self.survival.is_creative() {
+            if self.inventory[slot].count <= 1 {
+                self.inventory.remove(slot);
+            } else {
+                self.inventory[slot].count -= 1;
+            }
+        }
+        self.survival.stop_eating();
+        self.recent_combat_events.push(CombatEvent {
+            kind: "food_eaten".to_string(),
+            attacker_id: None,
+            target_id: Some(0),
+            damage: 0.0,
+            target_pos: self.player_pos,
+            message: format!("Ate {}", def.key),
+        });
+        self.snapshot_dirty = true;
+    }
+
+    fn handle_motion_update(
+        &mut self,
+        pos: [f32; 3],
+        on_ground: bool,
+        vel_y: f32,
+        in_water: bool,
+        is_sprinting: bool,
+        is_flying: bool,
+    ) {
+        self.set_player_pos_internal(pos);
+        let fall_dmg = self.survival.update_motion(
+            pos,
+            on_ground,
+            vel_y,
+            in_water,
+            is_sprinting,
+            is_flying,
+            &mut self.player_hp,
+        );
+        if fall_dmg > 0.0 {
+            self.recent_combat_events.push(CombatEvent {
+                kind: "fall_damage".to_string(),
+                attacker_id: None,
+                target_id: Some(0),
+                damage: fall_dmg,
+                target_pos: pos,
+                message: format!("Fell for {:.1} damage", fall_dmg),
+            });
+            self.snapshot_dirty = true;
+            self.check_player_death();
         }
     }
 
@@ -1332,6 +1620,7 @@ impl IntegratedServer {
                 .or_default();
         }
         self.set_player_pos_internal(self.spawn_pos);
+        self.survival.reset_on_respawn(self.spawn_pos);
         self.snapshot_dirty = true;
     }
 
@@ -1339,21 +1628,75 @@ impl IntegratedServer {
         match cmd {
             SimCommand::MovePlayer { dx, dy, dz } => {
                 if dx.is_finite() && dy.is_finite() && dz.is_finite() {
-                    self.set_player_pos_internal([
+                    let next = [
                         self.player_pos[0] + dx,
                         self.player_pos[1] + dy,
                         self.player_pos[2] + dz,
-                    ]);
+                    ];
+                    self.set_player_pos_internal(next);
+                    self.survival.reset_motion_anchor(next);
                 }
             }
             SimCommand::SetPlayerPos { x, y, z } => {
                 if x.is_finite() && y.is_finite() && z.is_finite() {
-                    self.set_player_pos_internal([x, y, z]);
+                    let below = WorldVoxelPos::new(
+                        x.floor() as i32,
+                        (y - 0.12).floor() as i32,
+                        z.floor() as i32,
+                    );
+                    let feet = WorldVoxelPos::new(
+                        x.floor() as i32,
+                        (y + 0.12).floor() as i32,
+                        z.floor() as i32,
+                    );
+                    let on_ground = self
+                        .registry
+                        .block(self.read_block_at(below))
+                        .is_some_and(|b| b.solid);
+                    let in_water = self
+                        .registry
+                        .block(self.read_block_at(feet))
+                        .is_some_and(|b| !b.solid && b.transparent && b.id != 0);
+                    let prev_y = self.player_pos[1];
+                    let est_vy = (y - prev_y) * 20.0;
+                    self.handle_motion_update([x, y, z], on_ground, est_vy, in_water, false, false);
                 }
             }
+            SimCommand::SyncPlayerMotion {
+                x,
+                y,
+                z,
+                on_ground,
+                vel_y,
+                in_water,
+                is_sprinting,
+                is_flying,
+            } => {
+                if x.is_finite() && y.is_finite() && z.is_finite() && vel_y.is_finite() {
+                    self.handle_motion_update(
+                        [x, y, z],
+                        on_ground,
+                        vel_y,
+                        in_water,
+                        is_sprinting,
+                        is_flying,
+                    );
+                }
+            }
+            SimCommand::StartEating { slot } => self.cmd_start_eating(slot),
+            SimCommand::StopEating => {
+                if self.survival.stop_eating() {
+                    self.snapshot_dirty = true;
+                }
+            }
+            SimCommand::ConsumeItem { slot } => self.cmd_consume_item(slot),
             SimCommand::SelectHotbar { slot } => {
                 if slot < HOTBAR_SIZE {
-                    self.selected_hotbar = slot;
+                    if self.selected_hotbar != slot {
+                        self.selected_hotbar = slot;
+                        self.survival.reset_attack_charge();
+                        self.survival.stop_eating();
+                    }
                     self.mining.on_slot_changed(slot);
                     self.snapshot_dirty = true;
                 }
@@ -1487,6 +1830,7 @@ impl IntegratedServer {
             ParsedCommand::Help => CommandResult::ok(CommandDispatcher::help_text()),
             ParsedCommand::Tp { x, y, z } => {
                 self.set_player_pos_internal([x, y, z]);
+                self.survival.reset_motion_anchor([x, y, z]);
                 CommandResult::ok(format!("Teleported to ({x:.1}, {y:.1}, {z:.1})"))
             }
             ParsedCommand::Give { item, count } => {
@@ -1578,6 +1922,9 @@ impl IntegratedServer {
             }
             ParsedCommand::Heal => {
                 self.player_hp = self.player_max_hp;
+                self.survival.hunger = MAX_HUNGER;
+                self.survival.saturation = MAX_SATURATION;
+                self.survival.air_ticks = MAX_AIR_TICKS;
                 self.snapshot_dirty = true;
                 CommandResult::ok(format!("Healed player to {:.1} HP", self.player_hp))
             }
@@ -1585,6 +1932,12 @@ impl IntegratedServer {
                 let count = self.entities.kill_non_npc_mobs(&self.registry);
                 self.snapshot_dirty = true;
                 CommandResult::ok(format!("Killed {count} mobs"))
+            }
+            ParsedCommand::GameMode { mode } => {
+                self.survival.set_game_mode(mode);
+                self.mining.stop();
+                self.snapshot_dirty = true;
+                CommandResult::ok(format!("Game mode set to {}", mode.as_str()))
             }
             ParsedCommand::GameRule { rule, value } => {
                 if rule.eq_ignore_ascii_case("keepinventory") {
@@ -1817,6 +2170,11 @@ impl IntegratedServer {
                 selected_hotbar: self.selected_hotbar,
                 inventory: self.inventory.clone(),
                 hp: Some(self.player_hp),
+                hunger: self.survival.hunger,
+                saturation: self.survival.saturation,
+                exhaustion: self.survival.exhaustion,
+                air_ticks: self.survival.air_ticks,
+                game_mode: self.survival.game_mode,
             },
             companions,
             entities: self.entities.to_save_states(),

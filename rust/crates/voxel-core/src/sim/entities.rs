@@ -14,6 +14,7 @@ const NATURAL_SPAWN_INTERVAL_TICKS: u64 = 40;
 const MAX_ALIVE_ENTITIES: usize = 24;
 const DESPAWN_DISTANCE: f32 = 64.0;
 const DEFAULT_AGGRO_RANGE: f32 = 12.0;
+const ENTITY_HURT_INVULN_TICKS: u8 = 10;
 
 #[derive(Debug, Clone)]
 pub struct SplitMix64 {
@@ -93,6 +94,8 @@ pub struct EntityInstance {
     pub max_hp: f32,
     pub ai_state: EntityAiState,
     pub hurt_flash_ticks: u8,
+    pub hurt_invuln_ticks: u8,
+    pub last_hurt_damage: f32,
     pub attack_cooldown: f32,
     pub flee_timer: f32,
     pub aggro_target_player: bool,
@@ -112,6 +115,7 @@ pub struct WorldPhysicsView<'a> {
 
 pub struct EntityTickResult {
     pub player_damage: f32,
+    pub player_knockback: Option<[f32; 3]>,
     pub combat_events: Vec<CombatEvent>,
     pub changed: bool,
 }
@@ -176,6 +180,8 @@ impl EntityManager {
             max_hp: hp,
             ai_state,
             hurt_flash_ticks: 0,
+            hurt_invuln_ticks: 0,
+            last_hurt_damage: 0.0,
             attack_cooldown: 0.0,
             flee_timer: 0.0,
             aggro_target_player: false,
@@ -210,10 +216,12 @@ impl EntityManager {
                 pos: s.position,
                 vel: [0.0, 0.0, 0.0],
                 yaw: 0.0,
-                hp: s.hp.max(0.1),
+                hp: s.hp.clamp(0.1, def.max_hp.max(1.0)),
                 max_hp: def.max_hp.max(1.0),
                 ai_state: EntityAiState::Idle,
                 hurt_flash_ticks: 0,
+                hurt_invuln_ticks: 0,
+                last_hurt_damage: 0.0,
                 attack_cooldown: 0.0,
                 flee_timer: 0.0,
                 aggro_target_player: false,
@@ -304,12 +312,14 @@ impl EntityManager {
         tick_count: u64,
         dimension: DimensionId,
         player_pos: [f32; 3],
+        player_creative: bool,
         registry: &GameDataRegistry,
         preset: Option<&WorldPresetDef>,
         world: &WorldPhysicsView<'_>,
     ) -> EntityTickResult {
         let mut result = EntityTickResult {
             player_damage: 0.0,
+            player_knockback: None,
             combat_events: Vec::new(),
             changed: false,
         };
@@ -374,6 +384,12 @@ impl EntityManager {
             if self.entities[i].hurt_flash_ticks > 0 {
                 self.entities[i].hurt_flash_ticks -= 1;
             }
+            if self.entities[i].hurt_invuln_ticks > 0 {
+                self.entities[i].hurt_invuln_ticks -= 1;
+                if self.entities[i].hurt_invuln_ticks == 0 {
+                    self.entities[i].last_hurt_damage = 0.0;
+                }
+            }
             if self.entities[i].attack_cooldown > 0.0 {
                 self.entities[i].attack_cooldown = (self.entities[i].attack_cooldown - dt).max(0.0);
             }
@@ -412,7 +428,7 @@ impl EntityManager {
                     }
                 }
                 EntityAiProfile::GuardRetaliate => {
-                    if self.entities[i].aggro_target_player {
+                    if self.entities[i].aggro_target_player && !player_creative {
                         if dist_p > 24.0 {
                             self.entities[i].aggro_target_player = false;
                             self.entities[i].ai_state = EntityAiState::Patrol;
@@ -438,11 +454,11 @@ impl EntityManager {
                     } else {
                         DEFAULT_AGGRO_RANGE
                     };
-                    if dist_p <= def.attack_range {
+                    if !player_creative && dist_p <= def.attack_range {
                         self.entities[i].ai_state = EntityAiState::Attack;
                         speed = 0.0;
                         self.try_melee_player(i, def, player_pos, &mut result);
-                    } else if dist_p <= aggro_r {
+                    } else if !player_creative && dist_p <= aggro_r {
                         self.entities[i].ai_state = EntityAiState::Chase;
                         if dist_p > 0.01 {
                             move_dir = [dx_p / dist_p, dz_p / dist_p];
@@ -560,6 +576,15 @@ impl EntityManager {
         self.entities[idx].attack_cooldown = def.attack_cooldown.max(0.2);
         if dmg > 0.0 {
             result.player_damage += dmg;
+            let dx = player_pos[0] - self.entities[idx].pos[0];
+            let dz = player_pos[2] - self.entities[idx].pos[2];
+            let len = (dx * dx + dz * dz).sqrt();
+            let (kx, kz) = if len > 0.01 {
+                (dx / len * 6.5, dz / len * 6.5)
+            } else {
+                (0.0, 6.5)
+            };
+            result.player_knockback = Some([kx, 4.2, kz]);
             result.combat_events.push(CombatEvent {
                 kind: "entity_hit_player".to_string(),
                 attacker_id: Some(self.entities[idx].id),
@@ -796,6 +821,8 @@ impl EntityManager {
         dir: [f32; 3],
         max_dist: f32,
         damage: f32,
+        is_crit: bool,
+        knockback_strength: f32,
         registry: &GameDataRegistry,
         preset: Option<&WorldPresetDef>,
     ) -> Option<HitEntityResult> {
@@ -837,11 +864,26 @@ impl EntityManager {
         }
 
         let idx = best_idx?;
-        self.entities[idx].hp -= damage;
+        let applied_damage = if self.entities[idx].hurt_invuln_ticks > 0 {
+            if damage > self.entities[idx].last_hurt_damage {
+                let delta = damage - self.entities[idx].last_hurt_damage;
+                self.entities[idx].last_hurt_damage = damage;
+                delta
+            } else {
+                return None;
+            }
+        } else {
+            self.entities[idx].hurt_invuln_ticks = ENTITY_HURT_INVULN_TICKS;
+            self.entities[idx].last_hurt_damage = damage;
+            damage
+        };
+
+        self.entities[idx].hp -= applied_damage;
         self.entities[idx].hurt_flash_ticks = 6;
-        self.entities[idx].vel[0] += ndir[0] * 6.0;
-        self.entities[idx].vel[2] += ndir[2] * 6.0;
-        self.entities[idx].vel[1] = self.entities[idx].vel[1].max(3.5);
+        let kb = knockback_strength.clamp(2.0, 14.0);
+        self.entities[idx].vel[0] += ndir[0] * kb;
+        self.entities[idx].vel[2] += ndir[2] * kb;
+        self.entities[idx].vel[1] = self.entities[idx].vel[1].max(4.2);
 
         let entity_id = self.entities[idx].id;
         let entity_key = self.entities[idx].entity_key.clone();
@@ -859,14 +901,28 @@ impl EntityManager {
             }
         }
 
-        let mut events = vec![CombatEvent {
+        let mut events = Vec::new();
+        if is_crit {
+            events.push(CombatEvent {
+                kind: "player_crit_entity".to_string(),
+                attacker_id: Some(0),
+                target_id: Some(entity_id),
+                damage: applied_damage,
+                target_pos,
+                message: format!(
+                    "Critical hit {} for {:.1} damage",
+                    entity_key, applied_damage
+                ),
+            });
+        }
+        events.push(CombatEvent {
             kind: "player_hit_entity".to_string(),
             attacker_id: Some(0),
             target_id: Some(entity_id),
-            damage,
+            damage: applied_damage,
             target_pos,
-            message: format!("Hit {} for {:.1} damage", entity_key, damage),
-        }];
+            message: format!("Hit {} for {:.1} damage", entity_key, applied_damage),
+        });
 
         let mut drops = Vec::new();
         let killed = self.entities[idx].hp <= 0.0;

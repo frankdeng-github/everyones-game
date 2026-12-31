@@ -416,7 +416,11 @@ fn stone_sword_bonus_and_stone_golem_guaranteed_drop() {
 
     let mut killed = false;
     let mut saw_loot_event = false;
-    for _ in 0..15 {
+    // Allow initial weapon equip recharge (1.6 attacks/s -> 13 ticks).
+    for _ in 0..13 {
+        srv.tick(0.05);
+    }
+    for _ in 0..12 {
         let s_before = srv.snapshot();
         let golem_pos = s_before
             .entities
@@ -442,6 +446,10 @@ fn stone_sword_bonus_and_stone_golem_guaranteed_drop() {
         }
         if killed {
             break;
+        }
+        // Wait for 1.6/s sword cooldown & 10-tick entity hurt i-frames.
+        for _ in 0..13 {
+            srv.tick(0.05);
         }
     }
     assert!(killed, "stone_golem should be killed");
@@ -578,11 +586,14 @@ fn npc_dialogue_opens_and_clears_on_distance() {
 fn save_and_reload_preserves_player_hp_and_entities() {
     let dir = temp_dir("hp_entities_save");
     let reg = load_registry();
+    let saved_air;
     {
         let (client_tx, server_tx) = LocalTransport::pair();
         let mut srv =
             IntegratedServer::new_with_storage(42, reg.clone(), dir.clone(), Box::new(server_tx));
-        srv.player_hp = 55.0;
+        srv.player_hp = 13.5;
+        srv.survival.hunger = 14;
+        srv.survival.air_ticks = 180;
         let px = srv.player_pos[0];
         let py = srv.player_pos[1];
         let pz = srv.player_pos[2];
@@ -593,19 +604,22 @@ fn save_and_reload_preserves_player_hp_and_entities() {
             z: pz,
         }));
         srv.tick(0.05);
-        client_tx.send(ClientPacket::Command(SimCommand::RunCommand {
-            line: "/save".to_string(),
-        }));
-        srv.tick(0.05);
+        saved_air = srv.snapshot().player_air_ticks;
+        assert!(srv.execute_command_direct("/save").ok);
     }
 
     let (_client_tx2, server_tx2) = LocalTransport::pair();
     let srv2 = IntegratedServer::new_with_storage(42, reg, dir.clone(), Box::new(server_tx2));
     let snap = srv2.snapshot();
     assert!(
-        (snap.player_hp - 55.0).abs() < 0.01,
-        "player_hp should be restored"
+        (snap.player_hp - 13.5).abs() < 0.01,
+        "player_hp should be restored on 20 HP scale, got {}",
+        snap.player_hp
     );
+    assert_eq!(snap.player_max_hp, 20.0);
+    assert_eq!(snap.player_hunger, 14);
+    assert_eq!(snap.player_air_ticks, saved_air);
+    assert!(saved_air < 300);
     assert!(
         snap.entities.iter().any(|e| e.entity_key == "meadow_slime"),
         "saved entities should be restored"
@@ -1077,4 +1091,393 @@ fn dropped_item_toss_merge_replace_and_death_drop_gamerule() {
         }
     }
     assert!(died, "player should die and drop inventory");
+}
+
+#[test]
+fn fall_damage_drowning_suffocation_and_legacy_hp_migration() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, Arc::clone(&reg), Box::new(server_tx));
+    assert_eq!(srv.player_max_hp, 20.0);
+    assert_eq!(srv.player_hp, 20.0);
+
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let stone_id = reg.block_id("stone").unwrap();
+    let water_id = reg.block_id("water").unwrap();
+    for x in 0..16 {
+        for z in 0..16 {
+            chunk.set(x, 2, z, stone_id);
+        }
+    }
+    // Deep water tank at (6, 3..6, 6)
+    for y in 3..=6 {
+        chunk.set(6, y, 6, water_id);
+    }
+    // Solid head suffocation block at (10, 4, 10)
+    chunk.set(10, 4, 10, stone_id);
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    srv.insert_chunk_for_test(dpos, chunk);
+
+    // Helper: simulate falling `blocks` meters smoothly and landing.
+    let sim_fall = |client_tx: &voxel_core::LocalClientTransport,
+                    srv: &mut IntegratedServer,
+                    x: f32,
+                    z: f32,
+                    drop_h: f32,
+                    in_water: bool| {
+        let start_y = 3.0 + drop_h;
+        assert!(
+            srv.execute_command_direct(&format!("/tp {x} {start_y} {z}"))
+                .ok
+        );
+        srv.tick(0.05);
+        let steps = (drop_h.ceil() as i32).max(2);
+        for s in 1..=steps {
+            let y = start_y - drop_h * (s as f32 / steps as f32);
+            let landed = s == steps;
+            client_tx.send(ClientPacket::Command(SimCommand::SyncPlayerMotion {
+                x,
+                y,
+                z,
+                on_ground: landed,
+                vel_y: if landed { 0.0 } else { -8.0 },
+                in_water: landed && in_water,
+                is_sprinting: false,
+                is_flying: false,
+            }));
+            srv.tick(0.05);
+        }
+    };
+
+    // Disable natural regen while isolating exact fall-damage numbers.
+    srv.survival.hunger = 12;
+
+    // 1. 3-block fall -> 0 damage.
+    sim_fall(&client_tx, &mut srv, 3.5, 3.5, 3.0, false);
+    assert_eq!(srv.player_hp, 20.0, "3-block fall must deal 0 damage");
+
+    // 2. 10-block fall -> 7.0 damage (20 -> 13).
+    sim_fall(&client_tx, &mut srv, 3.5, 3.5, 10.0, false);
+    assert!(
+        (srv.player_hp - 13.0).abs() < 0.01,
+        "10-block fall expected HP=13.0, got {}",
+        srv.player_hp
+    );
+
+    // 3. 15-block fall into water -> 0 damage.
+    for _ in 0..12 {
+        srv.tick(0.05);
+    }
+    let hp_before_water = srv.player_hp;
+    sim_fall(&client_tx, &mut srv, 6.5, 6.5, 15.0, true);
+    assert!(
+        (srv.player_hp - hp_before_water).abs() < 0.01,
+        "water landing must negate fall damage"
+    );
+
+    // 4. 23-block fall -> fatal (triggers respawn back to 20.0 HP).
+    assert!(srv.execute_command_direct("/heal").ok);
+    for _ in 0..12 {
+        srv.tick(0.05);
+    }
+    sim_fall(&client_tx, &mut srv, 3.5, 3.5, 23.0, false);
+    assert!(
+        srv.snapshot()
+            .recent_combat_events
+            .iter()
+            .any(|e| e.kind == "player_respawned"),
+        "23-block fall should be fatal and respawn player"
+    );
+    assert_eq!(srv.player_hp, 20.0);
+
+    // 5. Drowning: 300 ticks underwater drains air to 0, then 40 ticks deals 2.0 damage.
+    assert!(srv.execute_command_direct("/tp 6.5 3.5 6.5").ok);
+    srv.survival.hunger = 12; // disable natural regen while testing drowning
+    for _ in 0..300 {
+        srv.tick(0.05);
+    }
+    assert_eq!(srv.survival.air_ticks, 0);
+    assert_eq!(srv.player_hp, 20.0);
+    for _ in 0..40 {
+        srv.tick(0.05);
+    }
+    assert!(
+        (srv.player_hp - 18.0).abs() < 0.01,
+        "expected 2.0 drown damage after 340 ticks underwater, got HP={}",
+        srv.player_hp
+    );
+    // Resurfacing refills air rapidly (+4/tick).
+    assert!(srv.execute_command_direct("/tp 3.5 3.0 3.5").ok);
+    for _ in 0..25 {
+        srv.tick(0.05);
+    }
+    assert_eq!(srv.survival.air_ticks, 100);
+
+    // 6. Legacy 100-HP save migration -> 50.0/100.0 migrates cleanly to 10.0/20.0.
+    let legacy_dir = temp_dir("legacy_hp_100");
+    {
+        let (_ctx, stx) = LocalTransport::pair();
+        let srv_legacy = IntegratedServer::new_with_storage(
+            42,
+            Arc::clone(&reg),
+            legacy_dir.clone(),
+            Box::new(stx),
+        );
+        let mut meta = srv_legacy.build_world_meta_for_test();
+        meta.player.hp = Some(50.0);
+        voxel_schema::WorldMetaSave::write_atomic(&legacy_dir, &meta).unwrap();
+    }
+    {
+        let (_ctx, stx) = LocalTransport::pair();
+        let reloaded = IntegratedServer::new_with_storage(
+            42,
+            Arc::clone(&reg),
+            legacy_dir.clone(),
+            Box::new(stx),
+        );
+        assert!(
+            (reloaded.player_hp - 10.0).abs() < 0.01,
+            "legacy 50/100 HP should migrate to 10/20, got {}",
+            reloaded.player_hp
+        );
+    }
+    let _ = std::fs::remove_dir_all(&legacy_dir);
+}
+
+#[test]
+fn hunger_exhaustion_eating_regen_and_starvation() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, reg, Box::new(server_tx));
+
+    // 1. Sprinting exhaustion drains saturation then hunger; <= 6 disables sprinting.
+    srv.survival.saturation = 1.0;
+    srv.survival.hunger = 8;
+    srv.survival.add_exhaustion(12.0); // -1 saturation, -2 hunger -> hunger = 6
+    assert_eq!(srv.survival.saturation, 0.0);
+    assert_eq!(srv.survival.hunger, 6);
+    assert!(
+        !srv.survival.can_sprint(),
+        "hunger <= 6 must disable sprinting"
+    );
+
+    // 2. Hold-to-eat apple (32 ticks) restores +4 hunger (6 -> 10) and consumes 1 apple.
+    let apple_slot = srv
+        .snapshot()
+        .hotbar
+        .iter()
+        .position(|h| h.item_key.as_deref() == Some("apple"))
+        .expect("starter inventory should contain apple");
+    let apples_before = srv.snapshot().hotbar[apple_slot].count;
+    client_tx.send(ClientPacket::Command(SimCommand::StartEating {
+        slot: apple_slot,
+    }));
+    for _ in 0..32 {
+        srv.tick(0.05);
+    }
+    assert_eq!(srv.survival.hunger, 10);
+    assert!(srv.survival.saturation > 2.0);
+    assert_eq!(srv.snapshot().hotbar[apple_slot].count, apples_before - 1);
+    assert!(srv.survival.can_sprint());
+
+    // 3. Fast natural regen at hunger=20 & saturation>0 heals +1 HP every 10 ticks.
+    srv.survival.hunger = 20;
+    srv.survival.saturation = 5.0;
+    srv.player_hp = 16.0;
+    for _ in 0..10 {
+        srv.tick(0.05);
+    }
+    assert!((srv.player_hp - 17.0).abs() < 0.01);
+
+    // 4. Starvation at hunger=0 drains HP every 80 ticks but stops at 1.0 HP.
+    srv.survival.hunger = 0;
+    srv.survival.saturation = 0.0;
+    srv.player_hp = 2.0;
+    for _ in 0..200 {
+        srv.tick(0.05);
+    }
+    assert!(
+        (srv.player_hp - 1.0).abs() < 0.01,
+        "starvation must stop at 1.0 HP, got {}",
+        srv.player_hp
+    );
+}
+
+#[test]
+fn combat_cooldown_iframes_crits_knockback_and_creative_mode() {
+    let reg = load_registry();
+    let (client_tx, server_tx) = LocalTransport::pair();
+    let mut srv = IntegratedServer::new(42, Arc::clone(&reg), Box::new(server_tx));
+
+    let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+    let stone_id = reg.block_id("stone").unwrap();
+    for x in 0..16 {
+        for z in 0..16 {
+            chunk.set(x, 4, z, stone_id);
+        }
+    }
+    chunk.set(4, 5, 4, stone_id);
+    let dpos = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0));
+    srv.insert_chunk_for_test(dpos.clone(), chunk);
+    assert!(srv.execute_command_direct("/tp 2.5 5.0 2.5").ok);
+    assert!(srv.execute_command_direct("/give stone_sword 1").ok);
+    srv.tick(0.05);
+
+    let sword_slot = srv
+        .snapshot()
+        .hotbar
+        .iter()
+        .position(|h| h.item_key.as_deref() == Some("stone_sword"))
+        .expect("stone_sword in hotbar");
+    client_tx.send(ClientPacket::Command(SimCommand::SelectHotbar {
+        slot: sword_slot,
+    }));
+    // Charge sword fully (13 ticks).
+    for _ in 0..14 {
+        srv.tick(0.05);
+    }
+
+    // Summon stone_golem (40 HP) and strike with a falling critical hit -> 5.0 * 1.5 = 7.5 damage + knockback.
+    client_tx.send(ClientPacket::Command(SimCommand::SummonEntity {
+        entity_key: "stone_golem".to_string(),
+        x: 5.5,
+        y: 5.0,
+        z: 2.5,
+    }));
+    srv.tick(0.05);
+    let golem_x_before = srv
+        .snapshot()
+        .entities
+        .iter()
+        .find(|e| e.entity_key == "stone_golem")
+        .unwrap()
+        .x;
+
+    client_tx.send(ClientPacket::Command(SimCommand::SyncPlayerMotion {
+        x: 3.5,
+        y: 5.6,
+        z: 2.5,
+        on_ground: false,
+        vel_y: -3.2,
+        in_water: false,
+        is_sprinting: false,
+        is_flying: false,
+    }));
+    client_tx.send(ClientPacket::Command(SimCommand::PlayerAttack {
+        origin: [3.5, 6.0, 2.5],
+        dir: [1.0, 0.0, 0.0],
+        max_dist: 5.0,
+    }));
+    srv.tick(0.05);
+    let after_crit = srv.snapshot();
+    assert!(
+        after_crit
+            .recent_combat_events
+            .iter()
+            .any(|e| e.kind == "player_crit_entity"),
+        "falling full-charge strike must emit player_crit_entity"
+    );
+    let golem_after_crit = after_crit
+        .entities
+        .iter()
+        .find(|e| e.entity_key == "stone_golem")
+        .unwrap();
+    assert!(
+        (golem_after_crit.hp - 32.5).abs() < 0.05,
+        "crit stone_sword expected 40 - 7.5 = 32.5 HP, got {}",
+        golem_after_crit.hp
+    );
+    assert!(
+        golem_after_crit.x > golem_x_before + 0.1,
+        "melee hit must knock mob backward (+X)"
+    );
+
+    // Immediate spam swing inside 10-tick i-frame window deals 0 extra damage.
+    client_tx.send(ClientPacket::Command(SimCommand::PlayerAttack {
+        origin: [
+            golem_after_crit.x - 1.5,
+            golem_after_crit.y + 0.8,
+            golem_after_crit.z,
+        ],
+        dir: [1.0, 0.0, 0.0],
+        max_dist: 5.0,
+    }));
+    srv.tick(0.05);
+    let golem_after_iframe = srv
+        .snapshot()
+        .entities
+        .iter()
+        .find(|e| e.entity_key == "stone_golem")
+        .unwrap()
+        .hp;
+    assert!(
+        (golem_after_iframe - golem_after_crit.hp).abs() < 0.01,
+        "entity hurt i-frame must block immediate lower-damage follow-up"
+    );
+
+    // Player hurt i-frame test: higher hit applies delta only; lower hit blocked.
+    assert!(srv.execute_command_direct("/kill_mobs").ok);
+    srv.survival.hurt_invuln_ticks = 0;
+    srv.survival.last_hurt_damage = 0.0;
+    srv.player_hp = 20.0;
+    let d1 = srv.survival.apply_damage(&mut srv.player_hp, 4.0, false);
+    let d2 = srv.survival.apply_damage(&mut srv.player_hp, 3.0, false);
+    let d3 = srv.survival.apply_damage(&mut srv.player_hp, 7.0, false);
+    assert_eq!(d1, 4.0);
+    assert_eq!(d2, 0.0);
+    assert_eq!(d3, 3.0);
+    assert_eq!(srv.player_hp, 13.0);
+
+    // Creative mode: damage immune, instant break with zero drop, infinite block placement.
+    assert!(srv.execute_command_direct("/gamemode creative").ok);
+    assert_eq!(srv.snapshot().game_mode, "creative");
+    assert_eq!(
+        srv.survival.apply_damage(&mut srv.player_hp, 10.0, false),
+        0.0
+    );
+    client_tx.send(ClientPacket::Command(SimCommand::StartMining {
+        x: 4,
+        y: 5,
+        z: 4,
+        on_ground: true,
+        eyes_underwater: false,
+    }));
+    srv.tick(0.05);
+    assert_eq!(srv.get_chunk(&dpos).unwrap().get(4, 5, 4), 0);
+    assert!(
+        srv.snapshot().dropped_items.is_empty(),
+        "creative break must not spawn dropped items"
+    );
+    let planks_before = srv
+        .snapshot()
+        .inventory
+        .iter()
+        .find(|s| s.item_key == "planks")
+        .unwrap()
+        .count;
+    client_tx.send(ClientPacket::Command(SimCommand::PlaceBlock {
+        x: 4,
+        y: 5,
+        z: 4,
+        item_key: "planks".to_string(),
+    }));
+    srv.tick(0.05);
+    assert_eq!(
+        srv.get_chunk(&dpos).unwrap().get(4, 5, 4),
+        reg.block_id("planks").unwrap()
+    );
+    let planks_after = srv
+        .snapshot()
+        .inventory
+        .iter()
+        .find(|s| s.item_key == "planks")
+        .unwrap()
+        .count;
+    assert_eq!(
+        planks_after, planks_before,
+        "creative placement must not consume stack"
+    );
+
+    assert!(srv.execute_command_direct("/gamemode survival").ok);
+    assert_eq!(srv.snapshot().game_mode, "survival");
 }

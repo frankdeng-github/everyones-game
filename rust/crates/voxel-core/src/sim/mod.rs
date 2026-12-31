@@ -6,6 +6,7 @@ pub mod items;
 pub mod mining;
 pub mod server;
 pub mod storage_io;
+pub mod survival;
 pub mod tickets;
 
 pub use commands::*;
@@ -16,4 +17,5 @@ pub use items::*;
 pub use mining::*;
 pub use server::*;
 pub use storage_io::*;
+pub use survival::*;
 pub use tickets::*;

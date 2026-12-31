@@ -319,6 +319,16 @@ def make_item_icon(name: str, out_path: Path) -> None:
         draw.rectangle([5, 6, 7, 8], fill=(176, 244, 178, 255))
     elif name == "goblin_fang":
         draw.polygon([(4, 12), (7, 4), (12, 3), (9, 10)], fill=(238, 232, 212, 255), outline=(146, 132, 110, 255))
+    elif name == "apple":
+        draw.rectangle([7, 2, 8, 4], fill=(116, 74, 38, 255))
+        draw.rectangle([9, 2, 11, 4], fill=(78, 168, 64, 255))
+        draw.ellipse([3, 4, 12, 13], fill=(208, 44, 42, 255), outline=(124, 24, 24, 255))
+        draw.rectangle([5, 6, 6, 8], fill=(246, 126, 112, 255))
+    elif name == "bread":
+        draw.rounded_rectangle([2, 5, 13, 12], radius=3, fill=(198, 142, 68, 255), outline=(122, 76, 32, 255))
+        draw.line([(5, 6), (6, 9)], fill=(234, 192, 116, 255))
+        draw.line([(8, 6), (9, 9)], fill=(234, 192, 116, 255))
+        draw.line([(11, 6), (11, 9)], fill=(234, 192, 116, 255))
     img.save(out_path)
 
 
@@ -384,6 +394,8 @@ def main() -> None:
         "stone_pickaxe",
         "stone_axe",
         "stone_shovel",
+        "apple",
+        "bread",
     ]
     starter_icons = []
     for iname in starter_icon_names:

@@ -12,6 +12,9 @@ const GROUND_DECEL: float = 38.0
 const AIR_ACCEL: float = 16.0
 const AIR_DRAG: float = 6.0
 const DOUBLE_TAP_SPRINT_WINDOW: float = 0.28
+const DOUBLE_TAP_FLY_WINDOW: float = 0.30
+const CREATIVE_FLY_SPEED: float = 10.8
+const CREATIVE_FLY_VERT_SPEED: float = 7.5
 const BASE_FOV: float = 75.0
 const SPRINT_FOV: float = 83.0
 const BASE_EYE_HEIGHT: float = 1.5
@@ -65,11 +68,20 @@ var _actual_horiz_speed: float = 0.0
 var _eye_height: float = BASE_EYE_HEIGHT
 var _prev_physics_pos: Vector3 = Vector3.ZERO
 var _curr_physics_pos: Vector3 = Vector3.ZERO
+var _game_mode: String = "survival"
+var _player_hunger: int = 20
+var _is_flying: bool = false
+var _last_jump_tap_time: float = -10.0
+var _hurt_tilt: float = 0.0
+var _last_synced_grounded: bool = true
+var _last_synced_flying: bool = false
 
 func _ready() -> void:
 	world_bridge = get_node_or_null(world_bridge_path)
 	if world_bridge == null:
 		world_bridge = get_node_or_null("../OurWorld")
+	if world_bridge != null and world_bridge.has_signal("snapshot_updated"):
+		world_bridge.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 	_audio_manager = get_node_or_null("../AudioManager")
 	_camera = get_node_or_null("Camera3D")
 	if _camera == null:
@@ -102,6 +114,28 @@ func _process(delta: float) -> void:
 		var wants_sprint_fov := _is_sprinting and _actual_horiz_speed > MOVE_SPEED * 0.6
 		var target_fov := SPRINT_FOV if wants_sprint_fov else BASE_FOV
 		_camera.fov = lerpf(_camera.fov, target_fov, 1.0 - exp(-10.0 * delta))
+		if _hurt_tilt > 0.0:
+			_hurt_tilt = move_toward(_hurt_tilt, 0.0, delta * 0.85)
+		_camera.rotation.z = _hurt_tilt
+
+func _on_snapshot_updated(snapshot_json: String) -> void:
+	var parsed = JSON.parse_string(snapshot_json)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	if parsed.has("game_mode"):
+		_game_mode = str(parsed.get("game_mode", "survival"))
+		if _game_mode != "creative":
+			_is_flying = false
+	if parsed.has("player_hunger"):
+		_player_hunger = int(parsed.get("player_hunger", 20))
+	if parsed.has("player_knockback") and typeof(parsed["player_knockback"]) == TYPE_ARRAY:
+		var kb: Array = parsed["player_knockback"]
+		if kb.size() >= 3:
+			velocity.x = float(kb[0])
+			velocity.y = maxf(velocity.y, float(kb[1]))
+			velocity.z = float(kb[2])
+			_on_ground = false
+			_hurt_tilt = 0.16
 
 func select_hotbar_slot(slot_idx: int) -> void:
 	var clamped := clampi(slot_idx, 0, 8)
@@ -123,6 +157,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			if now_s - _last_forward_tap_time <= DOUBLE_TAP_SPRINT_WINDOW:
 				_double_tap_sprinting = true
 			_last_forward_tap_time = now_s
+		if event.is_action_pressed("jump") and _game_mode == "creative":
+			var now_j := Time.get_ticks_msec() * 0.001
+			if now_j - _last_jump_tap_time <= DOUBLE_TAP_FLY_WINDOW:
+				_is_flying = not _is_flying
+				velocity.y = 0.0
+				_on_ground = false
+				_last_jump_tap_time = -10.0
+			else:
+				_last_jump_tap_time = now_j
 		if event.keycode >= KEY_1 and event.keycode <= KEY_9:
 			select_hotbar_slot(event.keycode - KEY_1)
 		elif event.keycode == KEY_ESCAPE:
@@ -332,10 +375,11 @@ func _physics_process(delta: float) -> void:
 	var forward_held := Input.is_action_pressed("move_forward")
 	if not forward_held:
 		_double_tap_sprinting = false
-	_is_sneaking = _water_mode != "deep" and _is_sneak_pressed()
-	if _is_sneaking or _water_mode != "dry" or _last_horiz_collided:
+	var can_sprint := (_game_mode == "creative") or (_player_hunger > 6)
+	_is_sneaking = (not _is_flying) and _water_mode != "deep" and _is_sneak_pressed()
+	if _is_sneaking or _water_mode != "dry" or _last_horiz_collided or not can_sprint:
 		_double_tap_sprinting = false
-	_is_sprinting = (not _is_sneaking) and _water_mode == "dry" and forward_held and (_is_sprint_pressed() or _double_tap_sprinting) and not _last_horiz_collided
+	_is_sprinting = can_sprint and (not _is_sneaking) and _water_mode == "dry" and forward_held and (_is_sprint_pressed() or _double_tap_sprinting) and not _last_horiz_collided
 
 	var move_dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var is_moving := move_dir.length() > 0.01
@@ -347,7 +391,33 @@ func _physics_process(delta: float) -> void:
 	var collided_horiz := false
 	var use_rust_kinematics := world_bridge != null and world_bridge.has_method("step_player_kinematics")
 
-	if _water_mode == "deep":
+	if _is_flying and _game_mode == "creative":
+		var fly_spd := CREATIVE_FLY_SPEED * (1.35 if _is_sprinting else 1.0)
+		velocity.x = move_toward(velocity.x, move_dir.x * fly_spd if is_moving else 0.0, 48.0 * delta)
+		velocity.z = move_toward(velocity.z, move_dir.z * fly_spd if is_moving else 0.0, 48.0 * delta)
+		var vert_target := 0.0
+		if wants_jump_held:
+			vert_target += CREATIVE_FLY_VERT_SPEED
+		if wants_swim_down:
+			vert_target -= CREATIVE_FLY_VERT_SPEED
+		velocity.y = move_toward(velocity.y, vert_target, 42.0 * delta)
+		if world_bridge != null and world_bridge.has_method("move_player_aabb"):
+			var res_fly: Dictionary = world_bridge.move_player_aabb(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta)
+			global_position = res_fly.get("pos", global_position)
+			_on_ground = bool(res_fly.get("on_ground", false))
+			if bool(res_fly.get("collided_x", false)):
+				velocity.x = 0.0
+				collided_horiz = true
+			if bool(res_fly.get("collided_y", false)):
+				velocity.y = 0.0
+			if bool(res_fly.get("collided_z", false)):
+				velocity.z = 0.0
+				collided_horiz = true
+			if _on_ground and wants_swim_down:
+				_is_flying = false
+		else:
+			global_position += velocity * delta
+	elif _water_mode == "deep":
 		_step_deep_water_movement(delta, move_dir, is_moving, wants_jump_held, wants_swim_down, surface_y)
 		if world_bridge != null and world_bridge.has_method("move_player_aabb"):
 			var res_deep: Dictionary = world_bridge.move_player_aabb(global_position, PLAYER_WIDTH, PLAYER_HEIGHT, velocity * delta)
@@ -451,13 +521,22 @@ func _update_camera_underwater() -> void:
 func _sync_player_pos(force: bool) -> void:
 	if world_bridge == null or not world_bridge.has_method("send_command_json"):
 		return
-	if force or global_position.distance_squared_to(_last_synced_pos) > 0.0025:
+	var state_changed := (_on_ground != _last_synced_grounded) or (_is_flying != _last_synced_flying)
+	var airborne_moving := (not _on_ground) and global_position.distance_squared_to(_last_synced_pos) > 0.0004
+	if force or state_changed or airborne_moving or global_position.distance_squared_to(_last_synced_pos) > 0.0025:
 		_last_synced_pos = global_position
+		_last_synced_grounded = _on_ground
+		_last_synced_flying = _is_flying
 		world_bridge.send_command_json(JSON.stringify({
-			"type": "set_player_pos",
+			"type": "sync_player_motion",
 			"x": global_position.x,
 			"y": global_position.y,
-			"z": global_position.z
+			"z": global_position.z,
+			"on_ground": _on_ground,
+			"vel_y": velocity.y,
+			"in_water": _water_mode != "dry",
+			"is_sprinting": _is_sprinting,
+			"is_flying": _is_flying
 		}))
 
 func _raycast_target() -> Dictionary:

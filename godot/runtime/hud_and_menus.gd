@@ -47,7 +47,7 @@ func _build_ui() -> void:
 	root.add_child(_underwater_overlay)
 
 	_hp_label = Label.new()
-	_hp_label.text = "HP: 100 / 100"
+	_hp_label.text = "HP: 20 / 20"
 	_hp_label.position = Vector2(20, 20)
 	root.add_child(_hp_label)
 
@@ -321,7 +321,19 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	if parsed.has("player_hp") and parsed.has("player_max_hp"):
-		_hp_label.text = "HP: %d / %d" % [int(parsed["player_hp"]), int(parsed["player_max_hp"])]
+		var gm := str(parsed.get("game_mode", "survival"))
+		if gm == "creative":
+			_hp_label.text = "✦ 创造模式 · 双击空格飞行"
+		else:
+			var hp_i := int(round(float(parsed["player_hp"])))
+			var max_i := int(round(float(parsed["player_max_hp"])))
+			var hunger_i := int(parsed.get("player_hunger", 20))
+			var air_i := int(parsed.get("player_air_ticks", 300))
+			var max_air := maxi(1, int(parsed.get("player_max_air_ticks", 300)))
+			var line := "♥ %d / %d  |  饱食 %d / 20" % [hp_i, max_i, hunger_i]
+			if air_i < max_air:
+				line += "  |  氧气 %d%%" % int(round(float(air_i) / float(max_air) * 100.0))
+			_hp_label.text = line
 	if parsed.has("hotbar") and typeof(parsed["hotbar"]) == TYPE_ARRAY:
 		var hb: Array = parsed["hotbar"]
 		for i in range(min(hb.size(), _hotbar_slots.size())):

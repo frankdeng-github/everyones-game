@@ -17,6 +17,9 @@ const GROUND_DECEL: float = 38.0
 const AIR_ACCEL: float = 16.0
 const AIR_DRAG: float = 6.0
 const DOUBLE_TAP_SPRINT_WINDOW: float = 0.28
+const DOUBLE_TAP_FLY_WINDOW: float = 0.30
+const CREATIVE_FLY_SPEED: float = 10.8
+const CREATIVE_FLY_VERT_SPEED: float = 7.5
 const BASE_FOV: float = 75.0
 const SPRINT_FOV: float = 83.0
 const BASE_EYE_HEIGHT: float = 1.35
@@ -130,6 +133,15 @@ var _swim_stroke_timer: float = 0.0
 var _shore_mantle_timer: float = 0.0
 var _shore_mantle_cooldown: float = 0.0
 var _last_horiz_collided: bool = false
+var _game_mode: String = "survival"
+var _player_hunger: int = 20
+var _is_flying: bool = false
+var _last_jump_tap_time: float = -10.0
+var _eating_active: bool = false
+var _eat_fx_timer: float = 0.0
+var _hurt_tilt: float = 0.0
+var _last_synced_grounded: bool = true
+var _last_synced_flying: bool = false
 
 func _ready() -> void:
 	_load_player_config()
@@ -248,14 +260,31 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 		_apply_player_sprite(parsed["player_sprite"])
 	if parsed.has("player_visual_type") or parsed.has("player_model"):
 		_apply_player_visual(str(parsed.get("player_visual_type", _current_player_visual_type)), str(parsed.get("player_model", _current_player_model)))
+	if parsed.has("game_mode"):
+		_game_mode = str(parsed.get("game_mode", "survival"))
+		if _game_mode != "creative":
+			_is_flying = false
+	if parsed.has("player_hunger"):
+		_player_hunger = int(parsed.get("player_hunger", 20))
+	if parsed.has("player_knockback") and typeof(parsed["player_knockback"]) == TYPE_ARRAY:
+		var kb: Array = parsed["player_knockback"]
+		if kb.size() >= 3:
+			velocity.x = float(kb[0])
+			velocity.y = maxf(velocity.y, float(kb[1]))
+			velocity.z = float(kb[2])
+			_on_ground = false
+			_hurt_tilt = 0.16
 	if parsed.has("recent_combat_events") and typeof(parsed["recent_combat_events"]) == TYPE_ARRAY:
 		for ev in parsed["recent_combat_events"]:
-			var is_respawn := false
-			if typeof(ev) == TYPE_DICTIONARY and str(ev.get("kind", "")) == "player_respawned":
-				is_respawn = true
-			elif typeof(ev) == TYPE_STRING and ev == "player_respawned":
-				is_respawn = true
-			if is_respawn and parsed.has("player_pos"):
+			var ev_kind := str(ev.get("kind", "")) if typeof(ev) == TYPE_DICTIONARY else str(ev)
+			if ev_kind in ["entity_hit_player", "fall_damage", "drown_damage", "suffocate_damage", "starve_damage"]:
+				_hurt_tilt = maxf(_hurt_tilt, 0.14)
+			elif ev_kind == "food_eaten":
+				_eating_active = false
+				_eat_fx_timer = 0.0
+				if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+					_audio_manager.play_sfx("interact_chime", -4.0)
+			if ev_kind == "player_respawned" and parsed.has("player_pos"):
 				var pp = parsed["player_pos"]
 				if typeof(pp) == TYPE_ARRAY and pp.size() >= 3:
 					teleport_to(Vector3(float(pp[0]), float(pp[1]), float(pp[2])))
@@ -401,6 +430,8 @@ func _sync_mouse_mode() -> void:
 
 func select_hotbar_slot(slot_idx: int) -> void:
 	var clamped := clampi(slot_idx, 0, 8)
+	if clamped != selected_hotbar_index:
+		_stop_eating()
 	selected_hotbar_index = clamped
 	hotbar_selected.emit(clamped)
 	if _audio_manager != null and _audio_manager.has_method("play_sfx"):
@@ -420,6 +451,7 @@ func _on_command_bar_toggled(is_open: bool) -> void:
 	if is_open:
 		_lmb_held = false
 		_stop_mining()
+		_stop_eating()
 		_rmb_held_fp = false
 		_rmb_down = false
 		_rmb_dragging = false
@@ -440,14 +472,17 @@ func teleport_to(target: Vector3) -> void:
 	_eyes_underwater = false
 	_is_sprinting = false
 	_is_sneaking = false
+	_is_flying = false
 	_double_tap_sprinting = false
 	_actual_horiz_speed = 0.0
 	_land_impact = 0.0
+	_hurt_tilt = 0.0
 	_shore_mantle_timer = 0.0
 	_shore_mantle_cooldown = 0.0
 	_last_horiz_collided = false
 	_lmb_held = false
 	_stop_mining()
+	_stop_eating()
 	_rmb_held_fp = false
 	_rmb_down = false
 	_rmb_dragging = false
@@ -466,6 +501,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_MIDDLE:
 			_mmb_down = false
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			_stop_eating()
 			if is_first_person:
 				_rmb_held_fp = false
 				_rmb_place_cooldown = 0.0
@@ -497,6 +533,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_rmb_drag_accum += event.relative.length()
 				if _rmb_drag_accum >= ORBIT_DRAG_THRESHOLD_PX:
 					_rmb_dragging = true
+					_stop_eating()
 				if _rmb_dragging:
 					_apply_orbit_delta(event.relative)
 
@@ -505,6 +542,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		if now_s - _last_forward_tap_time <= DOUBLE_TAP_SPRINT_WINDOW:
 			_double_tap_sprinting = true
 		_last_forward_tap_time = now_s
+
+	if event.is_action_pressed("jump") and not event.is_echo():
+		if _game_mode == "creative":
+			var now_j := Time.get_ticks_msec() * 0.001
+			if now_j - _last_jump_tap_time <= DOUBLE_TAP_FLY_WINDOW:
+				_is_flying = not _is_flying
+				velocity.y = 0.0
+				_on_ground = false
+				_last_jump_tap_time = -10.0
+			else:
+				_last_jump_tap_time = now_j
 
 	if event.is_action_pressed("toggle_camera"):
 		is_first_person = not is_first_person
@@ -552,9 +600,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			if is_first_person:
 				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-					_rmb_held_fp = true
-					_rmb_place_cooldown = HOLD_PLACE_INTERVAL
-					_send_voxel_action(false)
+					if _can_eat_selected_item():
+						_start_eating()
+					else:
+						_rmb_held_fp = true
+						_rmb_place_cooldown = HOLD_PLACE_INTERVAL
+						_send_voxel_action(false)
 			else:
 				_rmb_down = true
 				_rmb_dragging = false
@@ -562,6 +613,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_rmb_hold_time = 0.0
 				_rmb_place_cooldown = 0.0
 				_rmb_hold_placed = false
+				if _can_eat_selected_item():
+					_start_eating()
+					_rmb_hold_placed = true
 	elif not (event is InputEventMouseButton):
 		if event.is_action_pressed("dig") and not event.is_echo():
 			_handle_left_click()
@@ -628,6 +682,9 @@ func _process(delta: float) -> void:
 		var wants_sprint_fov := _is_sprinting and _actual_horiz_speed > _move_speed * 0.6
 		var target_fov := SPRINT_FOV if wants_sprint_fov else BASE_FOV
 		_camera.fov = lerpf(_camera.fov, target_fov, 1.0 - exp(-10.0 * delta))
+		if _hurt_tilt > 0.0:
+			_hurt_tilt = move_toward(_hurt_tilt, 0.0, delta * 0.85)
+		_camera.rotation.z = _hurt_tilt
 
 	_update_camera_collision(delta)
 	_update_head_look_and_body_follow(interp_pos)
@@ -1014,10 +1071,11 @@ func _physics_process(delta: float) -> void:
 	var forward_held := not _ui_blocking and Input.is_action_pressed("move_forward")
 	if not forward_held:
 		_double_tap_sprinting = false
-	_is_sneaking = _water_mode != "deep" and _is_sneak_pressed()
-	if _is_sneaking or _water_mode != "dry" or _last_horiz_collided:
+	var can_sprint := (_game_mode == "creative") or (_player_hunger > 6)
+	_is_sneaking = (not _is_flying) and _water_mode != "deep" and _is_sneak_pressed()
+	if _is_sneaking or _water_mode != "dry" or _last_horiz_collided or not can_sprint:
 		_double_tap_sprinting = false
-	_is_sprinting = (not _is_sneaking) and _water_mode == "dry" and forward_held and (_is_sprint_pressed() or _double_tap_sprinting) and not _last_horiz_collided
+	_is_sprinting = can_sprint and (not _is_sneaking) and _water_mode == "dry" and forward_held and (_is_sprint_pressed() or _double_tap_sprinting) and not _last_horiz_collided
 
 	var move_dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var is_moving := move_dir.length() > 0.01
@@ -1031,7 +1089,39 @@ func _physics_process(delta: float) -> void:
 	var pre_move_vy := velocity.y
 	var collided_horiz := false
 
-	if _water_mode == "deep":
+	if _is_flying and _game_mode == "creative":
+		var fly_spd := CREATIVE_FLY_SPEED * (1.35 if _is_sprinting else 1.0)
+		velocity.x = move_toward(velocity.x, move_dir.x * fly_spd if is_moving else 0.0, 48.0 * delta)
+		velocity.z = move_toward(velocity.z, move_dir.z * fly_spd if is_moving else 0.0, 48.0 * delta)
+		var vert_target := 0.0
+		if wants_jump_held:
+			vert_target += CREATIVE_FLY_VERT_SPEED
+		if wants_swim_down:
+			vert_target -= CREATIVE_FLY_VERT_SPEED
+		velocity.y = move_toward(velocity.y, vert_target, 42.0 * delta)
+		if is_moving:
+			if abs(input_dir.x) > 0.1:
+				_hero_sprite.flip_h = input_dir.x < 0.0
+			_model_target_yaw = _yaw + atan2(input_dir.x, input_dir.y)
+		if use_rust_aabb:
+			var res_fly: Dictionary = _world_node.move_player_aabb(global_position, PLAYER_COLLIDER_WIDTH, PLAYER_COLLIDER_HEIGHT, velocity * delta)
+			global_position = res_fly.get("pos", global_position)
+			_on_ground = bool(res_fly.get("on_ground", false))
+			if bool(res_fly.get("collided_x", false)):
+				velocity.x = 0.0
+				collided_horiz = true
+			if bool(res_fly.get("collided_y", false)):
+				velocity.y = 0.0
+			if bool(res_fly.get("collided_z", false)):
+				velocity.z = 0.0
+				collided_horiz = true
+			if _on_ground and wants_swim_down:
+				_is_flying = false
+		else:
+			move_and_slide()
+			if is_on_floor() and wants_swim_down:
+				_is_flying = false
+	elif _water_mode == "deep":
 		_step_deep_water_movement(delta, input_dir, move_dir, is_moving, wants_jump_held, wants_swim_down, surface_y)
 		pre_move_vy = velocity.y
 		if use_rust_aabb:
@@ -1159,6 +1249,7 @@ func _physics_process(delta: float) -> void:
 	_sync_player_pos_to_sim(false)
 	_tick_hold_mining(delta, post_grounded)
 	_tick_hold_place(delta)
+	_tick_eating_fx(delta)
 
 func _get_footstep_block_key() -> String:
 	if _world_node == null or not _world_node.has_method("get_block_key_at"):
@@ -1178,13 +1269,22 @@ func _get_footstep_block_key() -> String:
 func _sync_player_pos_to_sim(force: bool) -> void:
 	if _world_node == null or not _world_node.has_method("send_command_json"):
 		return
-	if force or global_position.distance_squared_to(_last_synced_pos) > 0.0025:
+	var state_changed := (_on_ground != _last_synced_grounded) or (_is_flying != _last_synced_flying)
+	var airborne_moving := (not _on_ground) and global_position.distance_squared_to(_last_synced_pos) > 0.0004
+	if force or state_changed or airborne_moving or global_position.distance_squared_to(_last_synced_pos) > 0.0025:
 		_last_synced_pos = global_position
+		_last_synced_grounded = _on_ground
+		_last_synced_flying = _is_flying
 		_world_node.send_command_json(JSON.stringify({
-			"type": "set_player_pos",
+			"type": "sync_player_motion",
 			"x": global_position.x,
 			"y": global_position.y,
-			"z": global_position.z
+			"z": global_position.z,
+			"on_ground": _on_ground,
+			"vel_y": velocity.y,
+			"in_water": _water_mode != "dry",
+			"is_sprinting": _is_sprinting,
+			"is_flying": _is_flying
 		}))
 
 func _get_aim_ray() -> Dictionary:
@@ -1285,6 +1385,7 @@ func _handle_left_click() -> void:
 				_audio_manager.play_sfx("interact_chime", -3.0)
 			return
 		_trigger_action_swing()
+		_sync_player_pos_to_sim(true)
 		var attack_dir := (target_pos - eye_pos).normalized()
 		if attack_dir.length_squared() < 0.0001:
 			attack_dir = dir
@@ -1434,6 +1535,42 @@ func _handle_drop_item(whole_stack: bool) -> void:
 	_trigger_action_swing()
 	if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 		_audio_manager.play_sfx("ui_click", -5.0)
+
+func _can_eat_selected_item() -> bool:
+	var held := hotbar_items[clampi(selected_hotbar_index, 0, hotbar_items.size() - 1)]
+	if held.is_empty():
+		return false
+	if UiCatalog.get_food_hunger(held) <= 0:
+		return false
+	return _game_mode == "creative" or _player_hunger < 20
+
+func _start_eating() -> void:
+	if _world_node == null or not _world_node.has_method("send_command_json") or _eating_active:
+		return
+	_eating_active = true
+	_eat_fx_timer = 0.16
+	_world_node.send_command_json(JSON.stringify({
+		"type": "start_eating",
+		"slot": selected_hotbar_index
+	}))
+
+func _stop_eating() -> void:
+	if not _eating_active:
+		return
+	_eating_active = false
+	_eat_fx_timer = 0.0
+	if _world_node != null and _world_node.has_method("send_command_json"):
+		_world_node.send_command_json(JSON.stringify({"type": "stop_eating"}))
+
+func _tick_eating_fx(delta: float) -> void:
+	if not _eating_active or _ui_blocking:
+		return
+	_eat_fx_timer -= delta
+	if _eat_fx_timer <= 0.0:
+		_eat_fx_timer = 0.24
+		_trigger_action_swing()
+		if _audio_manager != null and _audio_manager.has_method("play_sfx"):
+			_audio_manager.play_sfx("ui_click", -8.0)
 
 func _raycast_entity_hit(origin: Vector3, dir: Vector3, max_dist: float, eye_pos: Vector3, max_reach: float, include_npcs: bool = false) -> Dictionary:
 	var best_t := INF
