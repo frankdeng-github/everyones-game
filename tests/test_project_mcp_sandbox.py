@@ -24,7 +24,7 @@ class TestProjectMcpSandbox(unittest.TestCase):
     def test_project_isolation_and_tools_list(self) -> None:
         mcp.configure_project(None)
         resp_legacy = mcp.handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
-        self.assertEqual(len(resp_legacy["result"]["tools"]), 46)
+        self.assertEqual(len(resp_legacy["result"]["tools"]), 47)
 
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "proj"
@@ -41,6 +41,7 @@ class TestProjectMcpSandbox(unittest.TestCase):
             self.assertIn("entity_list_animations", names)
             self.assertIn("entity_upsert_animation", names)
             self.assertIn("entity_delete_animation", names)
+            self.assertIn("entity_assemble_parts", names)
             self.assertIn("project_validate", names)
             self.assertIn("godot_reload_project", names)
             self.assertIn("workspace_list_cards", names)

@@ -114,13 +114,15 @@ func _clear_visible() -> void:
 
 
 func _build_multimeshes() -> void:
-	var quad_mesh := _make_crossed_tuft_mesh(0.68, 0.52)
-	var flower_mesh := _make_crossed_tuft_mesh(0.46, 0.44)
+	var quad_mesh := _make_crossed_tuft_mesh(0.58, 0.36)
+	var flower_mesh := _make_crossed_tuft_mesh(0.42, 0.38)
 
 	_grass_mat = ShaderMaterial.new()
 	_grass_mat.shader = FoliageWindShader
+	_grass_mat.set_shader_parameter("is_flower", false)
 	_flower_mat = ShaderMaterial.new()
 	_flower_mat.shader = FoliageWindShader
+	_flower_mat.set_shader_parameter("is_flower", true)
 
 	_grass_mm_node = MultiMeshInstance3D.new()
 	_grass_mm_node.name = "GrassTuftMultiMesh"
@@ -164,15 +166,15 @@ func _rebuild_around(center: Vector2i) -> void:
 	var f_threshold := clampf(_density * 0.045, 0.0, 0.12)
 
 	var grass_palette: Array[Color] = [
-		Color(0.36, 0.58, 0.24),
-		Color(0.44, 0.64, 0.28),
-		Color(0.31, 0.52, 0.22),
-		Color(0.50, 0.66, 0.30),
+		Color(0.26, 0.52, 0.18),
+		Color(0.32, 0.58, 0.21),
+		Color(0.22, 0.46, 0.16),
+		Color(0.37, 0.60, 0.23),
 	]
 	var flower_palette: Array[Color] = [
-		Color(0.92, 0.72, 0.28), # Sunlit Amber
-		Color(0.84, 0.42, 0.26), # Terracotta blossom
-		Color(0.95, 0.92, 0.84), # Warm cream daisy
+		Color(0.92, 0.72, 0.24), # Sunlit Amber
+		Color(0.84, 0.38, 0.22), # Terracotta blossom
+		Color(0.95, 0.91, 0.80), # Warm cream daisy
 	]
 
 	for dz in range(-radius, radius + 1):
@@ -187,10 +189,14 @@ func _rebuild_around(center: Vector2i) -> void:
 			var sy := int(_world_bridge.call("get_surface_height", wx, wz))
 			if sy <= 0:
 				continue
-			var top_key := str(_world_bridge.call("get_block_key_at", wx, sy, wz))
+			var ground_y := sy - 1
+			var top_key := str(_world_bridge.call("get_block_key_at", wx, ground_y, wz))
+			if top_key != "grass" and not top_key.ends_with(":grass"):
+				ground_y = sy
+				top_key = str(_world_bridge.call("get_block_key_at", wx, ground_y, wz))
 			if top_key != "grass" and not top_key.ends_with(":grass"):
 				continue
-			var above_key := str(_world_bridge.call("get_block_key_at", wx, sy + 1, wz))
+			var above_key := str(_world_bridge.call("get_block_key_at", wx, ground_y + 1, wz))
 			if above_key != "air" and not above_key.ends_with(":air"):
 				continue
 
@@ -201,7 +207,7 @@ func _rebuild_around(center: Vector2i) -> void:
 			var sc := 0.78 + _hash_2d(wx + 97, wz - 41) * 0.45
 			var xform := Transform3D(
 				Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc, sc)),
-				Vector3(float(wx) + ox, float(sy + 1), float(wz) + oz)
+				Vector3(float(wx) + ox, float(ground_y + 1), float(wz) + oz)
 			)
 
 			if h < f_threshold and flower_count < MAX_FLOWER_INSTANCES:

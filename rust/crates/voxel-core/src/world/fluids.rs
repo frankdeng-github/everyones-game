@@ -522,6 +522,10 @@ pub struct RandomTickResult {
     pub drops: Vec<([f32; 3], String)>,
 }
 
+/// Returns `true` if an `oak_log` exists within taxicab distance 4, OR if any
+/// neighbor chunk intersecting that 4-block radius is not loaded yet (deferring
+/// leaf decay until adjacent chunks finish streaming in, so cross-chunk tree
+/// canopies never prematurely decay and drop apples/sticks).
 fn has_nearby_log(
     chunks: &HashMap<ChunkPos, Arc<ChunkData>>,
     pos: WorldVoxelPos,
@@ -533,22 +537,21 @@ fn has_nearby_log(
             for dz in -rem_y..=rem_y {
                 let rem_z = rem_y - dz.abs();
                 if rem_z == 0 {
-                    if read_voxel(chunks, WorldVoxelPos::new(pos.x, pos.y + dy, pos.z + dz))
-                        == Some(log_id)
-                    {
-                        return true;
+                    match read_voxel(chunks, WorldVoxelPos::new(pos.x, pos.y + dy, pos.z + dz)) {
+                        Some(id) if id == log_id => return true,
+                        None => return true,
+                        Some(_) => {}
                     }
                 } else {
-                    if read_voxel(
-                        chunks,
-                        WorldVoxelPos::new(pos.x + rem_z, pos.y + dy, pos.z + dz),
-                    ) == Some(log_id)
-                        || read_voxel(
+                    for dx in [rem_z, -rem_z] {
+                        match read_voxel(
                             chunks,
-                            WorldVoxelPos::new(pos.x - rem_z, pos.y + dy, pos.z + dz),
-                        ) == Some(log_id)
-                    {
-                        return true;
+                            WorldVoxelPos::new(pos.x + dx, pos.y + dy, pos.z + dz),
+                        ) {
+                            Some(id) if id == log_id => return true,
+                            None => return true,
+                            Some(_) => {}
+                        }
                     }
                 }
             }
@@ -620,7 +623,9 @@ pub fn run_random_ticks(
                     continue;
                 };
                 let above = WorldVoxelPos::new(wpos.x, wpos.y + 1, wpos.z);
-                let above_id = read_voxel(chunks, above).unwrap_or(0);
+                let Some(above_id) = read_voxel(chunks, above) else {
+                    continue;
+                };
                 let above_op = light_opacity(above_id, registry);
                 if above_op >= MAX_LIGHT {
                     pending_writes.push((wpos, d_id));
@@ -633,7 +638,9 @@ pub fn run_random_ticks(
                         let target = WorldVoxelPos::new(wpos.x + dx, wpos.y + dy, wpos.z + dz);
                         if read_voxel(chunks, target) == Some(d_id) {
                             let t_above = WorldVoxelPos::new(target.x, target.y + 1, target.z);
-                            let ta_id = read_voxel(chunks, t_above).unwrap_or(0);
+                            let Some(ta_id) = read_voxel(chunks, t_above) else {
+                                continue;
+                            };
                             if light_opacity(ta_id, registry) < MAX_LIGHT
                                 && effective_light_at(chunks, t_above, daylight_factor) >= 4
                             {

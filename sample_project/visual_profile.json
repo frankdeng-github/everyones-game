@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "preset_name": "sunlit_demo_golden_hour",
+  "lighting": {
+    "sun_energy_day": 1.32,
+    "day_tint": "#FFEBC8",
+    "dusk_tint": "#F48A4E"
+  },
+  "post_process": {
+    "color_temperature": 0.12,
+    "bloom_intensity": 0.42
+  },
+  "water": {
+    "caustics_strength": 0.46,
+    "tint_shallow": "#54C7B0"
+  },
+  "character_and_feel": {
+    "fresnel_rim_color": "#FFDFA6"
+  }
+}

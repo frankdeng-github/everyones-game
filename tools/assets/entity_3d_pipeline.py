@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import json
+import math
 import os
 import re
 import shutil
@@ -177,6 +180,17 @@ def upsert_manifest_model(
     source: str = "local_voxel_blender",
     extra: dict[str, Any] | None = None,
 ) -> None:
+    manifest_path = root / "assets" / "manifest.json"
+    extra_sections: dict[str, Any] = {}
+    if manifest_path.is_file():
+        try:
+            raw_loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(raw_loaded, dict):
+                for k, v in raw_loaded.items():
+                    if k not in ("textures", "sprites", "icons", "audio", "models", "concepts") and v:
+                        extra_sections[k] = v
+        except Exception:
+            pass
     manifest = load_manifest(root)
     by_name = {item["name"]: item for item in manifest.get("models", []) if "name" in item}
     entry: dict[str, Any] = {
@@ -194,7 +208,12 @@ def upsert_manifest_model(
                 entry[k] = v
     by_name[name] = entry
     manifest["models"] = list(by_name.values())
-    save_manifest(root, manifest)
+    saved = save_manifest(root, manifest)
+    if extra_sections:
+        merged = dict(saved)
+        for k, v in extra_sections.items():
+            merged[k] = sorted(v, key=lambda x: x.get("name", "")) if isinstance(v, list) else v
+        atomic_write_bytes(manifest_path, (json.dumps(merged, indent=2) + "\n").encode("utf-8"))
 
 
 def upsert_manifest_concept(
@@ -737,6 +756,597 @@ def build_glb_pure_python(
     }
 
 
+def _validate_assembly_parts(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not isinstance(parts, list) or not parts:
+        raise ValueError("parts must be a non-empty list of part specifications")
+    by_name: dict[str, dict[str, Any]] = {}
+    ordered: list[dict[str, Any]] = []
+    for raw in parts:
+        if not isinstance(raw, dict):
+            raise ValueError("Each part specification must be a JSON object")
+        name = str(raw.get("name") or "").strip()
+        if not name or name == "Root":
+            raise ValueError(f"Invalid part name: {name!r}")
+        if name in by_name:
+            raise ValueError(f"Duplicate part name: {name!r}")
+        path_str = str(raw.get("path") or "").strip()
+        if not path_str:
+            raise ValueError(f"Part '{name}' missing required 'path'")
+        parent = str(raw.get("parent") or "Root").strip() or "Root"
+        offset = raw.get("offset") if raw.get("offset") is not None else [0.0, 0.0, 0.0]
+        rot_deg = raw.get("rotation_deg") if raw.get("rotation_deg") is not None else [0.0, 0.0, 0.0]
+        scale = raw.get("scale") if raw.get("scale") is not None else [1.0, 1.0, 1.0]
+        if isinstance(scale, (int, float)):
+            scale = [float(scale), float(scale), float(scale)]
+        if len(offset) != 3 or len(rot_deg) != 3 or len(scale) != 3:
+            raise ValueError(f"Part '{name}' offset, rotation_deg, and scale must have 3 elements")
+        entry = {
+            "name": name,
+            "path": str(Path(path_str)),
+            "parent": parent,
+            "offset": [float(v) for v in offset],
+            "rotation_deg": [float(v) for v in rot_deg],
+            "scale": [float(v) for v in scale],
+        }
+        by_name[name] = entry
+        ordered.append(entry)
+
+    for entry in ordered:
+        parent = entry["parent"]
+        if parent != "Root" and parent not in by_name:
+            raise ValueError(f"Part '{entry['name']}' references unknown parent '{parent}'")
+
+    for entry in ordered:
+        seen: set[str] = set()
+        cur = entry["name"]
+        while cur != "Root":
+            if cur in seen:
+                raise ValueError(f"Cycle detected in part hierarchy involving '{cur}'")
+            seen.add(cur)
+            cur = by_name[cur]["parent"]
+    return ordered
+
+
+def _quat_mul(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
+def _euler_deg_xyz_to_quat(rot_deg: list[float]) -> tuple[float, float, float, float]:
+    rx, ry, rz = [math.radians(float(a)) * 0.5 for a in rot_deg]
+    qx = (math.sin(rx), 0.0, 0.0, math.cos(rx))
+    qy = (0.0, math.sin(ry), 0.0, math.cos(ry))
+    qz = (0.0, 0.0, math.sin(rz), math.cos(rz))
+    q = _quat_mul(_quat_mul(qz, qy), qx)
+    n = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if n <= 1e-9:
+        return (0.0, 0.0, 0.0, 1.0)
+    return (q[0] / n, q[1] / n, q[2] / n, q[3] / n)
+
+
+def _mat4_det3(m: list[float]) -> float:
+    return (
+        m[0] * (m[5] * m[10] - m[9] * m[6])
+        - m[4] * (m[1] * m[10] - m[9] * m[2])
+        + m[8] * (m[1] * m[6] - m[5] * m[2])
+    )
+
+
+def _mat4_transform_normal(m: list[float], n: tuple[float, float, float]) -> tuple[float, float, float]:
+    # Cofactor matrix of upper-left 3x3 (proportional to inverse-transpose)
+    c00 = m[5] * m[10] - m[9] * m[6]
+    c01 = -(m[4] * m[10] - m[8] * m[6])
+    c02 = m[4] * m[9] - m[8] * m[5]
+    c10 = -(m[1] * m[10] - m[9] * m[2])
+    c11 = m[0] * m[10] - m[8] * m[2]
+    c12 = -(m[0] * m[9] - m[8] * m[1])
+    c20 = m[1] * m[6] - m[5] * m[2]
+    c21 = -(m[0] * m[6] - m[4] * m[2])
+    c22 = m[0] * m[5] - m[4] * m[1]
+    nx, ny, nz = n
+    ox = c00 * nx + c01 * ny + c02 * nz
+    oy = c10 * nx + c11 * ny + c12 * nz
+    oz = c20 * nx + c21 * ny + c22 * nz
+    length = math.sqrt(ox * ox + oy * oy + oz * oz)
+    if length <= 1e-9:
+        return (0.0, 1.0, 0.0)
+    return (ox / length, oy / length, oz / length)
+
+
+def _load_gltf_or_glb_chunks(path: Path) -> tuple[dict[str, Any], bytes]:
+    ext = path.suffix.lower()
+    if ext == ".glb":
+        raw = path.read_bytes()
+        if len(raw) < 20 or raw[:4] != b"glTF":
+            raise ValueError(f"Invalid .glb header: {path}")
+        magic, version, total_len = struct.unpack_from("<III", raw, 0)
+        if magic != 0x46546C67 or version != 2 or total_len > len(raw):
+            raise ValueError(f"Malformed .glb container: {path}")
+        pos = 12
+        gltf_doc: dict[str, Any] | None = None
+        bin_chunk = b""
+        while pos + 8 <= total_len:
+            chunk_len, chunk_type = struct.unpack_from("<II", raw, pos)
+            pos += 8
+            chunk_data = raw[pos : pos + chunk_len]
+            pos += chunk_len
+            if chunk_type == 0x4E4F534A:
+                gltf_doc = json.loads(chunk_data.decode("utf-8"))
+            elif chunk_type == 0x004E4942:
+                bin_chunk = chunk_data
+        if gltf_doc is None:
+            raise ValueError(f"Missing JSON chunk in {path}")
+        return gltf_doc, bin_chunk
+    if ext == ".gltf":
+        gltf_doc = json.loads(path.read_text(encoding="utf-8"))
+        bin_chunk = b""
+        buffers = gltf_doc.get("buffers") or []
+        if buffers and isinstance(buffers[0], dict) and isinstance(buffers[0].get("uri"), str):
+            uri = buffers[0]["uri"]
+            if uri.startswith("data:") and "," in uri:
+                bin_chunk = base64.b64decode(uri.split(",", 1)[1])
+            else:
+                rel = Path(uri)
+                if not rel.is_absolute() and ".." not in rel.parts:
+                    cand = (path.parent / rel).resolve()
+                    if cand.is_relative_to(path.parent.resolve()) and cand.is_file():
+                        bin_chunk = cand.read_bytes()
+        return gltf_doc, bin_chunk
+    raise RuntimeError(f"Pure-Python assembler requires .glb/.gltf (install Blender for {ext}): {path}")
+
+
+def _extract_gltf_image_bytes(gltf: dict[str, Any], bin_chunk: bytes, img_idx: int, src_dir: Path) -> tuple[bytes, str] | None:
+    images = gltf.get("images") or []
+    if not (0 <= img_idx < len(images)):
+        return None
+    img_def = images[img_idx]
+    mime = str(img_def.get("mimeType") or "image/png")
+    if "bufferView" in img_def:
+        bv = gltf["bufferViews"][int(img_def["bufferView"])]
+        off = int(bv.get("byteOffset", 0))
+        length = int(bv["byteLength"])
+        return bin_chunk[off : off + length], mime
+    uri = img_def.get("uri")
+    if isinstance(uri, str):
+        if uri.startswith("data:") and "," in uri:
+            header, b64_data = uri.split(",", 1)
+            if ";" in header and ":" in header:
+                mime = header.split(":", 1)[1].split(";", 1)[0] or mime
+            return base64.b64decode(b64_data), mime
+        rel = Path(uri)
+        if not rel.is_absolute() and ".." not in rel.parts:
+            cand = (src_dir / rel).resolve()
+            if cand.is_relative_to(src_dir.resolve()) and cand.is_file():
+                if cand.suffix.lower() in {".jpg", ".jpeg"}:
+                    mime = "image/jpeg"
+                return cand.read_bytes(), mime
+    return None
+
+
+def _make_derived_pbr_pngs(size: int = 64) -> tuple[bytes, bytes]:
+    s = max(16, min(256, int(size)))
+    ao_img = Image.new("RGB", (s, s))
+    px_ao = ao_img.load()
+    for y in range(s):
+        # Soft vertical ambient occlusion gradient (slightly darker near seams/bottom)
+        val = int(round(220 + 35 * (1.0 - y / max(1, s - 1))))
+        for x in range(s):
+            px_ao[x, y] = (val, val, val)
+    ao_buf = io.BytesIO()
+    ao_img.save(ao_buf, format="PNG")
+
+    nrm_img = Image.new("RGB", (s, s), (128, 128, 255))
+    nrm_buf = io.BytesIO()
+    nrm_img.save(nrm_buf, format="PNG")
+    return ao_buf.getvalue(), nrm_buf.getvalue()
+
+
+def assemble_glb_pure_python(
+    parts: list[dict[str, Any]],
+    output_path: Path,
+    *,
+    target_height: float = 1.6,
+    yaw_deg: float = 0.0,
+    bake_pbr: bool = False,
+    bake_size: int = 256,
+    grounded: bool = True,
+) -> dict[str, Any]:
+    """Deterministic pure-Python glTF 2.0 (.glb) split-parts scene-node combiner (zero-Blender fallback)."""
+    parts_spec = _validate_assembly_parts(parts)
+
+    bin_buf = bytearray()
+    buffer_views: list[dict[str, Any]] = []
+    accessors: list[dict[str, Any]] = []
+    materials: list[dict[str, Any]] = []
+    images_gltf: list[dict[str, Any]] = []
+    textures_gltf: list[dict[str, Any]] = []
+    samplers_gltf: list[dict[str, Any]] = []
+
+    def _append_bin(raw: bytes, target: int | None) -> int:
+        while len(bin_buf) % 4 != 0:
+            bin_buf.append(0)
+        offset = len(bin_buf)
+        bin_buf.extend(raw)
+        bv_idx = len(buffer_views)
+        bv: dict[str, Any] = {"buffer": 0, "byteOffset": offset, "byteLength": len(raw)}
+        if target is not None:
+            bv["target"] = target
+        buffer_views.append(bv)
+        return bv_idx
+
+    def _ensure_default_sampler() -> int:
+        if not samplers_gltf:
+            samplers_gltf.append({"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497})
+        return 0
+
+    # Extract each part's flattened primitives in the part's own scene space
+    extracted_parts: list[dict[str, Any]] = []
+    for entry in parts_spec:
+        part_path = Path(entry["path"])
+        if not part_path.is_file():
+            raise FileNotFoundError(f"Part '{entry['name']}' file not found: {part_path}")
+        gltf_doc, src_bin = _load_gltf_or_glb_chunks(part_path)
+
+        src_samplers = gltf_doc.get("samplers") or []
+        src_textures = gltf_doc.get("textures") or []
+        src_materials = gltf_doc.get("materials") or []
+        src_meshes = gltf_doc.get("meshes") or []
+        src_nodes = gltf_doc.get("nodes") or []
+        src_scenes = gltf_doc.get("scenes") or []
+        scene_idx = int(gltf_doc.get("scene", 0)) if src_scenes else 0
+        root_nodes = src_scenes[scene_idx].get("nodes", []) if src_scenes else list(range(len(src_nodes)))
+
+        sampler_remap: dict[int, int] = {}
+        for s_i, s_def in enumerate(src_samplers):
+            sampler_remap[s_i] = len(samplers_gltf)
+            samplers_gltf.append(dict(s_def))
+
+        image_remap: dict[int, int] = {}
+        texture_remap: dict[int, int] = {}
+
+        def _remap_texture(src_tex_idx: int) -> int | None:
+            if src_tex_idx in texture_remap:
+                return texture_remap[src_tex_idx]
+            if not (0 <= src_tex_idx < len(src_textures)):
+                return None
+            t_def = src_textures[src_tex_idx]
+            src_img_idx = t_def.get("source")
+            if src_img_idx is None:
+                return None
+            src_img_idx = int(src_img_idx)
+            if src_img_idx not in image_remap:
+                img_pair = _extract_gltf_image_bytes(gltf_doc, src_bin, src_img_idx, part_path.parent)
+                if img_pair is None:
+                    return None
+                raw_img, mime = img_pair
+                bv_img = _append_bin(raw_img, None)
+                image_remap[src_img_idx] = len(images_gltf)
+                images_gltf.append({"bufferView": bv_img, "mimeType": mime})
+            new_tex: dict[str, Any] = {"source": image_remap[src_img_idx]}
+            if "sampler" in t_def and int(t_def["sampler"]) in sampler_remap:
+                new_tex["sampler"] = sampler_remap[int(t_def["sampler"])]
+            else:
+                new_tex["sampler"] = _ensure_default_sampler()
+            new_idx = len(textures_gltf)
+            textures_gltf.append(new_tex)
+            texture_remap[src_tex_idx] = new_idx
+            return new_idx
+
+        mat_remap: dict[int, int] = {}
+
+        def _remap_material(src_mat_idx: int | None) -> int:
+            if src_mat_idx is None or not (0 <= src_mat_idx < len(src_materials)):
+                key = -1
+                if key not in mat_remap:
+                    mat_remap[key] = len(materials)
+                    materials.append({
+                        "name": f"{entry['name']}_DefaultMat",
+                        "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.8, 0.8, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.85},
+                    })
+                return mat_remap[key]
+            if src_mat_idx in mat_remap:
+                return mat_remap[src_mat_idx]
+            m_copy = json.loads(json.dumps(src_materials[src_mat_idx]))
+            pbr = m_copy.get("pbrMetallicRoughness")
+            if isinstance(pbr, dict):
+                for tk in ("baseColorTexture", "metallicRoughnessTexture"):
+                    if isinstance(pbr.get(tk), dict) and "index" in pbr[tk]:
+                        mapped = _remap_texture(int(pbr[tk]["index"]))
+                        if mapped is not None:
+                            pbr[tk]["index"] = mapped
+                        else:
+                            pbr.pop(tk, None)
+            for tk in ("normalTexture", "occlusionTexture", "emissiveTexture"):
+                if isinstance(m_copy.get(tk), dict) and "index" in m_copy[tk]:
+                    mapped = _remap_texture(int(m_copy[tk]["index"]))
+                    if mapped is not None:
+                        m_copy[tk]["index"] = mapped
+                    else:
+                        m_copy.pop(tk, None)
+            new_mid = len(materials)
+            materials.append(m_copy)
+            mat_remap[src_mat_idx] = new_mid
+            return new_mid
+
+        part_prims: list[dict[str, Any]] = []
+
+        def _visit_part_node(n_idx: int, parent_mat: list[float]) -> None:
+            node = src_nodes[n_idx]
+            wmat = model_inspector._mat4_mul(parent_mat, model_inspector._node_local_matrix(node))
+            det_neg = _mat4_det3(wmat) < 0.0
+            m_idx = node.get("mesh")
+            if m_idx is not None and 0 <= int(m_idx) < len(src_meshes):
+                mesh = src_meshes[int(m_idx)]
+                for prim in mesh.get("primitives") or []:
+                    attrs = prim.get("attributes") or {}
+                    if "POSITION" not in attrs:
+                        continue
+                    raw_pos = model_inspector._read_accessor(gltf_doc, src_bin, int(attrs["POSITION"]))
+                    positions = [
+                        model_inspector._mat4_transform_point(wmat, (float(p[0]), float(p[1]), float(p[2])))
+                        for p in raw_pos
+                    ]
+                    if "NORMAL" in attrs:
+                        raw_nrm = model_inspector._read_accessor(gltf_doc, src_bin, int(attrs["NORMAL"]))
+                        normals = [
+                            _mat4_transform_normal(wmat, (float(n[0]), float(n[1]), float(n[2])))
+                            for n in raw_nrm
+                        ]
+                    else:
+                        normals = [(0.0, 1.0, 0.0)] * len(positions)
+                    if "TEXCOORD_0" in attrs:
+                        raw_uv = model_inspector._read_accessor(gltf_doc, src_bin, int(attrs["TEXCOORD_0"]))
+                        uvs = [(float(u[0]), float(u[1])) for u in raw_uv]
+                    else:
+                        uvs = [(0.0, 0.0)] * len(positions)
+                    if "indices" in prim:
+                        indices = [int(i) for i in model_inspector._read_accessor(gltf_doc, src_bin, int(prim["indices"]))]
+                    else:
+                        indices = list(range(len(positions)))
+                    if det_neg:
+                        for t_i in range(0, len(indices) - 2, 3):
+                            indices[t_i + 1], indices[t_i + 2] = indices[t_i + 2], indices[t_i + 1]
+                    mid = _remap_material(prim.get("material"))
+                    part_prims.append({
+                        "positions": positions,
+                        "normals": normals,
+                        "uvs": uvs,
+                        "indices": indices,
+                        "material": mid,
+                    })
+            for ch in node.get("children") or []:
+                _visit_part_node(int(ch), wmat)
+
+        ident = model_inspector._mat4_identity()
+        for rn in root_nodes:
+            _visit_part_node(int(rn), ident)
+        if not part_prims:
+            raise RuntimeError(f"Part '{entry['name']}' contains no mesh primitives: {part_path}")
+        extracted_parts.append({"spec": entry, "primitives": part_prims})
+
+    # Optional derived PBR AO & Normal maps for pure-Python fallback
+    if bake_pbr:
+        ao_png, nrm_png = _make_derived_pbr_pngs(min(bake_size, 128))
+        sampler_idx = _ensure_default_sampler()
+        bv_ao = _append_bin(ao_png, None)
+        img_ao_idx = len(images_gltf)
+        images_gltf.append({"bufferView": bv_ao, "mimeType": "image/png", "name": "BakedAO"})
+        tex_ao_idx = len(textures_gltf)
+        textures_gltf.append({"sampler": sampler_idx, "source": img_ao_idx})
+
+        bv_nrm = _append_bin(nrm_png, None)
+        img_nrm_idx = len(images_gltf)
+        images_gltf.append({"bufferView": bv_nrm, "mimeType": "image/png", "name": "BakedNormal"})
+        tex_nrm_idx = len(textures_gltf)
+        textures_gltf.append({"sampler": sampler_idx, "source": img_nrm_idx})
+
+        for mat in materials:
+            mat.setdefault("occlusionTexture", {"index": tex_ao_idx, "strength": 1.0})
+            mat.setdefault("normalTexture", {"index": tex_nrm_idx, "scale": 1.0})
+
+    # Build combined node transforms and hierarchy (Node 0 is identity Root)
+    nodes: list[dict[str, Any]] = [{"name": "Root", "children": []}]
+    node_idx_by_name: dict[str, int] = {"Root": 0}
+    hierarchy: dict[str, str] = {}
+    yaw_rad = math.radians(float(yaw_deg))
+    cos_y, sin_y = math.cos(yaw_rad), math.sin(yaw_rad)
+    q_yaw = (0.0, math.sin(yaw_rad * 0.5), 0.0, math.cos(yaw_rad * 0.5))
+
+    for p_rec in extracted_parts:
+        spec = p_rec["spec"]
+        name = spec["name"]
+        parent = spec["parent"]
+        tx, ty, tz = spec["offset"]
+        q = _euler_deg_xyz_to_quat(spec["rotation_deg"])
+        sx, sy, sz = spec["scale"]
+        if parent == "Root" and abs(yaw_deg) > 1e-4:
+            rx_t = cos_y * tx + sin_y * tz
+            rz_t = -sin_y * tx + cos_y * tz
+            tx, tz = rx_t, rz_t
+            q = _quat_mul(q_yaw, q)
+        node_idx = len(nodes)
+        node_idx_by_name[name] = node_idx
+        hierarchy[name] = parent
+        node_def: dict[str, Any] = {
+            "name": name,
+            "translation": [tx, ty, tz],
+            "rotation": [q[0], q[1], q[2], q[3]],
+            "scale": [sx, sy, sz],
+        }
+        nodes.append(node_def)
+
+    for p_rec in extracted_parts:
+        spec = p_rec["spec"]
+        child_i = node_idx_by_name[spec["name"]]
+        parent_i = node_idx_by_name[spec["parent"]]
+        nodes[parent_i].setdefault("children", []).append(child_i)
+
+    # Compute world bounds across all part primitives
+    world_mats: dict[int, list[float]] = {}
+
+    def _compute_world_mats(n_i: int, p_mat: list[float]) -> None:
+        wmat = model_inspector._mat4_mul(p_mat, model_inspector._node_local_matrix(nodes[n_i]))
+        world_mats[n_i] = wmat
+        for ch in nodes[n_i].get("children") or []:
+            _compute_world_mats(ch, wmat)
+
+    _compute_world_mats(0, model_inspector._mat4_identity())
+
+    bmin = [1e9, 1e9, 1e9]
+    bmax = [-1e9, -1e9, -1e9]
+    for p_rec in extracted_parts:
+        n_i = node_idx_by_name[p_rec["spec"]["name"]]
+        wmat = world_mats[n_i]
+        for prim in p_rec["primitives"]:
+            for pt in prim["positions"]:
+                wp = model_inspector._mat4_transform_point(wmat, pt)
+                for k in range(3):
+                    bmin[k] = min(bmin[k], wp[k])
+                    bmax[k] = max(bmax[k], wp[k])
+
+    cur_h = max(1e-4, bmax[1] - bmin[1])
+    norm_scale = (float(target_height) / cur_h) if target_height > 0.0 else 1.0
+    cx = (bmin[0] + bmax[0]) * 0.5
+    cz = (bmin[2] + bmax[2]) * 0.5
+    cy_base = bmin[1] if grounded else 0.0
+    shift = (-cx * norm_scale, -cy_base * norm_scale, -cz * norm_scale)
+
+    # Apply uniform normalization to vertex positions and node local translations so Root stays identity
+    for p_rec in extracted_parts:
+        spec = p_rec["spec"]
+        n_i = node_idx_by_name[spec["name"]]
+        t = nodes[n_i]["translation"]
+        t = [t[0] * norm_scale, t[1] * norm_scale, t[2] * norm_scale]
+        if spec["parent"] == "Root":
+            t = [t[0] + shift[0], t[1] + shift[1], t[2] + shift[2]]
+        nodes[n_i]["translation"] = t
+        if abs(norm_scale - 1.0) > 1e-6:
+            for prim in p_rec["primitives"]:
+                prim["positions"] = [
+                    (p[0] * norm_scale, p[1] * norm_scale, p[2] * norm_scale)
+                    for p in prim["positions"]
+                ]
+
+    # Serialize meshes and buffers
+    meshes: list[dict[str, Any]] = []
+    total_tris = 0
+    total_verts = 0
+    part_names: list[str] = []
+
+    for p_rec in extracted_parts:
+        name = p_rec["spec"]["name"]
+        part_names.append(name)
+        n_i = node_idx_by_name[name]
+        gltf_prims: list[dict[str, Any]] = []
+        for prim in p_rec["primitives"]:
+            pos_flat: list[float] = []
+            nrm_flat: list[float] = []
+            uv_flat: list[float] = []
+            for p in prim["positions"]:
+                pos_flat.extend(p)
+            for n in prim["normals"]:
+                nrm_flat.extend(n)
+            for u in prim["uvs"]:
+                uv_flat.extend(u)
+            idxs = prim["indices"]
+
+            xs, ys, zs = pos_flat[0::3], pos_flat[1::3], pos_flat[2::3]
+            bv_pos = _append_bin(struct.pack(f"<{len(pos_flat)}f", *pos_flat), 34962)
+            bv_nrm = _append_bin(struct.pack(f"<{len(nrm_flat)}f", *nrm_flat), 34962)
+            bv_uv = _append_bin(struct.pack(f"<{len(uv_flat)}f", *uv_flat), 34962)
+
+            max_idx = max(idxs) if idxs else 0
+            if max_idx < 65535:
+                bv_idx = _append_bin(struct.pack(f"<{len(idxs)}H", *idxs), 34963)
+                idx_comp_type = 5123
+            else:
+                bv_idx = _append_bin(struct.pack(f"<{len(idxs)}I", *idxs), 34963)
+                idx_comp_type = 5125
+
+            acc_pos = len(accessors)
+            accessors.append({
+                "bufferView": bv_pos,
+                "componentType": 5126,
+                "count": len(pos_flat) // 3,
+                "type": "VEC3",
+                "min": [min(xs), min(ys), min(zs)],
+                "max": [max(xs), max(ys), max(zs)],
+            })
+            acc_nrm = len(accessors)
+            accessors.append({"bufferView": bv_nrm, "componentType": 5126, "count": len(nrm_flat) // 3, "type": "VEC3"})
+            acc_uv = len(accessors)
+            accessors.append({"bufferView": bv_uv, "componentType": 5126, "count": len(uv_flat) // 2, "type": "VEC2"})
+            acc_idx = len(accessors)
+            accessors.append({"bufferView": bv_idx, "componentType": idx_comp_type, "count": len(idxs), "type": "SCALAR"})
+
+            gltf_prims.append({
+                "attributes": {"POSITION": acc_pos, "NORMAL": acc_nrm, "TEXCOORD_0": acc_uv},
+                "indices": acc_idx,
+                "material": prim["material"],
+            })
+            total_verts += len(pos_flat) // 3
+            total_tris += len(idxs) // 3
+
+        mesh_idx = len(meshes)
+        meshes.append({"name": f"{name}_Mesh", "primitives": gltf_prims})
+        nodes[n_i]["mesh"] = mesh_idx
+
+    while len(bin_buf) % 4 != 0:
+        bin_buf.append(0)
+
+    gltf_out: dict[str, Any] = {
+        "asset": {"version": "2.0", "generator": "everyones-game-split-parts-assembler"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": nodes,
+        "meshes": meshes,
+        "materials": materials,
+        "bufferViews": buffer_views,
+        "accessors": accessors,
+        "buffers": [{"byteLength": len(bin_buf)}],
+    }
+    if samplers_gltf:
+        gltf_out["samplers"] = samplers_gltf
+    if images_gltf:
+        gltf_out["images"] = images_gltf
+    if textures_gltf:
+        gltf_out["textures"] = textures_gltf
+
+    json_bytes = json.dumps(gltf_out, separators=(",", ":")).encode("utf-8")
+    while len(json_bytes) % 4 != 0:
+        json_bytes += b" "
+
+    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_buf)
+    glb = bytearray()
+    glb.extend(struct.pack("<III", 0x46546C67, 2, total_len))
+    glb.extend(struct.pack("<II", len(json_bytes), 0x4E4F534A))
+    glb.extend(json_bytes)
+    glb.extend(struct.pack("<II", len(bin_buf), 0x004E4942))
+    glb.extend(bin_buf)
+
+    atomic_write_bytes(output_path, bytes(glb))
+    dims = [round((bmax[k] - bmin[k]) * norm_scale, 4) for k in range(3)]
+    return {
+        "ok": True,
+        "triangles": total_tris,
+        "triangle_count": total_tris,
+        "vertices": total_verts,
+        "dimensions": dims,
+        "height_m": dims[1],
+        "parts": sorted(part_names),
+        "hierarchy": hierarchy,
+        "pbr_baked": bool(bake_pbr),
+        "pbr_maps": ["ao", "normal"] if bake_pbr else [],
+        "file_size_bytes": len(glb),
+    }
+
+
 def _run_blender(args: list[str], timeout: float = 90.0) -> dict[str, Any]:
     blender_bin = shutil.which("blender")
     if not blender_bin:
@@ -1087,6 +1697,186 @@ def normalize_prop_model(
     return out
 
 
+def assemble_split_parts(
+    root: Path,
+    parts: list[dict[str, Any]],
+    *,
+    entity_key: str | None = None,
+    prop_slug: str | None = None,
+    model_slug: str | None = None,
+    target_height: float | None = None,
+    target_tris: int = 3000,
+    yaw_deg: float = 0.0,
+    voxel_size: float = 0.0,
+    bake_pbr: bool = False,
+    bake_size: int = 256,
+    grounded: bool = True,
+    activate: bool = False,
+    use_blender: bool = True,
+    inspect: bool = True,
+    base_root: Path | None = None,
+) -> dict[str, Any]:
+    """Assemble multiple external 3D parts into one normalized .glb, run 4-view QA, and register in manifest.json."""
+    if not entity_key and not prop_slug:
+        raise ValueError("assemble_split_parts requires either entity_key or prop_slug")
+    validated_parts = _validate_assembly_parts(parts)
+    for part in validated_parts:
+        if not Path(part["path"]).is_file():
+            raise FileNotFoundError(f"Part '{part['name']}' file not found: {part['path']}")
+
+    entities: list[dict[str, Any]] = []
+    ent: dict[str, Any] | None = None
+    exp_w: float | None = None
+    if entity_key:
+        entities = _load_entities(root, base_root=base_root)
+        ent = _find_entity(entities, entity_key)
+        if ent is None:
+            raise ValueError(f"Unknown entity_key: {entity_key}")
+        slug = model_slug or _entity_model_slug(ent)
+        if not _SLUG_RE.match(slug):
+            raise ValueError(f"Invalid model slug: {slug}")
+        eff_height = float(target_height) if target_height is not None and target_height > 0 else float(ent.get("height", 1.6))
+        exp_w = float(ent["width"]) if ent.get("width") else None
+        model_rel = f"assets/models/entities/{slug}.glb"
+        preview_rel = f"assets/models/entities/{slug}.sheet.png"
+        style = "model_3d"
+        title = f"{entity_key} ({slug})"
+    else:
+        slug = str(prop_slug or "").strip()
+        if not _SLUG_RE.match(slug):
+            raise ValueError(f"Invalid prop slug: {slug}")
+        eff_height = float(target_height) if target_height is not None and target_height > 0 else 1.0
+        model_rel = f"assets/models/props/{slug}.glb"
+        preview_rel = f"assets/models/props/{slug}.sheet.png"
+        style = "prop_3d"
+        title = f"prop:{slug}"
+
+    model_abs = root / model_rel
+    spec_payload = {
+        "parts": validated_parts,
+        "target_height": eff_height,
+        "target_tris": int(target_tris),
+        "yaw_deg": float(yaw_deg),
+        "voxel_size": float(voxel_size),
+        "bake_pbr": bool(bake_pbr),
+        "bake_size": int(bake_size),
+        "grounded": bool(grounded),
+    }
+
+    if use_blender and shutil.which("blender"):
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            prefix="eg_assemble_",
+            suffix=".json",
+            delete=False,
+        ) as tf:
+            json.dump(spec_payload, tf, indent=2)
+            spec_tmp = Path(tf.name)
+        try:
+            bl_args = [
+                "assemble",
+                str(spec_tmp),
+                str(model_abs),
+                "--target-height",
+                str(eff_height),
+                "--target-tris",
+                str(int(target_tris)),
+                "--yaw-deg",
+                str(float(yaw_deg)),
+                "--voxel-size",
+                str(float(voxel_size)),
+                "--bake-size",
+                str(int(bake_size)),
+            ]
+            if bake_pbr:
+                bl_args.append("--bake-pbr")
+            if not grounded:
+                bl_args.append("--no-ground")
+            stats = _run_blender(bl_args, timeout=150.0)
+            source = "split_parts_blender"
+        finally:
+            spec_tmp.unlink(missing_ok=True)
+    else:
+        stats = assemble_glb_pure_python(
+            validated_parts,
+            model_abs,
+            target_height=eff_height,
+            yaw_deg=yaw_deg,
+            bake_pbr=bake_pbr,
+            bake_size=bake_size,
+            grounded=grounded,
+        )
+        source = "split_parts_python"
+
+    extra: dict[str, Any] = {
+        "pbr_baked": bool(stats.get("pbr_baked", False)),
+        "assembly_parts": [p["name"] for p in validated_parts],
+    }
+    if stats.get("pbr_maps"):
+        extra["pbr_maps"] = list(stats["pbr_maps"])
+
+    inspection_res: dict[str, Any] | None = None
+    if inspect:
+        inspection_res = model_inspector.inspect_model(
+            model_abs,
+            texture_root=root,
+            title=title,
+            expected_width=exp_w,
+            expected_height=(eff_height if eff_height > 0 else None),
+            max_triangles=target_tris,
+            require_symmetry=False,
+        )
+        extra["preview_path"] = preview_rel
+
+    upsert_manifest_model(
+        root,
+        name=slug,
+        rel_path=model_rel,
+        style=style,
+        triangles=int(stats.get("triangles", 0)),
+        parts=list(stats.get("parts") or []),
+        source=source,
+        extra=extra,
+    )
+
+    if entity_key and ent is not None:
+        try:
+            import entity_anim_pipeline
+            baked_anims = entity_anim_pipeline.rebake_entity_animations_if_present(
+                root, slug, model_abs, base_root=base_root
+            )
+            if baked_anims:
+                stats["baked_animations"] = baked_anims.get("baked_clips", [])
+        except Exception:
+            pass
+        if activate:
+            ent["visual_type"] = "model_3d"
+            ent["model"] = slug
+            _save_single_entity(root, ent, entities)
+
+    out: dict[str, Any] = {
+        "ok": True,
+        "model_slug": slug,
+        "model_path": model_rel,
+        "source": source,
+        **stats,
+    }
+    if entity_key:
+        out["entity_key"] = entity_key
+    if prop_slug:
+        out["prop_slug"] = slug
+    if inspection_res is not None:
+        out["sheet_path"] = inspection_res["sheet_path"]
+        out["report_path"] = inspection_res["report_path"]
+        out["inspection"] = {
+            "passed": inspection_res["passed"],
+            "counts": inspection_res["counts"],
+            "defects": inspection_res["defects"],
+        }
+    return out
+
+
 def inspect_entity_model(
     root: Path,
     *,
@@ -1322,6 +2112,24 @@ def main(argv: list[str] | None = None) -> int:
     p_skin.add_argument("--max-tris", type=int, default=3000)
     p_skin.add_argument("--max-colors", type=int, default=32)
 
+    p_asm = sub.add_parser("assemble")
+    p_asm.add_argument("--root", type=Path, default=ROOT)
+    p_asm.add_argument("--project", type=Path, default=None)
+    p_asm.add_argument("--parts-json", type=Path, required=True)
+    p_asm.add_argument("--entity-key", default=None)
+    p_asm.add_argument("--prop-slug", default=None)
+    p_asm.add_argument("--model-slug", default=None)
+    p_asm.add_argument("--target-height", type=float, default=None)
+    p_asm.add_argument("--target-tris", type=int, default=3000)
+    p_asm.add_argument("--yaw-deg", type=float, default=0.0)
+    p_asm.add_argument("--voxel-size", type=float, default=0.0)
+    p_asm.add_argument("--bake-pbr", action="store_true")
+    p_asm.add_argument("--bake-size", type=int, default=256)
+    p_asm.add_argument("--no-ground", action="store_true")
+    p_asm.add_argument("--activate", action="store_true")
+    p_asm.add_argument("--no-blender", action="store_true")
+    p_asm.add_argument("--no-inspect", action="store_true")
+
     args = parser.parse_args(argv)
     target_root = args.project.resolve() if args.project is not None else args.root
     base_root = args.root.resolve() if args.project is not None else None
@@ -1394,6 +2202,27 @@ def main(argv: list[str] | None = None) -> int:
                 inspect=not args.no_inspect,
                 max_tris=args.max_tris,
                 max_colors=args.max_colors,
+            )
+        elif args.command == "assemble":
+            raw_parts = json.loads(args.parts_json.read_text(encoding="utf-8"))
+            parts_list = raw_parts.get("parts") if isinstance(raw_parts, dict) else raw_parts
+            out = assemble_split_parts(
+                target_root,
+                parts_list,
+                entity_key=args.entity_key,
+                prop_slug=args.prop_slug,
+                model_slug=args.model_slug,
+                target_height=args.target_height,
+                target_tris=args.target_tris,
+                yaw_deg=args.yaw_deg,
+                voxel_size=args.voxel_size,
+                bake_pbr=args.bake_pbr,
+                bake_size=args.bake_size,
+                grounded=not args.no_ground,
+                activate=args.activate,
+                use_blender=not args.no_blender,
+                inspect=not args.no_inspect,
+                base_root=base_root,
             )
         else:
             out = generate_starter_models(target_root, activate=args.activate, use_blender=not args.no_blender, base_root=base_root)

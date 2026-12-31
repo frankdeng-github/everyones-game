@@ -199,7 +199,6 @@ fn async_egr_region_and_world_meta_round_trip() {
         srv.tick(0.05);
         let save_res = srv.execute_command_direct("/save");
         assert!(save_res.ok);
-        std::thread::sleep(Duration::from_millis(100));
     }
 
     assert!(dir.join(WORLD_META_FILE).is_file());
@@ -215,7 +214,7 @@ fn async_egr_region_and_world_meta_round_trip() {
             dir.clone(),
             Box::new(server_tx),
         );
-        for _ in 0..20 {
+        for _ in 0..200 {
             srv2.tick(0.05);
             if srv2
                 .get_chunk(&DimChunkPos::new(
@@ -672,21 +671,37 @@ fn player_at_sea_level_keeps_mountain_peak_and_lake_chunks_loaded() {
         y: 14.0,
         z: 0.5,
     }));
-    for _ in 0..40 {
-        srv.tick(0.05);
-    }
 
     let mut loaded_ys = std::collections::HashSet::new();
-    while let Some(pkt) = client_tx.try_recv() {
-        match pkt {
-            ServerPacket::ChunkLoaded { pos, .. } if pos.pos.x == 0 && pos.pos.z == 0 => {
-                loaded_ys.insert(pos.pos.y);
+    let drain_vertical = |client_tx: &dyn ClientTransport,
+                          loaded_ys: &mut std::collections::HashSet<i32>| {
+        while let Some(pkt) = client_tx.try_recv() {
+            match pkt {
+                ServerPacket::ChunkLoaded { pos, .. } if pos.pos.x == 0 && pos.pos.z == 0 => {
+                    loaded_ys.insert(pos.pos.y);
+                }
+                ServerPacket::ChunkUnloaded { pos } if pos.pos.x == 0 && pos.pos.z == 0 => {
+                    loaded_ys.remove(&pos.pos.y);
+                }
+                _ => {}
             }
-            ServerPacket::ChunkUnloaded { pos } if pos.pos.x == 0 && pos.pos.z == 0 => {
-                loaded_ys.remove(&pos.pos.y);
-            }
-            _ => {}
         }
+    };
+
+    // Wait for async GenPool to deliver all 5 vertical chunks (cy = -1..=3) under load.
+    for _ in 0..200 {
+        srv.tick(0.05);
+        drain_vertical(&client_tx, &mut loaded_ys);
+        if (-1..=3).all(|cy| loaded_ys.contains(&cy)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Tick past the 1-tick unload grace period to verify none of cy = -1..=3 unload.
+    for _ in 0..10 {
+        srv.tick(0.05);
+        drain_vertical(&client_tx, &mut loaded_ys);
     }
 
     for expected_cy in -1..=3 {
@@ -846,9 +861,11 @@ fn hold_to_mine_tool_tiers_durability_penalties_and_cooldown() {
         }
     }
     assert_eq!(srv.get_chunk(&dpos).unwrap().get(3, 5, 3), 0);
+    let drops = srv.snapshot().dropped_items;
     assert!(
-        srv.snapshot().dropped_items.is_empty(),
-        "mining stone without a pickaxe must NOT drop cobblestone"
+        drops.is_empty(),
+        "mining stone without a pickaxe must NOT drop cobblestone; got: {:?}",
+        drops
     );
 
     // 2. Equip wood_pickaxe: stone breaks in ~23 ticks, drops cobblestone, wears 1 durability, and triggers 5-tick cooldown.
@@ -1444,9 +1461,11 @@ fn combat_cooldown_iframes_crits_knockback_and_creative_mode() {
     }));
     srv.tick(0.05);
     assert_eq!(srv.get_chunk(&dpos).unwrap().get(4, 5, 4), 0);
+    let drops = srv.snapshot().dropped_items;
     assert!(
-        srv.snapshot().dropped_items.is_empty(),
-        "creative break must not spawn dropped items"
+        drops.is_empty(),
+        "creative break must not spawn dropped items; got: {:?}",
+        drops
     );
     let planks_before = srv
         .snapshot()
@@ -1548,6 +1567,15 @@ fn day_night_torch_water_flow_falling_sand_and_random_ticks() {
     let d1 = DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(1, 0, 0));
     srv.insert_chunk_for_test(d0.clone(), c0);
     srv.insert_chunk_for_test(d1, c1);
+    // Pre-insert adjacent +Z chunks so (14, 5, 14) leaf decay never waits on async GenPool.
+    srv.insert_chunk_for_test(
+        DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 1)),
+        ChunkData::new(ChunkPos::new(0, 0, 1)),
+    );
+    srv.insert_chunk_for_test(
+        DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(1, 0, 1)),
+        ChunkData::new(ChunkPos::new(1, 0, 1)),
+    );
     for cy in 1..=3 {
         srv.insert_chunk_for_test(
             DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, cy, 0)),
@@ -1613,9 +1641,18 @@ fn day_night_torch_water_flow_falling_sand_and_random_ticks() {
     }
     assert!(got_light_pkt, "placing torch must emit ChunkLightUpdated");
 
-    // Persist night time via /save and verify reload restores day_time_ticks
+    // Persist night time via /save and wait deterministically for atomic world_meta.json flush
     assert!(srv.execute_command_direct("/save").ok);
-    std::thread::sleep(std::time::Duration::from_millis(80));
+    let meta_path = dir.join(WORLD_META_FILE);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !meta_path.is_file() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        meta_path.is_file(),
+        "timed out waiting for world_meta.json flush at {:?}",
+        meta_path
+    );
     srv.tick(0.05);
     {
         let (_c2, s2) = LocalTransport::pair();
