@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import bpy
-from mathutils import Vector
+from mathutils import Euler, Matrix, Vector
 
 
 def _clear_scene() -> None:
@@ -340,6 +340,422 @@ def cmd_build(blueprint_path: Path, output_path: Path, texture_root: Path | None
     )
 
 
+def _import_3d_file(input_path: Path) -> None:
+    ext = input_path.suffix.lower()
+    if ext in {".glb", ".gltf"}:
+        bpy.ops.import_scene.gltf(filepath=str(input_path))
+    elif ext == ".obj":
+        bpy.ops.wm.obj_import(filepath=str(input_path))
+    elif ext == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=str(input_path))
+    else:
+        raise ValueError(f"Unsupported 3D format: {ext}")
+
+
+def _gltf_vec3_to_blender(v: list[float] | tuple[float, ...]) -> Vector:
+    # glTF Y-up (x, y, z) -> Blender Z-up (x, -z, y)
+    return Vector((float(v[0]), -float(v[2]), float(v[1])))
+
+
+def _gltf_scale_to_blender(v: list[float] | tuple[float, ...] | float) -> Vector:
+    if isinstance(v, (int, float)):
+        s = float(v)
+        return Vector((s, s, s))
+    # glTF Y-up scale (sx, sy, sz) -> Blender Z-up scale (sx, sz, sy)
+    return Vector((float(v[0]), float(v[2]), float(v[1])))
+
+
+def _gltf_euler_deg_to_blender(rot_deg: list[float] | tuple[float, ...]) -> Euler:
+    rx, ry, rz = [math.radians(float(a)) for a in rot_deg]
+    # Change-of-basis C maps glTF (x, y, z) -> Blender (x, -z, y)
+    c_mat = Matrix(((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)))
+    m_gltf = Euler((rx, ry, rz), "XYZ").to_matrix()
+    m_bl = c_mat @ m_gltf @ c_mat.transposed()
+    return m_bl.to_euler("XYZ")
+
+
+def _validate_part_hierarchy(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not isinstance(parts, list) or not parts:
+        raise ValueError("Assembly spec must contain a non-empty 'parts' list")
+    by_name: dict[str, dict[str, Any]] = {}
+    ordered: list[dict[str, Any]] = []
+    for raw in parts:
+        if not isinstance(raw, dict):
+            raise ValueError("Each part spec must be an object")
+        name = str(raw.get("name") or "").strip()
+        if not name or name == "Root":
+            raise ValueError(f"Invalid part name: {name!r}")
+        if name in by_name:
+            raise ValueError(f"Duplicate part name: {name!r}")
+        path_str = str(raw.get("path") or "").strip()
+        if not path_str:
+            raise ValueError(f"Part '{name}' missing 'path'")
+        parent = str(raw.get("parent") or "Root").strip() or "Root"
+        offset = raw.get("offset") or [0.0, 0.0, 0.0]
+        rot_deg = raw.get("rotation_deg") or [0.0, 0.0, 0.0]
+        scale = raw.get("scale", [1.0, 1.0, 1.0])
+        if isinstance(scale, (int, float)):
+            scale = [float(scale), float(scale), float(scale)]
+        if len(offset) != 3 or len(rot_deg) != 3 or len(scale) != 3:
+            raise ValueError(f"Part '{name}' offset/rotation_deg/scale must be 3-element vectors")
+        entry = {
+            "name": name,
+            "path": path_str,
+            "parent": parent,
+            "offset": [float(x) for x in offset],
+            "rotation_deg": [float(x) for x in rot_deg],
+            "scale": [float(x) for x in scale],
+        }
+        by_name[name] = entry
+        ordered.append(entry)
+
+    for entry in ordered:
+        parent = entry["parent"]
+        if parent != "Root" and parent not in by_name:
+            raise ValueError(f"Part '{entry['name']}' references unknown parent '{parent}'")
+
+    # Cycle detection
+    for entry in ordered:
+        seen: set[str] = set()
+        cur = entry["name"]
+        while cur != "Root":
+            if cur in seen:
+                raise ValueError(f"Cycle detected in part hierarchy involving '{cur}'")
+            seen.add(cur)
+            cur = by_name[cur]["parent"]
+
+    return ordered
+
+
+def _select_only(obj: bpy.types.Object) -> None:
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def _import_part_as_single_mesh(part_name: str, part_path: Path) -> bpy.types.Object:
+    before = set(bpy.context.scene.objects)
+    _import_3d_file(part_path)
+    bpy.context.view_layer.update()
+
+    new_objs = [o for o in bpy.context.scene.objects if o not in before]
+    exported_new = [o for o in new_objs if _is_exported_scene_obj(o)]
+    new_meshes = [o for o in exported_new if o.type == "MESH"]
+    if not new_meshes:
+        raise RuntimeError(f"Part '{part_name}' file contains no mesh objects: {part_path}")
+
+    # Bake each imported mesh's world transform into its mesh data so the part's file origin is its socket pivot.
+    for m_obj in new_meshes:
+        world_mat = m_obj.matrix_world.copy()
+        m_obj.data = m_obj.data.copy()
+        m_obj.data.transform(world_mat)
+        if world_mat.determinant() < 0.0:
+            m_obj.data.flip_normals()
+        m_obj.parent = None
+        m_obj.matrix_parent_inverse.identity()
+        m_obj.matrix_world = Matrix.Identity(4)
+
+    # Remove non-mesh helper empties/cameras/lights from this import.
+    mesh_set = set(new_meshes)
+    for o in new_objs:
+        if o not in mesh_set:
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    if len(new_meshes) > 1:
+        bpy.ops.object.select_all(action="DESELECT")
+        for m_obj in new_meshes:
+            m_obj.select_set(True)
+        bpy.context.view_layer.objects.active = new_meshes[0]
+        bpy.ops.object.join()
+        part_obj = bpy.context.view_layer.objects.active
+    else:
+        part_obj = new_meshes[0]
+
+    part_obj.name = part_name
+    part_obj.data.name = f"{part_name}_Mesh"
+    return part_obj
+
+
+def _material_has_base_color_texture(mat: bpy.types.Material) -> bool:
+    if mat.node_tree is None:
+        return False
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    if bsdf is None or "Base Color" not in bsdf.inputs:
+        return False
+    return bool(bsdf.inputs["Base Color"].is_linked)
+
+
+def _get_or_create_gltf_settings_group() -> bpy.types.NodeTree:
+    existing = bpy.data.node_groups.get("glTF Settings")
+    if existing is not None:
+        return existing
+    ng = bpy.data.node_groups.new("glTF Settings", "ShaderNodeTree")
+    ng.interface.new_socket(name="Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
+    return ng
+
+
+def _bake_pbr_maps_for_objects(mesh_objs: list[bpy.types.Object], bake_size: int = 256) -> list[str]:
+    size = max(64, min(2048, int(bake_size)))
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 8
+    scene.cycles.use_denoising = False
+    gltf_ng = _get_or_create_gltf_settings_group()
+
+    for obj in mesh_objs:
+        if not obj.data.materials:
+            mat = bpy.data.materials.new(name=f"{obj.name}_Mat")
+            if mat.node_tree is None:
+                mat.use_nodes = True
+            obj.data.materials.append(mat)
+        else:
+            for slot_idx in range(len(obj.data.materials)):
+                src_mat = obj.data.materials[slot_idx]
+                if src_mat is None:
+                    src_mat = bpy.data.materials.new(name=f"{obj.name}_Mat_{slot_idx}")
+                    if src_mat.node_tree is None:
+                        src_mat.use_nodes = True
+                else:
+                    src_mat = src_mat.copy()
+                    src_mat.name = f"{obj.name}_{src_mat.name}"
+                    if src_mat.node_tree is None:
+                        src_mat.use_nodes = True
+                obj.data.materials[slot_idx] = src_mat
+
+        has_base_tex = any(_material_has_base_color_texture(m) for m in obj.data.materials if m is not None)
+        orig_uv_name: str | None = obj.data.uv_layers[0].name if len(obj.data.uv_layers) > 0 else None
+        bake_uv_name: str | None = None
+
+        if has_base_tex and orig_uv_name is not None:
+            bake_uv = obj.data.uv_layers.new(name="PBRBakeUV")
+            obj.data.uv_layers.active = bake_uv
+            bake_uv_name = bake_uv.name
+        else:
+            if len(obj.data.uv_layers) == 0:
+                uv = obj.data.uv_layers.new(name="UVMap")
+                obj.data.uv_layers.active = uv
+            else:
+                obj.data.uv_layers.active = obj.data.uv_layers[0]
+
+        _select_only(obj)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=0.02)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        img_ao = bpy.data.images.new(f"{obj.name}_AO", width=size, height=size)
+        img_ao.colorspace_settings.name = "Non-Color"
+        img_nrm = bpy.data.images.new(f"{obj.name}_Normal", width=size, height=size)
+        img_nrm.colorspace_settings.name = "Non-Color"
+
+        ao_nodes: list[tuple[bpy.types.Material, Any]] = []
+        nrm_nodes: list[tuple[bpy.types.Material, Any]] = []
+        for mat in obj.data.materials:
+            if mat is None or mat.node_tree is None:
+                continue
+            nodes = mat.node_tree.nodes
+            t_ao = nodes.new("ShaderNodeTexImage")
+            t_ao.image = img_ao
+            nodes.active = t_ao
+            ao_nodes.append((mat, t_ao))
+
+        _select_only(obj)
+        bpy.ops.object.bake(type="AO", margin=2)
+
+        for mat in obj.data.materials:
+            if mat is None or mat.node_tree is None:
+                continue
+            nodes = mat.node_tree.nodes
+            t_nrm = nodes.new("ShaderNodeTexImage")
+            t_nrm.image = img_nrm
+            nodes.active = t_nrm
+            nrm_nodes.append((mat, t_nrm))
+
+        _select_only(obj)
+        bpy.ops.object.bake(type="NORMAL", margin=2)
+
+        img_ao.pack()
+        img_nrm.pack()
+
+        ao_by_mat = {mat: node for mat, node in ao_nodes}
+        nrm_by_mat = {mat: node for mat, node in nrm_nodes}
+        for mat in obj.data.materials:
+            if mat is None or mat.node_tree is None:
+                continue
+            nodes = mat.node_tree.nodes
+            links = mat.node_tree.links
+            bsdf = nodes.get("Principled BSDF")
+            t_ao = ao_by_mat.get(mat)
+            t_nrm = nrm_by_mat.get(mat)
+
+            if bake_uv_name is not None:
+                uv_node = nodes.new("ShaderNodeUVMap")
+                uv_node.uv_map = bake_uv_name
+                if t_ao is not None:
+                    links.new(uv_node.outputs["UV"], t_ao.inputs["Vector"])
+                if t_nrm is not None:
+                    links.new(uv_node.outputs["UV"], t_nrm.inputs["Vector"])
+
+            if bsdf is not None and t_nrm is not None and "Normal" in bsdf.inputs:
+                nrm_map = nodes.new("ShaderNodeNormalMap")
+                links.new(t_nrm.outputs["Color"], nrm_map.inputs["Color"])
+                links.new(nrm_map.outputs["Normal"], bsdf.inputs["Normal"])
+
+            if t_ao is not None:
+                grp = nodes.new("ShaderNodeGroup")
+                grp.node_tree = gltf_ng
+                links.new(t_ao.outputs["Color"], grp.inputs["Occlusion"])
+
+        if orig_uv_name is not None and orig_uv_name in obj.data.uv_layers:
+            obj.data.uv_layers[orig_uv_name].active_render = True
+            obj.data.uv_layers.active = obj.data.uv_layers[orig_uv_name]
+
+    return ["ao", "normal"]
+
+
+def cmd_assemble(
+    spec_path: Path,
+    output_path: Path,
+    *,
+    target_height: float | None = None,
+    target_tris: int | None = None,
+    yaw_deg: float | None = None,
+    voxel_size: float | None = None,
+    bake_pbr: bool | None = None,
+    bake_size: int | None = None,
+    grounded: bool | None = None,
+) -> None:
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    parts_spec = _validate_part_hierarchy(spec.get("parts") or [])
+
+    eff_height = float(spec.get("target_height", 1.6)) if target_height is None else float(target_height)
+    eff_tris = int(spec.get("target_tris", 3000)) if target_tris is None else int(target_tris)
+    eff_yaw = float(spec.get("yaw_deg", 0.0)) if yaw_deg is None else float(yaw_deg)
+    eff_voxel = float(spec.get("voxel_size", 0.0)) if voxel_size is None else float(voxel_size)
+    eff_bake = bool(spec.get("bake_pbr", False)) if bake_pbr is None else bool(bake_pbr)
+    eff_bake_size = int(spec.get("bake_size", 256)) if bake_size is None else int(bake_size)
+    eff_grounded = bool(spec.get("grounded", True)) if grounded is None else bool(grounded)
+
+    _clear_scene()
+    root_obj = bpy.data.objects.new("__EG_AssembleRoot__", None)
+    bpy.context.collection.objects.link(root_obj)
+
+    part_objs: dict[str, bpy.types.Object] = {}
+    for entry in parts_spec:
+        part_path = Path(entry["path"])
+        if not part_path.is_file():
+            raise FileNotFoundError(f"Part '{entry['name']}' file not found: {part_path}")
+        part_objs[entry["name"]] = _import_part_as_single_mesh(entry["name"], part_path)
+
+    root_obj.name = "Root"
+    hierarchy: dict[str, str] = {}
+    for entry in parts_spec:
+        obj = part_objs[entry["name"]]
+        parent_name = entry["parent"]
+        parent_obj = root_obj if parent_name == "Root" else part_objs[parent_name]
+        obj.parent = parent_obj
+        obj.matrix_parent_inverse.identity()
+        obj.location = _gltf_vec3_to_blender(entry["offset"])
+        obj.rotation_mode = "XYZ"
+        obj.rotation_euler = _gltf_euler_deg_to_blender(entry["rotation_deg"])
+        obj.scale = _gltf_scale_to_blender(entry["scale"])
+        hierarchy[entry["name"]] = parent_name
+    bpy.context.view_layer.update()
+
+    if abs(eff_yaw) > 1e-4:
+        rad = math.radians(eff_yaw)
+        rot_z = Matrix.Rotation(rad, 3, "Z")
+        for obj in part_objs.values():
+            if obj.parent == root_obj:
+                obj.location = rot_z @ obj.location
+                cur_m = obj.rotation_euler.to_matrix()
+                obj.rotation_euler = (rot_z @ cur_m).to_euler("XYZ")
+        bpy.context.view_layer.update()
+
+    # Compute world bounds in Blender Z-up
+    min_v = Vector((1e9, 1e9, 1e9))
+    max_v = Vector((-1e9, -1e9, -1e9))
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    for obj in part_objs.values():
+        eo = obj.evaluated_get(depsgraph)
+        m = eo.to_mesh()
+        for v in m.vertices:
+            wco = obj.matrix_world @ v.co
+            min_v.x = min(min_v.x, wco.x)
+            min_v.y = min(min_v.y, wco.y)
+            min_v.z = min(min_v.z, wco.z)
+            max_v.x = max(max_v.x, wco.x)
+            max_v.y = max(max_v.y, wco.y)
+            max_v.z = max(max_v.z, wco.z)
+        eo.to_mesh_clear()
+
+    cur_h = max(1e-4, max_v.z - min_v.z)
+    norm_scale = (eff_height / cur_h) if eff_height > 0.0 else 1.0
+    cx = (min_v.x + max_v.x) * 0.5
+    cy = (min_v.y + max_v.y) * 0.5
+    cz = min_v.z if eff_grounded else 0.0
+    shift = Vector((-cx * norm_scale, -cy * norm_scale, -cz * norm_scale))
+    scale_mat = Matrix.Diagonal((norm_scale, norm_scale, norm_scale, 1.0))
+
+    # Apply uniform normalization directly to vertices & local translations so Root stays pure identity.
+    for obj in part_objs.values():
+        if abs(norm_scale - 1.0) > 1e-6:
+            obj.data.transform(scale_mat)
+            obj.location = obj.location * norm_scale
+        if obj.parent == root_obj:
+            obj.location = obj.location + shift
+    bpy.context.view_layer.update()
+
+    ordered_meshes = [part_objs[e["name"]] for e in parts_spec]
+    if eff_voxel > 0.0:
+        depth = max(3, min(7, int(round(math.log2(max(1.0, (eff_height or cur_h) / eff_voxel))))))
+        for obj in ordered_meshes:
+            rem = obj.modifiers.new(name="VoxelBlocks", type="REMESH")
+            rem.mode = "BLOCKS"
+            rem.octree_depth = depth
+            rem.use_remove_disconnected = False
+            _select_only(obj)
+            bpy.ops.object.modifier_apply(modifier=rem.name)
+
+    if eff_tris > 0:
+        cur_tris, _, _, _ = _scene_mesh_stats()
+        if cur_tris > eff_tris:
+            ratio = max(0.05, float(eff_tris) / float(cur_tris))
+            for obj in ordered_meshes:
+                mod = obj.modifiers.new(name="Decimate", type="DECIMATE")
+                mod.ratio = ratio
+                _select_only(obj)
+                bpy.ops.object.modifier_apply(modifier=mod.name)
+
+    pbr_maps: list[str] = []
+    if eff_bake:
+        pbr_maps = _bake_pbr_maps_for_objects(ordered_meshes, bake_size=eff_bake_size)
+
+    _export_glb(output_path, preserve_rig=False)
+    tris, verts, dims, part_names = _scene_mesh_stats()
+    size_bytes = output_path.stat().st_size if output_path.is_file() else 0
+    height_m = round(float(dims[2]), 4) if len(dims) >= 3 else 0.0
+    print(
+        "EG3D_JSON:"
+        + json.dumps(
+            {
+                "ok": True,
+                "triangles": tris,
+                "triangle_count": tris,
+                "vertices": verts,
+                "dimensions": dims,
+                "height_m": height_m,
+                "parts": part_names,
+                "hierarchy": hierarchy,
+                "pbr_baked": bool(eff_bake),
+                "pbr_maps": pbr_maps,
+                "file_size_bytes": size_bytes,
+            }
+        )
+    )
+
+
 def cmd_normalize(
     input_path: Path,
     output_path: Path,
@@ -353,15 +769,7 @@ def cmd_normalize(
         raise ValueError(f"Unsupported preserve_rig mode: {preserve_rig}")
 
     _clear_scene()
-    ext = input_path.suffix.lower()
-    if ext in {".glb", ".gltf"}:
-        bpy.ops.import_scene.gltf(filepath=str(input_path))
-    elif ext == ".obj":
-        bpy.ops.wm.obj_import(filepath=str(input_path))
-    elif ext == ".fbx":
-        bpy.ops.import_scene.fbx(filepath=str(input_path))
-    else:
-        raise ValueError(f"Unsupported 3D format: {ext}")
+    _import_3d_file(input_path)
 
     mesh_objs = [o for o in bpy.context.scene.objects if o.type == "MESH" and _is_exported_scene_obj(o)]
     if not mesh_objs:
@@ -466,12 +874,61 @@ def main() -> int:
         argv = argv[1:]
 
     if not argv:
-        raise SystemExit("Expected subcommand: build or normalize")
+        raise SystemExit("Expected subcommand: build, normalize, or assemble")
 
     mode = argv[0]
     if mode == "build":
         tex_root = Path(argv[3]) if len(argv) > 3 and argv[3] else None
         cmd_build(Path(argv[1]), Path(argv[2]), texture_root=tex_root)
+    elif mode == "assemble":
+        pos_args: list[str] = []
+        target_height: float | None = None
+        target_tris: int | None = None
+        yaw_deg: float | None = None
+        voxel_size: float | None = None
+        bake_pbr: bool | None = None
+        bake_size: int | None = None
+        grounded: bool | None = None
+        i = 1
+        while i < len(argv):
+            tok = argv[i]
+            if tok == "--target-height" and i + 1 < len(argv):
+                target_height = float(argv[i + 1])
+                i += 2
+            elif tok == "--target-tris" and i + 1 < len(argv):
+                target_tris = int(argv[i + 1])
+                i += 2
+            elif tok == "--yaw-deg" and i + 1 < len(argv):
+                yaw_deg = float(argv[i + 1])
+                i += 2
+            elif tok == "--voxel-size" and i + 1 < len(argv):
+                voxel_size = float(argv[i + 1])
+                i += 2
+            elif tok == "--bake-pbr":
+                bake_pbr = True
+                i += 1
+            elif tok == "--bake-size" and i + 1 < len(argv):
+                bake_size = int(argv[i + 1])
+                i += 2
+            elif tok == "--no-ground":
+                grounded = False
+                i += 1
+            else:
+                pos_args.append(tok)
+                i += 1
+        if len(pos_args) < 2:
+            raise SystemExit("assemble requires <spec_json_path> <output_glb_path>")
+        cmd_assemble(
+            Path(pos_args[0]),
+            Path(pos_args[1]),
+            target_height=target_height,
+            target_tris=target_tris,
+            yaw_deg=yaw_deg,
+            voxel_size=voxel_size,
+            bake_pbr=bake_pbr,
+            bake_size=bake_size,
+            grounded=grounded,
+        )
     elif mode == "normalize":
         preserve_rig = "auto"
         pos_args: list[str] = []

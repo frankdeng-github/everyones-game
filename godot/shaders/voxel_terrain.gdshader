@@ -72,9 +72,13 @@ void fragment() {
 	vec4 mat1 = texture(material_lut, vec2(lut_u, 0.75));
 
 	float ao = COLOR.r;
-	float sky_l = COLOR.g * daylight_factor;
+	// Separate voxel sky occlusion (COLOR.g) from global day/night dimming so outdoor
+	// surfaces stay readable in cool moonlight (not double-darkened to pitch-black),
+	// while unlit caves (COLOR.g == 0) remain properly dark.
+	float sky_occ = COLOR.g;
+	float sky_l = sky_occ * mix(0.42, 1.0, daylight_factor);
 	float blk_l = COLOR.b;
-	vec3 sky_rgb = vec3(pow(sky_l, 1.22));
+	vec3 sky_rgb = vec3(pow(sky_l, 1.15));
 	vec3 blk_rgb = vec3(1.0, 0.86, 0.62) * pow(blk_l, 1.12);
 	vec3 light_rgb = max(vec3(0.085, 0.095, 0.135), max(sky_rgb, blk_rgb));
 
@@ -124,9 +128,19 @@ void fragment() {
 		BACKLIGHT = base_rgb * vec3(0.82, 1.0, 0.52) * foliage_sss_strength * max(sky_l, 0.12);
 	}
 
-	// Emissive blocks (torches, camp beacons) drive WorldEnvironment Glow/Bloom.
+	// Voxel block light (torches, beacons) casts warm bounce radiance at night and in caves
+	// without triggering bloom, while emissive source blocks cross bloom_threshold for halos.
+	vec3 emission_accum = vec3(0.0);
+	if (blk_l > 0.01) {
+		float shade_boost = clamp(1.0 - sky_occ * daylight_factor * 0.82, 0.15, 1.0);
+		emission_accum += base_rgb * vec3(1.0, 0.74, 0.40) * pow(blk_l, 1.6) * ao * 0.85 * shade_boost;
+	}
 	if (v_meta.y > 0.5) {
-		float emit_scale = 0.95 + 0.90 * (v_meta.y / 15.0);
-		EMISSION = tex.rgb * emit_scale;
+		float emit_level = clamp(v_meta.y / 15.0, 0.0, 1.0);
+		float emit_scale = mix(1.90, 3.60, emit_level);
+		emission_accum = max(emission_accum, tex.rgb * vec3(1.10, 0.96, 0.80) * emit_scale);
+	}
+	if (dot(emission_accum, emission_accum) > 0.0001) {
+		EMISSION = emission_accum;
 	}
 }

@@ -21,7 +21,7 @@ class TestEveryonesGameMcp(unittest.TestCase):
         self.assertIsNotNone(resp)
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 46)
+        self.assertEqual(len(tools), 47)
         self.assertIn("eg_get_visual_profile", names)
         self.assertIn("eg_upsert_visual_profile", names)
         self.assertIn("audio_generate_bgm", names)
@@ -29,6 +29,7 @@ class TestEveryonesGameMcp(unittest.TestCase):
         self.assertIn("entity_generate_3d_voxel", names)
         self.assertIn("entity_inspect_3d_model", names)
         self.assertIn("entity_upsert_blueprint_and_build", names)
+        self.assertIn("entity_assemble_parts", names)
         self.assertIn("entity_list_animations", names)
         self.assertIn("entity_upsert_animation", names)
         self.assertIn("entity_delete_animation", names)
@@ -63,6 +64,7 @@ class TestEveryonesGameMcp(unittest.TestCase):
             "entity_inspect_3d_model",
             "entity_upsert_blueprint_and_build",
             "entity_project_voxel_skin",
+            "entity_assemble_parts",
             "entity_list_animations",
             "entity_upsert_animation",
             "entity_delete_animation",
@@ -345,3 +347,13 @@ def test_cc0_import_asset_schema_includes_rigged_sources() -> None:
     src_enum = specs["cc0_import_asset"]["inputSchema"]["properties"]["source"]["enum"]
     assert "rigged_catalog" in src_enum
     assert "quaternius" in src_enum
+    imp_props = specs["cc0_import_asset"]["inputSchema"]["properties"]
+    assert "hdri" in imp_props["kind"]["enum"]
+    assert "hdri_slug" in imp_props
+    assert "hdri_resolution" in imp_props
+    search_props = specs["cc0_search_assets"]["inputSchema"]["properties"]
+    assert "hdri" in search_props["kind"]["enum"]
+    assert "entity_assemble_parts" in specs
+    asm_props = specs["entity_assemble_parts"]["inputSchema"]["properties"]
+    for k in ("parts", "entity_key", "prop_slug", "bake_pbr", "target_height", "target_tris"):
+        assert k in asm_props
