@@ -534,6 +534,158 @@ def _tool_project_export(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_VISUAL_PROFILE_SCHEMA_KEYS: dict[str, set[str]] = {
+    "": {"schema_version", "preset_name", "quality_tier", "lighting", "post_process", "terrain_material", "water", "ecology", "character_and_feel"},
+    "lighting": {"sky_mode", "hdri_path", "sun_energy_day", "sun_energy_night", "shadow_softness", "ambient_sky_contribution", "day_tint", "dusk_tint", "night_tint"},
+    "post_process": {"tonemap_mode", "exposure", "white_point", "contrast", "saturation", "brightness", "color_temperature", "bloom_enabled", "bloom_intensity", "bloom_threshold", "ssao_enabled", "ssao_radius", "ssao_intensity", "gi_mode", "volumetric_fog_enabled", "volumetric_fog_density", "distance_fog_density"},
+    "terrain_material": {"pbr_enabled", "micro_normal_strength", "world_noise_strength", "foliage_wind_strength", "foliage_sss_strength", "material_overrides"},
+    "water": {"wave_amplitude", "wave_speed", "caustics_strength", "foam_depth_fade", "fresnel_strength", "tint_shallow", "tint_deep", "roughness"},
+    "ecology": {"foliage_instancing_enabled", "foliage_density", "foliage_draw_distance", "ambient_particles_enabled", "fireflies_night_only", "decals_enabled", "max_decals"},
+    "character_and_feel": {"fresnel_rim_enabled", "fresnel_rim_strength", "fresnel_rim_color", "hit_stop_ms", "screen_shake_strength", "squash_stretch_strength", "secondary_motion_strength", "camera_damping", "dof_in_dialogue_enabled", "dof_blur_amount"},
+}
+
+_VISUAL_PROFILE_RANGES: dict[tuple[str, str], tuple[float, float]] = {
+    ("lighting", "sun_energy_day"): (0.0, 8.0),
+    ("lighting", "sun_energy_night"): (0.0, 4.0),
+    ("lighting", "shadow_softness"): (0.0, 6.0),
+    ("lighting", "ambient_sky_contribution"): (0.0, 1.0),
+    ("post_process", "exposure"): (0.2, 4.0),
+    ("post_process", "contrast"): (0.5, 2.0),
+    ("post_process", "saturation"): (0.0, 2.5),
+    ("post_process", "brightness"): (0.2, 2.5),
+    ("post_process", "color_temperature"): (-1.0, 1.0),
+    ("post_process", "bloom_intensity"): (0.0, 3.0),
+    ("post_process", "bloom_threshold"): (0.1, 4.0),
+    ("post_process", "ssao_radius"): (0.1, 4.0),
+    ("post_process", "ssao_intensity"): (0.0, 4.0),
+    ("post_process", "volumetric_fog_density"): (0.0, 0.2),
+    ("post_process", "distance_fog_density"): (0.0, 0.1),
+    ("terrain_material", "micro_normal_strength"): (0.0, 2.0),
+    ("terrain_material", "world_noise_strength"): (0.0, 0.35),
+    ("terrain_material", "foliage_wind_strength"): (0.0, 0.35),
+    ("terrain_material", "foliage_sss_strength"): (0.0, 1.5),
+    ("water", "wave_amplitude"): (0.0, 0.3),
+    ("water", "wave_speed"): (0.0, 5.0),
+    ("water", "caustics_strength"): (0.0, 1.5),
+    ("water", "foam_depth_fade"): (0.05, 3.0),
+    ("water", "fresnel_strength"): (0.0, 1.5),
+    ("water", "roughness"): (0.02, 1.0),
+    ("ecology", "foliage_density"): (0.0, 1.0),
+    ("ecology", "foliage_draw_distance"): (4.0, 96.0),
+    ("ecology", "max_decals"): (0.0, 256.0),
+    ("character_and_feel", "fresnel_rim_strength"): (0.0, 1.5),
+    ("character_and_feel", "hit_stop_ms"): (0.0, 150.0),
+    ("character_and_feel", "screen_shake_strength"): (0.0, 1.0),
+    ("character_and_feel", "squash_stretch_strength"): (0.0, 2.0),
+    ("character_and_feel", "secondary_motion_strength"): (0.0, 2.0),
+    ("character_and_feel", "camera_damping"): (2.0, 40.0),
+    ("character_and_feel", "dof_blur_amount"): (0.0, 0.5),
+}
+
+
+def _deep_merge_dict(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in patch.items():
+        if isinstance(out.get(k), dict) and isinstance(v, dict):
+            out[k] = _deep_merge_dict(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def _validate_visual_profile_dict(profile: dict[str, Any]) -> list[str]:
+    errs: list[str] = []
+    if not isinstance(profile, dict):
+        return ["visual_profile must be a JSON object"]
+    unknown_top = set(profile.keys()) - _VISUAL_PROFILE_SCHEMA_KEYS[""]
+    if unknown_top:
+        errs.append(f"Unknown top-level visual_profile keys: {sorted(unknown_top)}")
+    qt = profile.get("quality_tier")
+    if qt is not None and qt not in ("low", "medium", "high"):
+        errs.append(f"Invalid quality_tier: {qt!r} (expected low|medium|high)")
+    for sec_name, allowed in _VISUAL_PROFILE_SCHEMA_KEYS.items():
+        if not sec_name or sec_name not in profile:
+            continue
+        sec_val = profile[sec_name]
+        if not isinstance(sec_val, dict):
+            errs.append(f"Section '{sec_name}' must be an object")
+            continue
+        unknown = set(sec_val.keys()) - allowed
+        if unknown:
+            errs.append(f"Unknown keys in '{sec_name}': {sorted(unknown)}")
+        for key, val in sec_val.items():
+            if val is None:
+                continue
+            bounds = _VISUAL_PROFILE_RANGES.get((sec_name, key))
+            if bounds is not None:
+                if not isinstance(val, (int, float)) or isinstance(val, bool):
+                    errs.append(f"{sec_name}.{key} must be a number")
+                elif float(val) < bounds[0] or float(val) > bounds[1]:
+                    errs.append(f"{sec_name}.{key} ({val}) out of range [{bounds[0]}, {bounds[1]}]")
+    pp = profile.get("post_process")
+    if isinstance(pp, dict):
+        tm = pp.get("tonemap_mode")
+        if tm is not None and tm not in ("agx", "aces", "filmic", "linear"):
+            errs.append(f"Invalid post_process.tonemap_mode: {tm!r}")
+        gi = pp.get("gi_mode")
+        if gi is not None and gi not in ("none", "ssil", "sdfgi"):
+            errs.append(f"Invalid post_process.gi_mode: {gi!r}")
+    lt = profile.get("lighting")
+    if isinstance(lt, dict):
+        sm = lt.get("sky_mode")
+        if sm is not None and sm not in ("procedural", "hdri_panorama"):
+            errs.append(f"Invalid lighting.sky_mode: {sm!r}")
+    return errs
+
+
+def _load_effective_visual_profile(project_root: Path | None = None) -> tuple[dict[str, Any], Path]:
+    base_path = BASE_PACK / "visual_profile.json"
+    base_doc = _read_json_file(base_path, {})
+    if not isinstance(base_doc, dict):
+        base_doc = {}
+    if project_root is not None:
+        target = _resolve_in_project(project_root, "visual_profile.json")
+        ov_doc = _read_json_file(target, {})
+        if isinstance(ov_doc, dict) and ov_doc:
+            return _deep_merge_dict(base_doc, ov_doc), target
+        return base_doc, target
+    return base_doc, base_path
+
+
+def _tool_get_visual_profile(*, require_project: bool = False) -> dict[str, Any]:
+    root = _require_project_root() if require_project else PROJECT_ROOT
+    profile, target = _load_effective_visual_profile(root)
+    return {
+        "ok": True,
+        "file": _rel_path(target),
+        "project_sandbox": root is not None,
+        "visual_profile": profile,
+    }
+
+
+def _tool_upsert_visual_profile(args: dict[str, Any], *, require_project: bool = False) -> dict[str, Any]:
+    root = _require_project_root() if require_project else PROJECT_ROOT
+    patch = args.get("patch") if isinstance(args.get("patch"), dict) else args.get("data")
+    if not isinstance(patch, dict):
+        # Allow passing top-level visual_profile sections directly.
+        patch = {k: v for k, v in args.items() if k not in ("replace",)}
+    if not isinstance(patch, dict) or not patch:
+        return {"ok": False, "error": "Missing non-empty 'patch' (or 'data') object"}
+    replace_all = bool(args.get("replace", False))
+    current, target = _load_effective_visual_profile(root)
+    merged = dict(patch) if replace_all else _deep_merge_dict(current, patch)
+    errors = _validate_visual_profile_dict(merged)
+    if errors:
+        return {"ok": False, "errors": errors, "error": "; ".join(errors)}
+    _write_json_file(target, merged)
+    return {
+        "ok": True,
+        "file": _rel_path(target),
+        "project_sandbox": root is not None,
+        "visual_profile": merged,
+    }
+
+
 def _tool_project_upsert_json(subdir: str, id_field: str, args: dict[str, Any]) -> dict[str, Any]:
     root = _require_project_root()
     entry_id = str(args.get(id_field) or "").strip()
@@ -662,6 +814,8 @@ PROJECT_TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {"name": "project_upsert_block", "description": "Atomically write <project>/blocks/<key>.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}, "data": {"type": "object"}}, "required": ["key"]}},
+    {"name": "project_get_visual_profile", "description": "Read the effective merged visual_profile.json (base pack + <project>/visual_profile.json).", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "project_upsert_visual_profile", "description": "Validate and merge visual/lighting/shader/game-feel overrides into <project>/visual_profile.json.", "inputSchema": {"type": "object", "properties": {"patch": {"type": "object"}, "replace": {"type": "boolean", "default": False}}, "required": ["patch"]}},
     {"name": "project_upsert_container", "description": "Atomically write <project>/containers/<id>.json.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "data": {"type": "object"}}, "required": ["id"]}},
     {"name": "project_upsert_trigger_graph", "description": "Atomically write <project>/graphs/<key>.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}, "data": {"type": "object"}}, "required": ["key"]}},
     {"name": "project_write_rhai_script", "description": "Atomically write <project>/scripts/<name>.rhai.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "content": {"type": "string"}}, "required": ["name", "content"]}},
@@ -706,6 +860,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "eg_upsert_biome", "description": "Insert or update a biome definition in data/biomes.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]}},
     {"name": "eg_upsert_map", "description": "Insert or update a map definition in data/maps/<key>.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}, "data": {"type": "object"}}, "required": ["key"]}},
     {"name": "eg_upsert_structure", "description": "Insert or update a structure definition in data/structures/<key>.json.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}, "data": {"type": "object"}}, "required": ["key"]}},
+    {"name": "eg_get_visual_profile", "description": "Read effective visual_profile.json (lighting, post-processing, PBR terrain, water, ecology, game feel).", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "eg_upsert_visual_profile", "description": "Validate and patch visual_profile.json (data/visual_profile.json or active project overlay) using standard graphics/feel terms.", "inputSchema": {"type": "object", "properties": {"patch": {"type": "object"}, "replace": {"type": "boolean", "default": False}}, "required": ["patch"]}},
     {"name": "eg_run_verify", "description": "Run project verification (scripts/verify.py --fast or scripts/verify.sh --full).", "inputSchema": {"type": "object", "properties": {"full": {"type": "boolean", "default": False}}}},
     {"name": "art_scan_gaps", "description": "Scan assets/manifest.json for missing or outdated art assets via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "art_enqueue_create_art", "description": "Enqueue missing art jobs to CreateArt via create_art_bridge.py.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}}}},
@@ -731,7 +887,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {"name": "cc0_import_asset", "description": "Download a CC0 asset, normalize & inspect it (3D) or resize to power-of-two (texture), update manifest.json, and record CC0 attribution.", "inputSchema": {"type": "object", "properties": {"source": {"type": "string", "enum": ["polyhaven", "ambientcg", "kenney", "rigged_catalog", "quaternius", "local_catalog"]}, "asset_id": {"type": "string"}, "kind": {"type": "string", "enum": ["model", "texture"], "default": "model"}, "entity_key": {"type": "string"}, "prop_slug": {"type": "string"}, "texture_slug": {"type": "string"}, "target_height": {"type": "number", "default": 1.6}, "target_tris": {"type": "integer", "default": 2000}, "yaw_deg": {"type": "number", "default": 0.0}, "voxel_size": {"type": "number", "default": 0.0}, "preserve_rig": {"type": "string", "enum": ["auto", "always", "never"], "default": "auto"}, "texture_size": {"type": "integer", "default": 16}, "activate": {"type": "boolean", "default": False}, "include_image": {"type": "boolean", "default": True}}, "required": ["source", "asset_id"]}},
     {"name": "audio_get_status", "description": "Get local Mirli (Soundbox) + Stable Audio 3.0 audio pipeline status.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "audio_scan_gaps", "description": "Scan assets/manifest.json for missing or present audio cues via audio_bridge.py.", "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "audio_generate_sfx", "description": "Generate an audio cue via Mirli/Stable Audio 3.0, hybrid, or procedural synthesizer and register it in assets/manifest.json.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "prompt": {"type": "string"}, "category": {"type": "string", "enum": ["sfx", "ui", "ambient"]}, "duration": {"type": "number"}, "loop": {"type": "boolean"}, "provider": {"type": "string", "enum": ["auto", "mirli", "hybrid", "procedural"], "default": "auto"}, "fallback_procedural": {"type": "boolean", "default": False}, "model": {"type": "string"}, "format": {"type": "string", "enum": ["ogg", "wav"], "default": "ogg"}}, "required": ["asset_id"]}},
+    {"name": "audio_generate_sfx", "description": "Generate an audio cue via Mirli/Stable Audio 3.0, hybrid, or procedural synthesizer and register it in assets/manifest.json.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "prompt": {"type": "string"}, "category": {"type": "string", "enum": ["sfx", "ui", "ambient", "bgm"]}, "duration": {"type": "number"}, "loop": {"type": "boolean"}, "provider": {"type": "string", "enum": ["auto", "mirli", "hybrid", "procedural"], "default": "auto"}, "fallback_procedural": {"type": "boolean", "default": False}, "model": {"type": "string"}, "format": {"type": "string", "enum": ["ogg", "wav"], "default": "ogg"}}, "required": ["asset_id"]}},
+    {"name": "audio_generate_bgm", "description": "Generate a loopable background music (BGM) track (e.g. bgm_day_grove, bgm_night_camp, bgm_combat_tension) and register it in assets/manifest.json.", "inputSchema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "prompt": {"type": "string"}, "duration": {"type": "number", "default": 24.0}, "provider": {"type": "string", "enum": ["auto", "mirli", "procedural"], "default": "auto"}, "fallback_procedural": {"type": "boolean", "default": True}, "model": {"type": "string"}, "format": {"type": "string", "enum": ["ogg", "wav"], "default": "ogg"}}, "required": ["asset_id"]}},
     {"name": "godot_get_status", "description": "Get Godot EditorPlugin bridge status (with headless fallback).", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "godot_get_scene_tree", "description": "Get current Godot scene tree (with headless Flatpak fallback).", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "godot_get_runtime_errors", "description": "Get recorded Godot EditorPlugin runtime errors.", "inputSchema": {"type": "object", "properties": {}}},
@@ -769,6 +926,10 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _tool_eg_upsert_named_file("maps", args)
     if name == "eg_upsert_structure":
         return _tool_eg_upsert_named_file("structures", args)
+    if name == "eg_get_visual_profile":
+        return _tool_get_visual_profile(require_project=False)
+    if name == "eg_upsert_visual_profile":
+        return _tool_upsert_visual_profile(args, require_project=False)
     if name == "eg_run_verify":
         return _tool_eg_run_verify(args)
 
@@ -1078,6 +1239,14 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else str(REPO_ROOT)
         proc = subprocess.run(cmd, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=20)
         return json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {"ok": False, "error": proc.stderr}
+    if name == "audio_generate_bgm":
+        bgm_args = dict(args)
+        bgm_args["category"] = "bgm"
+        bgm_args["loop"] = True
+        bgm_args.setdefault("duration", 24.0)
+        bgm_args.setdefault("fallback_procedural", True)
+        return dispatch_tool("audio_generate_sfx", bgm_args)
+
     if name == "audio_generate_sfx":
         aid = str(args.get("asset_id") or "").strip()
         if not re.fullmatch(r"[a-z0-9_]+", aid):
@@ -1139,6 +1308,10 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _tool_project_export(args)
     if name == "project_upsert_block":
         return _tool_project_upsert_json("blocks", "key", args)
+    if name == "project_get_visual_profile":
+        return _tool_get_visual_profile(require_project=True)
+    if name == "project_upsert_visual_profile":
+        return _tool_upsert_visual_profile(args, require_project=True)
     if name == "project_upsert_container":
         return _tool_project_upsert_json("containers", "id", args)
     if name == "project_upsert_trigger_graph":

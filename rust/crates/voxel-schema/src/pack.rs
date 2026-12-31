@@ -11,6 +11,7 @@ use crate::types::{
     BiomeDef, BlockDef, EntityDef, ItemDef, RecipeDef, SoundGroupDef, StructureDef, WorkbenchState,
     WorldPresetDef,
 };
+use crate::visual_profile::VisualProfileDef;
 
 pub const SUPPORTED_PACK_FORMAT: u32 = 1;
 
@@ -48,6 +49,10 @@ impl DataPackLoader {
         }
         let mut workbench = read_optional_json::<WorkbenchState>(&base_dir.join("workbench.json"))?
             .unwrap_or_default();
+        let mut visual_profile = load_visual_profile_file(
+            &VisualProfileDef::default(),
+            &base_dir.join("visual_profile.json"),
+        )?;
 
         for overlay in overlay_dirs {
             let manifest_path = overlay.join("pack.json");
@@ -122,9 +127,11 @@ impl DataPackLoader {
             {
                 workbench = ov_wb;
             }
+            visual_profile =
+                load_visual_profile_file(&visual_profile, &overlay.join("visual_profile.json"))?;
         }
 
-        GameDataRegistry::from_raw_v2(
+        let mut reg = GameDataRegistry::from_raw_v2(
             blocks,
             items,
             recipes,
@@ -138,7 +145,9 @@ impl DataPackLoader {
             raw_item_tags,
             raw_biome_tags,
             raw_entity_tags,
-        )
+        )?;
+        reg.visual_profile = visual_profile;
+        Ok(reg)
     }
 }
 
@@ -232,6 +241,17 @@ fn read_optional_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Opt
     read_json(path).map(Some)
 }
 
+fn load_visual_profile_file(
+    base: &VisualProfileDef,
+    path: &Path,
+) -> Result<VisualProfileDef, DataError> {
+    if !path.is_file() {
+        return Ok(base.clone());
+    }
+    let patch: serde_json::Value = read_json(path)?;
+    base.merge_overlay_value(&patch, &path.display().to_string())
+}
+
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, DataError> {
     let raw = fs::read_to_string(path).map_err(|source| DataError::Io {
         path: path.display().to_string(),
@@ -276,8 +296,11 @@ impl ProjectLoader {
         let mut biome_tags: HashMap<ResourceId, Vec<String>> = HashMap::new();
         let mut entity_tags: HashMap<ResourceId, Vec<String>> = HashMap::new();
 
+        let mut visual_profile = VisualProfileDef::default();
         if manifest.extends_base_pack {
             if let Some(base) = base_dir {
+                visual_profile =
+                    load_visual_profile_file(&visual_profile, &base.join("visual_profile.json"))?;
                 Self::merge_dir(
                     base,
                     &mut blocks,
@@ -316,6 +339,13 @@ impl ProjectLoader {
             &mut item_tags,
             &mut biome_tags,
             &mut entity_tags,
+        )?;
+
+        visual_profile =
+            load_visual_profile_file(&visual_profile, &project_dir.join("visual_profile.json"))?;
+        visual_profile = load_visual_profile_file(
+            &visual_profile,
+            &project_dir.join("data").join("visual_profile.json"),
         )?;
 
         for (idx, b) in blocks.iter_mut().enumerate() {
@@ -384,7 +414,7 @@ impl ProjectLoader {
             }
         }
 
-        let registry = GameDataRegistry::from_raw_v2(
+        let mut registry = GameDataRegistry::from_raw_v2(
             blocks,
             items,
             recipes,
@@ -399,6 +429,7 @@ impl ProjectLoader {
             biome_tags,
             entity_tags,
         )?;
+        registry.visual_profile = visual_profile;
 
         Ok(LoadedProject {
             manifest,

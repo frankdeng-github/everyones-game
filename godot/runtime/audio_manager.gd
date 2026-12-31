@@ -11,8 +11,16 @@ var _muted: bool = false
 var _master_volume: float = 1.0
 var _sfx_volume: float = 1.0
 var _ambient_volume: float = 1.0
+var _bgm_volume: float = 0.75
 var _current_ambient_cue: String = ""
 var _current_ambient_base_db: float = -12.0
+var _current_bgm_cue: String = ""
+var _current_bgm_base_db: float = -10.0
+var _bgm_active_idx: int = 0
+var _bgm_fade_elapsed: float = 0.0
+var _bgm_fade_duration: float = 0.0
+var _bgm_fading: bool = false
+var _bgm_combat_hold_timer: float = 0.0
 var _cues: Dictionary = {} # cue_name -> AudioStream
 var _categories: Dictionary = {} # cue_name -> String
 var _sound_groups: Dictionary = {} # group_key -> Dictionary
@@ -22,6 +30,7 @@ var _entity_bindings: Dictionary = {} # entity_key -> Dictionary
 var _players_2d: Array[AudioStreamPlayer] = []
 var _players_3d: Array[AudioStreamPlayer3D] = []
 var _ambient_player: AudioStreamPlayer
+var _bgm_players: Array[AudioStreamPlayer] = []
 var _next_2d_idx: int = 0
 var _next_3d_idx: int = 0
 
@@ -36,8 +45,11 @@ func _ready() -> void:
 	if bridge != null and bridge.has_signal("project_reloaded"):
 		bridge.connect("project_reloaded", Callable(self, "_on_project_reloaded"))
 	reload_audio(_project_dir)
-	if DisplayServer.get_name() != "headless" and has_cue("ambient_grove"):
-		play_ambient("ambient_grove", -12.0)
+	if DisplayServer.get_name() != "headless":
+		if has_cue("ambient_grove"):
+			play_ambient("ambient_grove", -12.0)
+		if has_cue("bgm_day_grove"):
+			play_bgm("bgm_day_grove", -10.0, 1.2)
 
 func _setup_pools() -> void:
 	for i in range(POOL_2D_SIZE):
@@ -54,6 +66,11 @@ func _setup_pools() -> void:
 	_ambient_player = AudioStreamPlayer.new()
 	_ambient_player.name = "AmbientPlayer"
 	add_child(_ambient_player)
+	for b in range(2):
+		var bp := AudioStreamPlayer.new()
+		bp.name = "BgmPlayer_%d" % b
+		add_child(bp)
+		_bgm_players.append(bp)
 
 func _resolve_project_dir() -> String:
 	var args := OS.get_cmdline_args()
@@ -96,7 +113,7 @@ func reload_audio(project_dir: String = "") -> int:
 		var cat := str(entry.get("category", "sfx"))
 		var is_loop := bool(entry.get("loop", false))
 		_categories[cue_name] = cat
-		if is_loop or cat == "ambient":
+		if is_loop or cat == "ambient" or cat == "bgm":
 			_cues[cue_name] = stream
 		else:
 			var rand := AudioStreamRandomizer.new()
@@ -363,6 +380,7 @@ func is_muted() -> bool:
 func set_muted(muted: bool) -> void:
 	_muted = muted
 	_refresh_ambient_playback()
+	_refresh_bgm_playback()
 	_persist_if_interactive()
 
 func get_master_volume() -> float:
@@ -371,6 +389,7 @@ func get_master_volume() -> float:
 func set_master_volume(vol: float) -> void:
 	_master_volume = clampf(vol, 0.0, 1.0)
 	_refresh_ambient_playback()
+	_refresh_bgm_playback()
 	_persist_if_interactive()
 
 func get_sfx_volume() -> float:
@@ -388,12 +407,24 @@ func set_ambient_volume(vol: float) -> void:
 	_refresh_ambient_playback()
 	_persist_if_interactive()
 
+func get_bgm_volume() -> float:
+	return _bgm_volume
+
+func set_bgm_volume(vol: float) -> void:
+	_bgm_volume = clampf(vol, 0.0, 1.0)
+	_refresh_bgm_playback()
+	_persist_if_interactive()
+
+func get_current_bgm_cue() -> String:
+	return _current_bgm_cue
+
 func get_audio_settings() -> Dictionary:
 	return {
 		"muted": _muted,
 		"master_volume": _master_volume,
 		"sfx_volume": _sfx_volume,
 		"ambient_volume": _ambient_volume,
+		"bgm_volume": _bgm_volume,
 	}
 
 func load_settings(path: String = DEFAULT_SETTINGS_PATH) -> bool:
@@ -410,7 +441,9 @@ func load_settings(path: String = DEFAULT_SETTINGS_PATH) -> bool:
 	_master_volume = clampf(float(d.get("master_volume", _master_volume)), 0.0, 1.0)
 	_sfx_volume = clampf(float(d.get("sfx_volume", _sfx_volume)), 0.0, 1.0)
 	_ambient_volume = clampf(float(d.get("ambient_volume", _ambient_volume)), 0.0, 1.0)
+	_bgm_volume = clampf(float(d.get("bgm_volume", _bgm_volume)), 0.0, 1.0)
 	_refresh_ambient_playback()
+	_refresh_bgm_playback()
 	return true
 
 func save_settings(path: String = DEFAULT_SETTINGS_PATH) -> bool:
@@ -488,3 +521,91 @@ func stop_ambient() -> void:
 	_current_ambient_cue = ""
 	if _ambient_player != null:
 		_ambient_player.stop()
+
+func _process(delta: float) -> void:
+	if _bgm_combat_hold_timer > 0.0:
+		_bgm_combat_hold_timer = maxf(0.0, _bgm_combat_hold_timer - delta)
+	if not _bgm_fading or _bgm_players.size() < 2:
+		return
+	_bgm_fade_elapsed += delta
+	var t := 1.0 if _bgm_fade_duration <= 0.01 else clampf(_bgm_fade_elapsed / _bgm_fade_duration, 0.0, 1.0)
+	var active_p := _bgm_players[_bgm_active_idx]
+	var prev_p := _bgm_players[1 - _bgm_active_idx]
+	var gain := _master_volume * _bgm_volume
+	var target_db := _current_bgm_base_db + linear_to_db(maxf(gain, 0.0001))
+	active_p.volume_db = lerpf(-48.0, target_db, t)
+	prev_p.volume_db = lerpf(target_db, -48.0, t)
+	if t >= 1.0:
+		_bgm_fading = false
+		if prev_p.playing:
+			prev_p.stop()
+
+func _refresh_bgm_playback() -> void:
+	if _bgm_players.is_empty():
+		return
+	var gain := _master_volume * _bgm_volume
+	if _muted or gain <= 0.001:
+		for bp in _bgm_players:
+			if bp.playing:
+				bp.stop()
+		_bgm_fading = false
+		return
+	if _current_bgm_cue.is_empty() or not _cues.has(_current_bgm_cue):
+		return
+	var active_p := _bgm_players[_bgm_active_idx]
+	active_p.stream = _cues[_current_bgm_cue]
+	active_p.volume_db = _current_bgm_base_db + linear_to_db(gain)
+	if not active_p.playing and DisplayServer.get_name() != "headless":
+		active_p.play()
+
+func play_bgm(cue_name: String, volume_db: float = -10.0, fade_sec: float = 1.6) -> bool:
+	if not _cues.has(cue_name) or _bgm_players.size() < 2:
+		return false
+	if cue_name == _current_bgm_cue and _bgm_players[_bgm_active_idx].playing:
+		return true
+	_current_bgm_cue = cue_name
+	_current_bgm_base_db = volume_db
+	var gain := _master_volume * _bgm_volume
+	if _muted or gain <= 0.001:
+		for bp in _bgm_players:
+			bp.stop()
+		_bgm_fading = false
+		return false
+	var next_idx := 1 - _bgm_active_idx
+	var next_p := _bgm_players[next_idx]
+	var prev_p := _bgm_players[_bgm_active_idx]
+	_bgm_active_idx = next_idx
+	next_p.stream = _cues[cue_name]
+	var target_db := volume_db + linear_to_db(gain)
+	if DisplayServer.get_name() == "headless" or fade_sec <= 0.05 or not prev_p.playing:
+		prev_p.stop()
+		next_p.volume_db = target_db
+		if DisplayServer.get_name() != "headless":
+			next_p.play()
+		_bgm_fading = false
+		return true
+	next_p.volume_db = -48.0
+	next_p.play()
+	_bgm_fade_elapsed = 0.0
+	_bgm_fade_duration = fade_sec
+	_bgm_fading = true
+	return true
+
+func stop_bgm() -> void:
+	_current_bgm_cue = ""
+	_bgm_fading = false
+	for bp in _bgm_players:
+		bp.stop()
+
+func update_world_music_state(daylight: float, in_combat: bool) -> void:
+	if in_combat:
+		_bgm_combat_hold_timer = 10.0
+	var desired := ""
+	if _bgm_combat_hold_timer > 0.0 and has_cue("bgm_combat_tension"):
+		desired = "bgm_combat_tension"
+	elif daylight < 0.42 and has_cue("bgm_night_camp"):
+		desired = "bgm_night_camp"
+	elif has_cue("bgm_day_grove"):
+		desired = "bgm_day_grove"
+	if not desired.is_empty() and desired != _current_bgm_cue:
+		play_bgm(desired, -10.0, 1.8)

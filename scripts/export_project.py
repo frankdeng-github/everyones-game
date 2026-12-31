@@ -174,6 +174,29 @@ def materialize_game_data(
             exclude_names=EXCLUDED_ASSET_DIRS,
             exclude_suffixes=EXCLUDED_ASSET_SUFFIXES,
         )
+
+    # Deep-merge base + project visual_profile.json so partial project overlays
+    # retain base defaults in exported standalone bundles.
+    base_vp = base_pack_dir / "visual_profile.json"
+    proj_vp = project_dir / "visual_profile.json"
+    if project_meta.get("extends_base_pack", False) and base_vp.is_file() and proj_vp.is_file():
+        def _deep_merge(a: dict, b: dict) -> dict:
+            out = dict(a)
+            for k, v in b.items():
+                if isinstance(out.get(k), dict) and isinstance(v, dict):
+                    out[k] = _deep_merge(out[k], v)
+                else:
+                    out[k] = v
+            return out
+
+        merged_vp = _deep_merge(
+            json.loads(base_vp.read_text(encoding="utf-8")),
+            json.loads(proj_vp.read_text(encoding="utf-8")),
+        )
+        (dest_dir / "visual_profile.json").write_text(
+            json.dumps(merged_vp, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
     return dest_dir
 
 

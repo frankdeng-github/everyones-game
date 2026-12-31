@@ -5,6 +5,9 @@ extends CanvasLayer
 
 signal command_bar_toggled(is_open: bool)
 signal ui_blocking_changed(is_blocking: bool)
+signal dialogue_focus_changed(is_open: bool)
+
+const VisualTuningPanelScript = preload("res://runtime/visual_tuning_panel.gd")
 
 var _world: Node = null
 var _our_world: Node = null
@@ -54,6 +57,8 @@ var _sfx_slider: HSlider
 var _sfx_val_lbl: Label
 var _ambient_slider: HSlider
 var _ambient_val_lbl: Label
+var _bgm_slider: HSlider
+var _bgm_val_lbl: Label
 var _syncing_audio_ui: bool = false
 var _licenses_modal: PanelContainer
 var _licenses_text: TextEdit
@@ -64,9 +69,12 @@ var _command_bar_panel: PanelContainer
 var _command_input: LineEdit
 var _debug_panel: PanelContainer
 var _debug_label: Label
+var _visual_tuning_panel: PanelContainer
+var _quality_tier_opt: OptionButton
 
 var _snapshot_data: Dictionary = {}
 var _debug_visible: bool = false
+var _visual_lab_open: bool = false
 var _workbench_open: bool = false
 var _menu_open: bool = false
 var _licenses_open: bool = false
@@ -141,7 +149,7 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
-			if _command_open or _dialogue_open or _workbench_open or _menu_open or _licenses_open:
+			if _command_open or _dialogue_open or _workbench_open or _menu_open or _licenses_open or _visual_lab_open:
 				close_all_modals()
 			else:
 				open_menu()
@@ -154,8 +162,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_F3:
 			toggle_debug()
 			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_F4:
+			toggle_visual_tuning()
+			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_SLASH or event.keycode == KEY_T:
-			if not _workbench_open and not _menu_open and not _command_open and not _dialogue_open:
+			if not _workbench_open and not _menu_open and not _command_open and not _dialogue_open and not _visual_lab_open:
 				open_command_bar()
 				get_viewport().set_input_as_handled()
 
@@ -550,6 +561,25 @@ func _build_ui() -> void:
 	_debug_label.add_theme_font_size_override("font_size", 12)
 	dbg_margin.add_child(_debug_label)
 
+	# F4 Visual & Game-Feel Live Tuning Lab (hidden by default; zero jargon on default HUD)
+	_visual_tuning_panel = VisualTuningPanelScript.new()
+	_visual_tuning_panel.name = "VisualTuningPanel"
+	_visual_tuning_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_visual_tuning_panel.offset_left = -384
+	_visual_tuning_panel.offset_top = 18
+	_visual_tuning_panel.offset_right = -18
+	_visual_tuning_panel.offset_bottom = 660
+	_visual_tuning_panel.visible = false
+	_visual_tuning_panel.panel_closed.connect(func() -> void:
+		_visual_lab_open = false
+		_emit_blocking_state()
+	)
+	_visual_tuning_panel.profile_saved.connect(func(_p: String) -> void:
+		show_toast("画面预设已保存")
+	)
+	_root.add_child(_visual_tuning_panel)
+	call_deferred("_bind_visual_tuning_controller")
+
 func _build_workbench_modal() -> void:
 	_workbench_modal = PanelContainer.new()
 	_workbench_modal.add_theme_stylebox_override("panel", UiTheme.make_panel_style(UiTheme.BG_SURFACE, 10))
@@ -725,6 +755,29 @@ func _build_menu_modal() -> void:
 	_ambient_val_lbl = amb_row["value_label"]
 	audio_vbox.add_child(amb_row["row"])
 
+	var bgm_row := _make_volume_slider_row("背景音乐", Callable(self, "_on_bgm_volume_changed"))
+	_bgm_slider = bgm_row["slider"]
+	_bgm_val_lbl = bgm_row["value_label"]
+	audio_vbox.add_child(bgm_row["row"])
+
+	var quality_row := HBoxContainer.new()
+	quality_row.add_theme_constant_override("separation", 10)
+	var quality_lbl := Label.new()
+	quality_lbl.text = "画面品质"
+	quality_lbl.custom_minimum_size = Vector2(64, 0)
+	quality_lbl.add_theme_font_size_override("font_size", 13)
+	quality_lbl.add_theme_color_override("font_color", UiTheme.TEXT_DARK)
+	quality_row.add_child(quality_lbl)
+	_quality_tier_opt = OptionButton.new()
+	_quality_tier_opt.add_item("流畅（低）")
+	_quality_tier_opt.add_item("均衡（中）")
+	_quality_tier_opt.add_item("精致（高）")
+	_quality_tier_opt.selected = 1
+	_quality_tier_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_quality_tier_opt.item_selected.connect(_on_quality_tier_selected)
+	quality_row.add_child(_quality_tier_opt)
+	audio_vbox.add_child(quality_row)
+
 	var save_btn := Button.new()
 	save_btn.text = "保存世界"
 	save_btn.add_theme_stylebox_override("normal", UiTheme.make_button_style(UiTheme.ACCENT_SAGE))
@@ -788,6 +841,7 @@ func _sync_audio_settings_ui() -> void:
 	var mv: float = roundf(clampf(float(st.get("master_volume", 1.0)), 0.0, 1.0) * 100.0)
 	var sv: float = roundf(clampf(float(st.get("sfx_volume", 1.0)), 0.0, 1.0) * 100.0)
 	var av: float = roundf(clampf(float(st.get("ambient_volume", 1.0)), 0.0, 1.0) * 100.0)
+	var bv: float = roundf(clampf(float(st.get("bgm_volume", 0.75)), 0.0, 1.0) * 100.0)
 	if _mute_check != null:
 		_mute_check.button_pressed = muted
 	if _master_slider != null:
@@ -802,6 +856,10 @@ func _sync_audio_settings_ui() -> void:
 		_ambient_slider.value = av
 	if _ambient_val_lbl != null:
 		_ambient_val_lbl.text = "%d%%" % int(av)
+	if _bgm_slider != null:
+		_bgm_slider.value = bv
+	if _bgm_val_lbl != null:
+		_bgm_val_lbl.text = "%d%%" % int(bv)
 	_syncing_audio_ui = false
 
 func _on_mute_toggled(pressed: bool) -> void:
@@ -833,6 +891,14 @@ func _on_ambient_volume_changed(val: float) -> void:
 		return
 	if _audio_manager != null and _audio_manager.has_method("set_ambient_volume"):
 		_audio_manager.set_ambient_volume(val / 100.0)
+
+func _on_bgm_volume_changed(val: float) -> void:
+	if _bgm_val_lbl != null:
+		_bgm_val_lbl.text = "%d%%" % int(roundf(val))
+	if _syncing_audio_ui:
+		return
+	if _audio_manager != null and _audio_manager.has_method("set_bgm_volume"):
+		_audio_manager.set_bgm_volume(val / 100.0)
 
 func _build_licenses_modal() -> void:
 	_licenses_modal = PanelContainer.new()
@@ -1328,6 +1394,60 @@ func _update_debug_panel() -> void:
 	var verts: int = int(_world.get_total_vertices()) if _world != null and _world.has_method("get_total_vertices") else 0
 	_debug_label.text = "FPS: %d | Chunks: %d | Verts: %d" % [fps, chunks, verts]
 
+func _bind_visual_tuning_controller() -> void:
+	var venv := _get_visual_env()
+	if venv != null and _visual_tuning_panel != null and _visual_tuning_panel.has_method("bind_controller"):
+		_visual_tuning_panel.bind_controller(venv)
+	_sync_quality_tier_ui()
+
+
+func _get_visual_env() -> Node:
+	if _world != null and _world.has_method("get_visual_env"):
+		return _world.call("get_visual_env")
+	var parent := get_parent()
+	return parent.get_node_or_null("VisualEnvironmentController") if parent != null else null
+
+
+func _sync_quality_tier_ui() -> void:
+	if _quality_tier_opt == null:
+		return
+	var venv := _get_visual_env()
+	if venv == null or not venv.has_method("get_effective_quality_tier"):
+		return
+	var tier := str(venv.call("get_effective_quality_tier")).to_lower()
+	var idx := ["low", "medium", "high"].find(tier)
+	if idx >= 0:
+		_quality_tier_opt.selected = idx
+
+
+func _on_quality_tier_selected(idx: int) -> void:
+	var tiers := ["low", "medium", "high"]
+	var chosen: String = tiers[clampi(idx, 0, tiers.size() - 1)]
+	var venv := _get_visual_env()
+	if venv != null and venv.has_method("set_quality_tier"):
+		venv.call("set_quality_tier", chosen, true)
+		show_toast("已切换画面品质：" + ["流畅", "均衡", "精致"][clampi(idx, 0, 2)], 1.8)
+
+
+func toggle_visual_tuning() -> void:
+	if _visual_lab_open:
+		_visual_lab_open = false
+		if _visual_tuning_panel != null:
+			_visual_tuning_panel.visible = false
+		_emit_blocking_state()
+		return
+	close_all_modals()
+	_bind_visual_tuning_controller()
+	_visual_lab_open = true
+	if _visual_tuning_panel != null:
+		_visual_tuning_panel.visible = true
+	_emit_blocking_state()
+
+
+func get_visual_tuning_panel() -> Control:
+	return _visual_tuning_panel
+
+
 func is_debug_visible() -> bool:
 	return _debug_visible
 
@@ -1355,6 +1475,7 @@ func open_menu() -> void:
 	close_all_modals()
 	_menu_open = true
 	_sync_audio_settings_ui()
+	_sync_quality_tier_ui()
 	if _menu_modal != null:
 		_menu_modal.visible = true
 	_emit_blocking_state()
@@ -1412,6 +1533,7 @@ func _show_licenses_tab(tab: String) -> void:
 
 func close_all_modals() -> void:
 	var was_cmd := _command_open
+	var was_dlg := _dialogue_open
 	if _dialogue_open and _active_dialogue_entity_id >= 0:
 		_dismissed_dialogue_entity_id = _active_dialogue_entity_id
 	_workbench_open = false
@@ -1419,6 +1541,7 @@ func close_all_modals() -> void:
 	_licenses_open = false
 	_dialogue_open = false
 	_command_open = false
+	_visual_lab_open = false
 	if _workbench_modal != null:
 		_workbench_modal.visible = false
 	if _menu_modal != null:
@@ -1429,12 +1552,17 @@ func close_all_modals() -> void:
 		_dialogue_modal.visible = false
 	if _command_bar_panel != null:
 		_command_bar_panel.visible = false
+	if _visual_tuning_panel != null:
+		_visual_tuning_panel.visible = false
 	if was_cmd:
 		command_bar_toggled.emit(false)
+	if was_dlg:
+		dialogue_focus_changed.emit(false)
 	_emit_blocking_state()
 
 func _emit_blocking_state() -> void:
-	var blocking := _workbench_open or _menu_open or _licenses_open or _dialogue_open or _command_open
+	var blocking := _workbench_open or _menu_open or _licenses_open or _dialogue_open or _command_open or _visual_lab_open
+	dialogue_focus_changed.emit(_dialogue_open)
 	ui_blocking_changed.emit(blocking)
 	if not DisplayServer.get_name().to_lower().contains("headless"):
 		var want_capture: bool = (not blocking) and _player != null and _player.has_method("wants_captured_mouse") and bool(_player.wants_captured_mouse())

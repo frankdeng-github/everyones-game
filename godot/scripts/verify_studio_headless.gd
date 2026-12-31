@@ -11,6 +11,7 @@ const REQUIRED_SCHEMA_KEYS := [
 	"world_preset",
 	"container_layout",
 	"trigger_graph",
+	"visual_profile",
 ]
 
 
@@ -87,6 +88,15 @@ func _run_checks() -> void:
 	wb.call("apply_brush_box", Vector3i(8, 22, 8), Vector3i(8, 22, 8), "stone")
 	wb.call("undo_edit")
 	wb.call("redo_edit")
+
+	# 4b. ViewportPanel embeds VisualTuningPanel bound to VisualEnvironmentController
+	var vtp: Variant = viewport_panel.call("get_visual_tuning_panel")
+	_assert(vtp != null, "ViewportPanel missing docked VisualTuningPanel")
+	_assert(bool(viewport_panel.call("toggle_visual_tuning")), "ViewportPanel.toggle_visual_tuning should open panel")
+	vtp.call("set_field", "water", "caustics_strength", 0.64)
+	var vtp_prof: Dictionary = vtp.call("get_working_profile")
+	_assert(absf(float((vtp_prof.get("water", {}) as Dictionary).get("caustics_strength", 0.0)) - 0.64) < 0.001, "VisualTuningPanel set_field did not update working profile")
+	_assert(not bool(viewport_panel.call("toggle_visual_tuning")), "ViewportPanel.toggle_visual_tuning should close panel")
 
 	# 5. StudioApiClient.parse_sse_line + AiDockPanel.ask_ai_for_sector + apply_sse_event
 	var api_path: String = "res://studio/studio_api_client.gd"

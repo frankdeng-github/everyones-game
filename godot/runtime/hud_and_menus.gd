@@ -1,6 +1,8 @@
 extends CanvasLayer
 class_name RuntimeHudAndMenus
 
+const VisualTuningPanelScript = preload("res://runtime/visual_tuning_panel.gd")
+
 @export var world_bridge_path: NodePath = NodePath("../VoxelWorldBridge")
 
 var _hp_label: Label
@@ -12,6 +14,7 @@ var _container_panel: PanelContainer
 var _container_grid: GridContainer
 var _licenses_panel: PanelContainer
 var _licenses_text: TextEdit
+var _visual_tuning_panel: PanelContainer
 var _audio_btn: Button
 var _selected_slot: int = 0
 var _underwater_overlay: ColorRect
@@ -162,10 +165,54 @@ func _build_ui() -> void:
 	_licenses_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	lic_vbox.add_child(_licenses_text)
 
+	_visual_tuning_panel = VisualTuningPanelScript.new()
+	_visual_tuning_panel.name = "VisualTuningPanel"
+	_visual_tuning_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_visual_tuning_panel.offset_left = -384
+	_visual_tuning_panel.offset_top = 18
+	_visual_tuning_panel.offset_right = -18
+	_visual_tuning_panel.offset_bottom = 660
+	_visual_tuning_panel.visible = false
+	_visual_tuning_panel.profile_saved.connect(func(_p: String) -> void:
+		show_toast("画面预设已保存")
+	)
+	root.add_child(_visual_tuning_panel)
+	call_deferred("_bind_visual_tuning")
+
+func _bind_visual_tuning() -> void:
+	var parent := get_parent()
+	if parent == null or _visual_tuning_panel == null:
+		return
+	var renderer := parent.get_node_or_null("RuntimeWorldRenderer")
+	var venv: Node = renderer.call("get_visual_env") if (renderer != null and renderer.has_method("get_visual_env")) else parent.get_node_or_null("VisualEnvironmentController")
+	if venv != null and _visual_tuning_panel.has_method("bind_controller"):
+		_visual_tuning_panel.bind_controller(venv)
+
+func toggle_visual_tuning() -> void:
+	if _visual_tuning_panel == null:
+		return
+	_bind_visual_tuning()
+	_visual_tuning_panel.visible = not _visual_tuning_panel.visible
+	if not DisplayServer.get_name().to_lower().contains("headless"):
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _visual_tuning_panel.visible else Input.MOUSE_MODE_CAPTURED
+
+func get_visual_tuning_panel() -> Control:
+	return _visual_tuning_panel
+
 func _unhandled_input(event: InputEvent) -> void:
-	if _licenses_panel != null and _licenses_panel.visible and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-		close_licenses_modal()
-		get_viewport().set_input_as_handled()
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F4:
+			toggle_visual_tuning()
+			get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_ESCAPE:
+			if _visual_tuning_panel != null and _visual_tuning_panel.visible:
+				toggle_visual_tuning()
+				get_viewport().set_input_as_handled()
+				return
+			if _licenses_panel != null and _licenses_panel.visible:
+				close_licenses_modal()
+				get_viewport().set_input_as_handled()
 
 func _on_underwater_changed(is_underwater: bool) -> void:
 	_underwater_target_alpha = 0.30 if is_underwater else 0.0

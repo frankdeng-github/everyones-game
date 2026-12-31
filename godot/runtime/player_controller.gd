@@ -73,6 +73,11 @@ var _player_hunger: int = 20
 var _is_flying: bool = false
 var _last_jump_tap_time: float = -10.0
 var _hurt_tilt: float = 0.0
+var _hit_stop_timer: float = 0.0
+var _hit_stop_ms: float = 48.0
+var _screen_shake_strength: float = 0.14
+var _shake_trauma: float = 0.0
+var _step_right_foot: bool = false
 var _last_synced_grounded: bool = true
 var _last_synced_flying: bool = false
 
@@ -93,7 +98,33 @@ func _ready() -> void:
 	_prev_physics_pos = global_position
 	_curr_physics_pos = global_position
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	call_deferred("_bind_visual_feel_profile")
 	call_deferred("_snap_to_surface")
+
+func _bind_visual_feel_profile() -> void:
+	var parent := get_parent()
+	if parent == null:
+		return
+	var renderer := parent.get_node_or_null("RuntimeWorldRenderer")
+	var venv: Node = renderer.call("get_visual_env") if (renderer != null and renderer.has_method("get_visual_env")) else parent.get_node_or_null("VisualEnvironmentController")
+	if venv != null:
+		if venv.has_signal("profile_applied"):
+			var cb := Callable(self, "apply_visual_profile")
+			if not venv.is_connected("profile_applied", cb):
+				venv.connect("profile_applied", cb)
+		if venv.has_method("get_profile"):
+			apply_visual_profile(venv.call("get_profile"))
+
+func apply_visual_profile(profile: Dictionary) -> void:
+	var cf: Dictionary = profile.get("character_and_feel", {})
+	_hit_stop_ms = clampf(float(cf.get("hit_stop_ms", 48.0)), 0.0, 150.0)
+	_screen_shake_strength = clampf(float(cf.get("screen_shake_strength", 0.14)), 0.0, 1.0)
+
+func trigger_hit_stop(intensity: float = 1.0) -> void:
+	var dur_s := (_hit_stop_ms * 0.001) * clampf(intensity, 0.25, 1.4)
+	if dur_s > 0.001:
+		_hit_stop_timer = maxf(_hit_stop_timer, dur_s)
+	_shake_trauma = clampf(_shake_trauma + 0.55 * clampf(intensity, 0.2, 1.2), 0.0, 1.0)
 
 func _snap_to_surface() -> void:
 	if world_bridge != null and world_bridge.has_method("get_surface_height"):
@@ -104,6 +135,10 @@ func _snap_to_surface() -> void:
 	_sync_player_pos(true)
 
 func _process(delta: float) -> void:
+	if _hit_stop_timer > 0.0:
+		_hit_stop_timer = maxf(0.0, _hit_stop_timer - delta)
+	if _shake_trauma > 0.0:
+		_shake_trauma = maxf(0.0, _shake_trauma - delta * 4.2)
 	var alpha := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
 	var interp_pos := _prev_physics_pos.lerp(_curr_physics_pos, alpha)
 	var visual_offset := interp_pos - global_position
@@ -116,7 +151,11 @@ func _process(delta: float) -> void:
 		_camera.fov = lerpf(_camera.fov, target_fov, 1.0 - exp(-10.0 * delta))
 		if _hurt_tilt > 0.0:
 			_hurt_tilt = move_toward(_hurt_tilt, 0.0, delta * 0.85)
-		_camera.rotation.z = _hurt_tilt
+		var shake_amp := _shake_trauma * _shake_trauma * _screen_shake_strength
+		var shake_roll := sin(Time.get_ticks_msec() * 0.055) * shake_amp * 0.22 if shake_amp > 0.0005 else 0.0
+		_camera.h_offset = sin(Time.get_ticks_msec() * 0.071) * shake_amp * 0.14 if shake_amp > 0.0005 else 0.0
+		_camera.v_offset = cos(Time.get_ticks_msec() * 0.089) * shake_amp * 0.12 if shake_amp > 0.0005 else 0.0
+		_camera.rotation.z = _hurt_tilt + shake_roll
 
 func _on_snapshot_updated(snapshot_json: String) -> void:
 	var parsed = JSON.parse_string(snapshot_json)
@@ -572,6 +611,12 @@ func _dig_target() -> void:
 			"y": hy,
 			"z": hz
 		}))
+		trigger_hit_stop(0.45)
+		var renderer := get_node_or_null("../RuntimeWorldRenderer")
+		if renderer != null and renderer.has_method("get_decal_pool"):
+			var dpool: Node = renderer.call("get_decal_pool")
+			if dpool != null and dpool.has_method("spawn_impact_mark"):
+				dpool.call("spawn_impact_mark", Vector3(hx + 0.5, hy, hz + 0.5), 0.7)
 		if _audio_manager != null and _audio_manager.has_method("play_block_sfx_3d"):
 			_audio_manager.play_block_sfx_3d(bkey, "break", Vector3(hx + 0.5, hy + 0.5, hz + 0.5))
 		elif _audio_manager != null and _audio_manager.has_method("play_sfx_3d"):

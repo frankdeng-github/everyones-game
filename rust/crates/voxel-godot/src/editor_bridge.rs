@@ -122,6 +122,11 @@ impl EditorToolBridge {
     }
 
     #[func]
+    pub fn get_visual_profile_json(&self) -> GString {
+        delegate_world_ref!(self, get_visual_profile_json(), GString::from("{}"))
+    }
+
+    #[func]
     pub fn reload_project_hot(&mut self) -> bool {
         delegate_world_mut!(self, reload_project_hot(), false)
     }

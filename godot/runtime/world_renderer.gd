@@ -1,6 +1,11 @@
 extends Node3D
 class_name RuntimeWorldRenderer
 
+const VisualEnvScript = preload("res://runtime/visual_environment_controller.gd")
+const FoliageInstancerScript = preload("res://runtime/foliage_instancer.gd")
+const AtmosphereParticlesScript = preload("res://runtime/atmosphere_particles.gd")
+const SurfaceDecalPoolScript = preload("res://runtime/surface_decal_pool.gd")
+
 @export var world_bridge_path: NodePath = NodePath("../VoxelWorldBridge")
 @export var terrain_shader: Shader = preload("res://shaders/voxel_terrain.gdshader")
 @export var water_shader: Shader = preload("res://shaders/voxel_water.gdshader")
@@ -10,7 +15,13 @@ class_name RuntimeWorldRenderer
 var world_bridge: Node
 var _terrain_material: ShaderMaterial
 var _water_material: ShaderMaterial
+var _visual_env: Node
+var _foliage_instancer: Node3D
+var _atmosphere_particles: Node3D
+var _decal_pool: Node3D
 var _project_dir: String = ""
+var _last_texture_layers: PackedStringArray = PackedStringArray()
+var _last_block_images: Array[Image] = []
 
 func _ready() -> void:
 	world_bridge = get_node_or_null(world_bridge_path)
@@ -27,6 +38,8 @@ func _ready() -> void:
 		world_bridge.connect("snapshot_updated", Callable(self, "_on_snapshot_updated"))
 
 	_init_world()
+	_setup_visual_env()
+	_setup_ecology_layers()
 	_rebuild_terrain_material()
 
 func _resolve_project_or_data_dir() -> String:
@@ -65,7 +78,58 @@ func _init_world() -> void:
 	elif world_bridge.has_method("init_world"):
 		world_bridge.init_world(_project_dir, 42)
 
+func _setup_visual_env() -> void:
+	if _visual_env != null:
+		return
+	var host := get_parent()
+	_visual_env = get_node_or_null("VisualEnvironmentController")
+	if _visual_env == null and host != null:
+		_visual_env = host.get_node_or_null("VisualEnvironmentController")
+	if _visual_env == null:
+		_visual_env = VisualEnvScript.new()
+		_visual_env.name = "VisualEnvironmentController"
+		add_child(_visual_env)
+	var world_env := host.get_node_or_null("WorldEnvironment") as WorldEnvironment if host != null else null
+	var sun_light := host.get_node_or_null("DirectionalLight3D") as DirectionalLight3D if host != null else null
+	_visual_env.setup(world_env, sun_light, _terrain_material, _water_material, _project_dir, world_bridge, host)
+
+
+func _setup_ecology_layers() -> void:
+	var host := get_parent()
+	if host == null:
+		return
+	var anchor := host.get_node_or_null("RuntimePlayerController") as Node3D
+	if anchor == null:
+		anchor = host.get_node_or_null("EditorCamera3D") as Node3D
+	if _foliage_instancer == null:
+		_foliage_instancer = FoliageInstancerScript.new()
+		_foliage_instancer.name = "FoliageInstancer"
+		add_child(_foliage_instancer)
+		_foliage_instancer.setup(world_bridge, anchor, _visual_env)
+	if _atmosphere_particles == null:
+		_atmosphere_particles = AtmosphereParticlesScript.new()
+		_atmosphere_particles.name = "AtmosphereParticles"
+		add_child(_atmosphere_particles)
+		_atmosphere_particles.setup(anchor, _visual_env)
+	if _decal_pool == null:
+		_decal_pool = SurfaceDecalPoolScript.new()
+		_decal_pool.name = "SurfaceDecalPool"
+		add_child(_decal_pool)
+		_decal_pool.setup(_visual_env)
+
+
+func get_visual_env() -> Node:
+	return _visual_env
+
+
+func get_decal_pool() -> Node3D:
+	return _decal_pool
+
+
 func _on_project_reloaded(_layers: PackedStringArray = PackedStringArray()) -> void:
+	if _visual_env != null and _visual_env.has_method("load_profile_from_sources"):
+		_visual_env.load_profile_from_sources(world_bridge)
+		_visual_env.apply_current_profile()
 	_rebuild_terrain_material()
 
 func _on_snapshot_updated(snapshot_json: String) -> void:
@@ -73,10 +137,18 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	var daylight := clampf(float(parsed.get("daylight_factor", 1.0)), 0.05, 1.0)
-	if _terrain_material != null:
-		_terrain_material.set_shader_parameter("daylight_factor", daylight)
-	if _water_material != null:
-		_water_material.set_shader_parameter("daylight_factor", daylight)
+	var day_ticks := int(parsed.get("day_time_ticks", 1000))
+	if _visual_env != null and _visual_env.has_method("update_day_night"):
+		_visual_env.update_day_night(day_ticks, daylight)
+	else:
+		if _terrain_material != null:
+			_terrain_material.set_shader_parameter("daylight_factor", daylight)
+		if _water_material != null:
+			_water_material.set_shader_parameter("daylight_factor", daylight)
+	if _foliage_instancer != null and _foliage_instancer.has_method("update_daylight"):
+		_foliage_instancer.update_daylight(daylight)
+	if _atmosphere_particles != null and _atmosphere_particles.has_method("update_daylight"):
+		_atmosphere_particles.update_daylight(daylight)
 
 func _rebuild_terrain_material() -> void:
 	if _terrain_material == null:
@@ -89,6 +161,10 @@ func _rebuild_terrain_material() -> void:
 	if tex_array != null:
 		_terrain_material.set_shader_parameter("block_textures", tex_array)
 		_water_material.set_shader_parameter("block_textures", tex_array)
+	if _visual_env != null:
+		_visual_env.set_materials(_terrain_material, _water_material)
+		_visual_env.rebuild_terrain_support_textures(_last_texture_layers, _last_block_images)
+		_visual_env.apply_current_profile()
 	if world_bridge != null and world_bridge.has_method("set_chunk_material"):
 		world_bridge.set_chunk_material(_terrain_material)
 	if world_bridge != null and world_bridge.has_method("set_water_material"):
@@ -121,6 +197,9 @@ func _build_texture_array() -> Texture2DArray:
 		var fallback := Image.create(16, 16, false, Image.FORMAT_RGBA8)
 		fallback.fill(Color(0.5, 0.5, 0.5, 1.0))
 		images.append(fallback)
+
+	_last_texture_layers = layers
+	_last_block_images = images
 
 	var tex_array := Texture2DArray.new()
 	if tex_array.create_from_images(images) != OK:

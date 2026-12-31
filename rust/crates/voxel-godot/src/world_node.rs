@@ -690,6 +690,24 @@ impl WorldBridgeCore {
         arr
     }
 
+    pub(crate) fn get_visual_profile_json(&self) -> GString {
+        if let Some(cli) = self.client.as_ref() {
+            return GString::from(
+                &serde_json::to_string(&cli.registry.visual_profile)
+                    .unwrap_or_else(|_| "{}".to_string()),
+            );
+        }
+        if let Some(reg) = self.registry.as_ref() {
+            return GString::from(
+                &serde_json::to_string(&reg.visual_profile).unwrap_or_else(|_| "{}".to_string()),
+            );
+        }
+        GString::from(
+            &serde_json::to_string(&voxel_schema::VisualProfileDef::default())
+                .unwrap_or_else(|_| "{}".to_string()),
+        )
+    }
+
     pub(crate) fn move_player_aabb(
         &self,
         foot_pos: Vector3,
@@ -1443,6 +1461,11 @@ macro_rules! define_world_bridge_class {
             #[func]
             pub fn get_texture_layers(&self) -> PackedStringArray {
                 self.core.get_texture_layers()
+            }
+
+            #[func]
+            pub fn get_visual_profile_json(&self) -> GString {
+                self.core.get_visual_profile_json()
             }
 
             #[func]
