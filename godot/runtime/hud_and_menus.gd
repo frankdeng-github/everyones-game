@@ -167,11 +167,7 @@ func _build_ui() -> void:
 
 	_visual_tuning_panel = VisualTuningPanelScript.new()
 	_visual_tuning_panel.name = "VisualTuningPanel"
-	_visual_tuning_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_visual_tuning_panel.offset_left = -384
-	_visual_tuning_panel.offset_top = 18
-	_visual_tuning_panel.offset_right = -18
-	_visual_tuning_panel.offset_bottom = 660
+	_visual_tuning_panel.configure_mode(true, true)
 	_visual_tuning_panel.visible = false
 	_visual_tuning_panel.profile_saved.connect(func(_p: String) -> void:
 		show_toast("画面预设已保存")

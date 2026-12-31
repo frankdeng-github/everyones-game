@@ -23,6 +23,16 @@ var _daylight_factor: float = 1.0
 var _texture_layers: PackedStringArray = PackedStringArray()
 var _is_headless: bool = false
 var _loaded_hdri_path: String = ""
+var _last_lut_sig: String = ""
+var _sky_colors_initialized: bool = false
+var _last_sky_top: Color = Color.BLACK
+var _last_sky_horizon: Color = Color.BLACK
+var _last_sky_ground_bottom: Color = Color.BLACK
+var _last_sun_pitch: float = -999.0
+var _last_sun_color: Color = Color.BLACK
+var _last_sun_energy: float = -1.0
+var _last_sun_shadow_tier: String = ""
+var _last_sun_shadow_blur: float = -1.0
 
 
 func _ready() -> void:
@@ -163,12 +173,14 @@ func update_day_night(day_ticks: int, daylight: float) -> void:
 
 func rebuild_terrain_support_textures(layers: PackedStringArray, block_images: Array[Image]) -> void:
 	_texture_layers = layers
+	_last_lut_sig = ""
 	if _terrain_material == null:
 		return
 	var lut := _build_material_lut(layers)
 	if lut != null:
 		_terrain_material.set_shader_parameter("material_lut", lut)
 		_terrain_material.set_shader_parameter("material_lut_size", maxi(layers.size(), 1))
+		_last_lut_sig = _compute_material_lut_sig()
 	var normals := _build_micro_normal_array(layers, block_images)
 	if normals != null:
 		_terrain_material.set_shader_parameter("block_normals", normals)
@@ -182,11 +194,20 @@ func apply_current_profile() -> void:
 	_apply_day_night_lighting()
 	_apply_shader_uniforms()
 	if not _texture_layers.is_empty() and _terrain_material != null:
-		var lut := _build_material_lut(_texture_layers)
-		if lut != null:
-			_terrain_material.set_shader_parameter("material_lut", lut)
-			_terrain_material.set_shader_parameter("material_lut_size", maxi(_texture_layers.size(), 1))
+		var lut_sig := _compute_material_lut_sig()
+		if lut_sig != _last_lut_sig:
+			var lut := _build_material_lut(_texture_layers)
+			if lut != null:
+				_terrain_material.set_shader_parameter("material_lut", lut)
+				_terrain_material.set_shader_parameter("material_lut_size", maxi(_texture_layers.size(), 1))
+				_last_lut_sig = lut_sig
 	profile_applied.emit(get_profile())
+
+
+func _compute_material_lut_sig() -> String:
+	var tmat: Dictionary = _profile.get("terrain_material", {})
+	var overrides: Dictionary = tmat.get("material_overrides", {})
+	return str(_texture_layers.size()) + "|" + ",".join(_texture_layers) + "|" + JSON.stringify(overrides)
 
 
 func _ensure_scene_nodes() -> void:
@@ -251,6 +272,12 @@ func _apply_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	if env.sky == null:
 		env.sky = Sky.new()
+	# Incremental sky radiance updates avoid full cubemap rebake stalls in Forward+.
+	if env.sky.process_mode != Sky.PROCESS_MODE_INCREMENTAL:
+		env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	var want_rad := Sky.RADIANCE_SIZE_256 if tier == "high" else Sky.RADIANCE_SIZE_128
+	if env.sky.radiance_size != want_rad:
+		env.sky.radiance_size = want_rad
 	if sky_mode == "hdri_panorama" and not hdri_path.is_empty() and not _is_headless:
 		var resolved := _resolve_asset_path(hdri_path)
 		if not resolved.is_empty() and FileAccess.file_exists(resolved):
@@ -261,9 +288,11 @@ func _apply_environment() -> void:
 					pmat.panorama = ImageTexture.create_from_image(img)
 					env.sky.sky_material = pmat
 					_loaded_hdri_path = resolved
+					_sky_colors_initialized = false
 	else:
 		if not (env.sky.sky_material is ProceduralSkyMaterial):
 			env.sky.sky_material = ProceduralSkyMaterial.new()
+			_sky_colors_initialized = false
 		_loaded_hdri_path = ""
 
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -273,69 +302,90 @@ func _apply_environment() -> void:
 	if _bypass_polish:
 		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 		env.tonemap_exposure = 1.0
-		env.adjustment_enabled = false
-		env.glow_enabled = false
-		env.ssao_enabled = false
-		env.ssil_enabled = false
-		env.sdfgi_enabled = false
-		env.volumetric_fog_enabled = false
-		env.fog_enabled = true
+		if env.adjustment_enabled:
+			env.adjustment_enabled = false
+		if env.glow_enabled:
+			env.glow_enabled = false
+		if env.ssao_enabled:
+			env.ssao_enabled = false
+		if env.ssil_enabled:
+			env.ssil_enabled = false
+		if env.sdfgi_enabled:
+			env.sdfgi_enabled = false
+		if env.volumetric_fog_enabled:
+			env.volumetric_fog_enabled = false
+		if not env.fog_enabled:
+			env.fog_enabled = true
 		env.fog_density = 0.004
 		return
 
 	# Tone Mapping.
 	var tm := str(post.get("tonemap_mode", "agx")).to_lower()
+	var want_tm := Environment.TONE_MAPPER_AGX
 	match tm:
 		"aces":
-			env.tonemap_mode = Environment.TONE_MAPPER_ACES
+			want_tm = Environment.TONE_MAPPER_ACES
 		"filmic":
-			env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+			want_tm = Environment.TONE_MAPPER_FILMIC
 		"linear":
-			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-		_:
-			env.tonemap_mode = Environment.TONE_MAPPER_AGX
+			want_tm = Environment.TONE_MAPPER_LINEAR
+	if env.tonemap_mode != want_tm:
+		env.tonemap_mode = want_tm
 	env.tonemap_exposure = clampf(float(post.get("exposure", 1.04)), 0.2, 4.0)
 	env.tonemap_white = clampf(float(post.get("white_point", 1.0)), 0.5, 16.0)
 
 	# Color Grading adjustments.
-	env.adjustment_enabled = true
+	if not env.adjustment_enabled:
+		env.adjustment_enabled = true
 	env.adjustment_brightness = clampf(float(post.get("brightness", 1.0)), 0.2, 2.5)
 	env.adjustment_contrast = clampf(float(post.get("contrast", 1.05)), 0.5, 2.0)
 	env.adjustment_saturation = clampf(float(post.get("saturation", 1.08)), 0.0, 2.5)
 
 	# Emissive Bloom.
-	var bloom_on := bool(post.get("bloom_enabled", true)) and tier != "low"
-	env.glow_enabled = bloom_on and not _is_headless
-	env.glow_intensity = clampf(float(post.get("bloom_intensity", 0.38)), 0.0, 3.0)
-	env.glow_bloom = clampf(float(post.get("bloom_intensity", 0.38)) * 0.45, 0.0, 1.0)
-	env.glow_hdr_threshold = clampf(float(post.get("bloom_threshold", 1.05)), 0.1, 4.0)
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	var bloom_on := bool(post.get("bloom_enabled", true)) and tier != "low" and not _is_headless
+	if env.glow_enabled != bloom_on:
+		env.glow_enabled = bloom_on
+	if bloom_on:
+		env.glow_intensity = clampf(float(post.get("bloom_intensity", 0.38)), 0.0, 3.0)
+		env.glow_bloom = clampf(float(post.get("bloom_intensity", 0.38)) * 0.45, 0.0, 1.0)
+		env.glow_hdr_threshold = clampf(float(post.get("bloom_threshold", 1.05)), 0.1, 4.0)
+		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
 	# SSAO.
 	var ssao_on := _effective_bool(post, "ssao_enabled", false, true, true) and not _is_headless
-	env.ssao_enabled = ssao_on
-	env.ssao_radius = clampf(float(post.get("ssao_radius", 0.95)), 0.1, 4.0)
-	env.ssao_intensity = clampf(float(post.get("ssao_intensity", 1.35)), 0.0, 4.0)
+	if env.ssao_enabled != ssao_on:
+		env.ssao_enabled = ssao_on
+	if ssao_on:
+		env.ssao_radius = clampf(float(post.get("ssao_radius", 0.95)), 0.1, 4.0)
+		env.ssao_intensity = clampf(float(post.get("ssao_intensity", 1.35)), 0.0, 4.0)
 
 	# Global Illumination (SSIL / SDFGI).
 	var gi := _effective_gi_mode(post)
-	env.ssil_enabled = (gi == "ssil") and not _is_headless
-	env.sdfgi_enabled = (gi == "sdfgi") and not _is_headless
-	if env.ssil_enabled:
+	var want_ssil := (gi == "ssil") and not _is_headless
+	var want_sdfgi := (gi == "sdfgi") and not _is_headless
+	if env.ssil_enabled != want_ssil:
+		env.ssil_enabled = want_ssil
+	if env.sdfgi_enabled != want_sdfgi:
+		env.sdfgi_enabled = want_sdfgi
+	if want_ssil:
 		env.ssil_intensity = 0.85
 		env.ssil_radius = 4.0
 
 	# Distance Fog + Optional Volumetric Fog.
 	var dist_fog := clampf(float(post.get("distance_fog_density", 0.0045)), 0.0, 0.1)
-	env.fog_enabled = dist_fog > 0.0001
+	var want_fog := dist_fog > 0.0001
+	if env.fog_enabled != want_fog:
+		env.fog_enabled = want_fog
 	env.fog_density = dist_fog
 	env.fog_sky_affect = 0.35
 
 	var vfog_on := _effective_bool(post, "volumetric_fog_enabled", false, false, true) and not _is_headless
-	env.volumetric_fog_enabled = vfog_on
-	env.volumetric_fog_density = clampf(float(post.get("volumetric_fog_density", 0.008)), 0.0, 0.2)
-	env.volumetric_fog_anisotropy = 0.55
-	env.volumetric_fog_length = 48.0
+	if env.volumetric_fog_enabled != vfog_on:
+		env.volumetric_fog_enabled = vfog_on
+	if vfog_on:
+		env.volumetric_fog_density = clampf(float(post.get("volumetric_fog_density", 0.008)), 0.0, 0.2)
+		env.volumetric_fog_anisotropy = 0.55
+		env.volumetric_fog_length = 48.0
 
 
 func _apply_day_night_lighting() -> void:
@@ -363,40 +413,69 @@ func _apply_day_night_lighting() -> void:
 		var pitch := -sin(sun_angle) * deg_to_rad(75.0) - deg_to_rad(12.0)
 		if day_frac >= 0.5:
 			pitch = -sin((day_frac - 0.5) * TAU) * deg_to_rad(55.0) - deg_to_rad(18.0)
-		_sun_light.rotation = Vector3(pitch, deg_to_rad(28.0), 0.0)
+		if absf(pitch - _last_sun_pitch) > 0.0015:
+			_last_sun_pitch = pitch
+			_sun_light.rotation = Vector3(pitch, deg_to_rad(28.0), 0.0)
 		var base_sun := night_col.lerp(day_col, t_day).lerp(dusk_col, dusk * 0.65)
-		_sun_light.light_color = Color(
+		var final_sun := Color(
 			clampf(base_sun.r * temp_mult.r, 0.0, 1.0),
 			clampf(base_sun.g * temp_mult.g, 0.0, 1.0),
 			clampf(base_sun.b * temp_mult.b, 0.0, 1.0)
 		)
+		if _color_delta(final_sun, _last_sun_color) > 0.002:
+			_last_sun_color = final_sun
+			_sun_light.light_color = final_sun
 		var e_day := clampf(float(lighting.get("sun_energy_day", 1.25)), 0.0, 8.0)
 		var e_night := clampf(float(lighting.get("sun_energy_night", 0.24)), 0.0, 4.0)
-		_sun_light.light_energy = lerpf(e_night, e_day, t_day)
+		var energy := lerpf(e_night, e_day, t_day)
+		if absf(energy - _last_sun_energy) > 0.002:
+			_last_sun_energy = energy
+			_sun_light.light_energy = energy
 		var tier := get_effective_quality_tier()
-		_sun_light.shadow_enabled = true
-		_sun_light.shadow_blur = 1.0 if tier == "low" else clampf(float(lighting.get("shadow_softness", 1.6)), 0.0, 6.0)
-		_sun_light.directional_shadow_blend_splits = (tier != "low")
-		_sun_light.directional_shadow_max_distance = 72.0 if tier == "low" else (110.0 if tier == "medium" else 150.0)
+		var blur := 1.0 if tier == "low" else clampf(float(lighting.get("shadow_softness", 1.6)), 0.0, 6.0)
+		if tier != _last_sun_shadow_tier or absf(blur - _last_sun_shadow_blur) > 0.002:
+			_last_sun_shadow_tier = tier
+			_last_sun_shadow_blur = blur
+			_sun_light.shadow_enabled = true
+			_sun_light.shadow_blur = blur
+			_sun_light.directional_shadow_blend_splits = (tier != "low")
+			_sun_light.directional_shadow_max_distance = 72.0 if tier == "low" else (110.0 if tier == "medium" else 150.0)
 
 	var top_col := Color(0.03, 0.05, 0.12).lerp(Color(0.24, 0.54, 0.86), t_day)
 	var hor_col := Color(0.08, 0.11, 0.20).lerp(Color(0.75, 0.85, 0.94), t_day).lerp(dusk_col, dusk * 0.68)
+	var ground_bot := Color(0.16, 0.14, 0.12).lerp(Color(0.32, 0.28, 0.22), t_day)
 	if _world_env != null and _world_env.environment != null:
 		var env := _world_env.environment
-		if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
-			var psky := env.sky.sky_material as ProceduralSkyMaterial
-			psky.sky_top_color = top_col
-			psky.sky_horizon_color = hor_col
-			psky.ground_horizon_color = hor_col.darkened(0.22)
-			psky.ground_bottom_color = Color(0.16, 0.14, 0.12).lerp(Color(0.32, 0.28, 0.22), t_day)
-		env.fog_light_color = hor_col
-		env.volumetric_fog_albedo = hor_col.lerp(Color.WHITE, 0.25)
+		# Deadband sky material writes to avoid triggering 20Hz Forward+ sky radiance cubemap rebakes.
+		var sky_changed := (
+			not _sky_colors_initialized
+			or _color_delta(top_col, _last_sky_top) > 0.004
+			or _color_delta(hor_col, _last_sky_horizon) > 0.004
+			or _color_delta(ground_bot, _last_sky_ground_bottom) > 0.004
+		)
+		if sky_changed:
+			_sky_colors_initialized = true
+			_last_sky_top = top_col
+			_last_sky_horizon = hor_col
+			_last_sky_ground_bottom = ground_bot
+			if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
+				var psky := env.sky.sky_material as ProceduralSkyMaterial
+				psky.sky_top_color = top_col
+				psky.sky_horizon_color = hor_col
+				psky.ground_horizon_color = hor_col.darkened(0.22)
+				psky.ground_bottom_color = ground_bot
+			env.fog_light_color = hor_col
+			env.volumetric_fog_albedo = hor_col.lerp(Color.WHITE, 0.25)
 
 	if _terrain_material != null:
 		_terrain_material.set_shader_parameter("daylight_factor", _daylight_factor)
 	if _water_material != null:
 		_water_material.set_shader_parameter("daylight_factor", _daylight_factor)
 		_water_material.set_shader_parameter("sky_reflect_color", hor_col)
+
+
+static func _color_delta(a: Color, b: Color) -> float:
+	return maxf(absf(a.r - b.r), maxf(absf(a.g - b.g), absf(a.b - b.b)))
 
 
 func _apply_shader_uniforms() -> void:

@@ -21,7 +21,7 @@ use voxel_scripting::{ExecutionContext, ScriptingRuntime, TriggerEvent, WorldAct
 use crate::rid_renderer::RidChunkRenderer;
 
 const FIXED_DT: f64 = 1.0 / 20.0;
-const DEFAULT_UPLOAD_BUDGET: usize = 6;
+const DEFAULT_UPLOAD_BUDGET: usize = 4;
 
 pub(crate) struct WorldBridgeCore {
     pub(crate) server: Option<IntegratedServer>,
@@ -89,7 +89,6 @@ impl WorldBridgeCore {
                 srv.tick(FIXED_DT as f32);
             }
             signals.extend(self.process_due_block_ticks());
-            signals.extend(self.poll_and_collect_signals(scenario));
             self.accumulator -= FIXED_DT;
         }
         signals.extend(self.poll_and_collect_signals(scenario));
@@ -1366,6 +1365,34 @@ macro_rules! define_world_bridge_class {
                     }
                 }
                 GString::from("air")
+            }
+
+            #[func]
+            pub fn get_loaded_surface_spots(
+                &self,
+                center_x: i32,
+                center_z: i32,
+                radius: i32,
+                block_key: GString,
+            ) -> PackedVector3Array {
+                let mut out = PackedVector3Array::new();
+                let Some(cli) = self.core.client.as_ref() else {
+                    return out;
+                };
+                let key_str = block_key.to_string();
+                let spots = cli.loaded_surface_spots_for_block(
+                    center_x,
+                    center_z,
+                    radius,
+                    key_str.as_str(),
+                );
+                out.resize(spots.len());
+                if let Some(slice) = out.as_mut_slice().get_mut(..spots.len()) {
+                    for (dst, s) in slice.iter_mut().zip(spots.iter()) {
+                        *dst = Vector3::new(s[0] as f32, s[1] as f32, s[2] as f32);
+                    }
+                }
+                out
             }
 
             #[func]

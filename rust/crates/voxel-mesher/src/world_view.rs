@@ -5,7 +5,7 @@ use voxel_core::{
     aabb_intersects_voxel, depenetrate_aabb, raycast_voxel, step_player_kinematics, sweep_aabb_ex,
     world_to_chunk_and_local, Aabb, ChunkData, ChunkPos, DimChunkPos, DimensionId,
     PlayerKinematicsInput, PlayerKinematicsOutput, RaycastHit, SweepResult, WorldVoxelPos,
-    MC_DEFAULT_SLIPPERINESS,
+    CHUNK_SIZE_I32, MC_DEFAULT_SLIPPERINESS,
 };
 use voxel_core::{ClientPacket, ClientTransport, ServerPacket, SimCommand, WorldSnapshot};
 use voxel_schema::GameDataRegistry;
@@ -450,6 +450,97 @@ impl ClientWorld {
         self.registry.block(id).map(|b| b.key.as_str())
     }
 
+    /// Read-only scan of currently loaded client chunks for top-exposed surface cells
+    /// matching `block_key` (exact key or `:<block_key>` suffix) with air directly above.
+    /// Returns `[wx, wy_above, wz]` coordinates without generating unloaded chunks or polling.
+    pub fn loaded_surface_spots_for_block(
+        &self,
+        center_x: i32,
+        center_z: i32,
+        radius: i32,
+        block_key: &str,
+    ) -> Vec<[i32; 3]> {
+        let r = radius.clamp(1, 48);
+        let r2 = r * r;
+        let suffix = format!(":{block_key}");
+        let target_ids: Vec<u16> = self
+            .registry
+            .blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, def)| {
+                if def.key == block_key || def.key.ends_with(&suffix) {
+                    Some(idx as u16)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if target_ids.is_empty() {
+            return Vec::new();
+        }
+        let air_id = self.registry.block_id("air").unwrap_or(0);
+
+        let min_cx = (center_x - r).div_euclid(CHUNK_SIZE_I32);
+        let max_cx = (center_x + r).div_euclid(CHUNK_SIZE_I32);
+        let min_cz = (center_z - r).div_euclid(CHUNK_SIZE_I32);
+        let max_cz = (center_z + r).div_euclid(CHUNK_SIZE_I32);
+
+        type ColumnChunks<'a> = Vec<(i32, &'a ChunkData)>;
+        let mut columns: HashMap<(i32, i32), ColumnChunks<'_>> = HashMap::new();
+        for (dpos, chunk) in &self.chunks {
+            if dpos.dim != self.active_dimension {
+                continue;
+            }
+            let cp = dpos.pos;
+            if cp.x < min_cx || cp.x > max_cx || cp.z < min_cz || cp.z > max_cz {
+                continue;
+            }
+            columns
+                .entry((cp.x, cp.z))
+                .or_default()
+                .push((cp.y, chunk.as_ref()));
+        }
+
+        let mut spots = Vec::new();
+        for ((cx, cz), mut col_chunks) in columns {
+            col_chunks.sort_by_key(|&(cy, _)| std::cmp::Reverse(cy));
+            let base_x = cx * CHUNK_SIZE_I32;
+            let base_z = cz * CHUNK_SIZE_I32;
+            for lz in 0..CHUNK_SIZE_I32 {
+                let wz = base_z + lz;
+                let dz = wz - center_z;
+                let dz2 = dz * dz;
+                if dz2 > r2 {
+                    continue;
+                }
+                for lx in 0..CHUNK_SIZE_I32 {
+                    let wx = base_x + lx;
+                    let dx = wx - center_x;
+                    if dx * dx + dz2 > r2 {
+                        continue;
+                    }
+                    let u_lx = lx as usize;
+                    let u_lz = lz as usize;
+                    'column_scan: for &(cy, chunk) in &col_chunks {
+                        let base_y = cy * CHUNK_SIZE_I32;
+                        for ly in (0..16usize).rev() {
+                            let id = chunk.get(u_lx, ly, u_lz);
+                            if id == air_id {
+                                continue;
+                            }
+                            if target_ids.contains(&id) {
+                                spots.push([wx, base_y + ly as i32 + 1, wz]);
+                            }
+                            break 'column_scan;
+                        }
+                    }
+                }
+            }
+        }
+        spots
+    }
+
     pub fn water_flow_at(&self, pos: [f32; 3]) -> [f32; 3] {
         let Some(water_id) = self.registry.block_id("water") else {
             return [0.0, 0.0, 0.0];
@@ -556,5 +647,50 @@ impl ClientWorld {
                 ChunkPos::new(cp.x, cp.y, cp.z + 1),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    struct NullClientTransport;
+    impl ClientTransport for NullClientTransport {
+        fn send(&self, _packet: ClientPacket) -> bool {
+            true
+        }
+        fn try_recv(&self) -> Option<ServerPacket> {
+            None
+        }
+    }
+
+    #[test]
+    fn loaded_surface_spots_for_block_reads_exposed_grass_only() {
+        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data");
+        let registry =
+            Arc::new(GameDataRegistry::load_from_dir(&data_dir).expect("load data registry"));
+        let grass_id = registry.block_id("grass").expect("grass block");
+        let stone_id = registry.block_id("stone").expect("stone block");
+        let leaves_id = registry.block_id("oak_leaves").expect("oak_leaves block");
+
+        let mut world = ClientWorld::new(Arc::clone(&registry), Box::new(NullClientTransport));
+        let mut chunk = ChunkData::new(ChunkPos::new(0, 0, 0));
+        // Exposed grass at (2, 5, 3) -> spot at (2, 6, 3).
+        chunk.set(2, 5, 3, grass_id);
+        // Covered grass under oak_leaves at (4, 5, 3) -> excluded.
+        chunk.set(4, 5, 3, grass_id);
+        chunk.set(4, 8, 3, leaves_id);
+        // Exposed stone at (6, 5, 3) -> excluded.
+        chunk.set(6, 5, 3, stone_id);
+
+        world.chunks.insert(
+            DimChunkPos::new(DimensionId::overworld(), ChunkPos::new(0, 0, 0)),
+            Arc::new(chunk),
+        );
+
+        let spots = world.loaded_surface_spots_for_block(3, 3, 6, "grass");
+        assert_eq!(spots, vec![[2, 6, 3]]);
+        assert_eq!(world.chunks.len(), 1);
     }
 }

@@ -90,6 +90,9 @@ var _slot_style_normal: StyleBoxFlat = null
 var _slot_style_hover: StyleBoxFlat = null
 var _slot_style_selected: StyleBoxFlat = null
 var _hovered_hotbar_slot: int = -1
+var _last_status_pos: Vector3i = Vector3i(999999, 999999, 999999)
+var _last_status_map_name: String = ""
+var _last_vitals_sig: String = ""
 
 func _ready() -> void:
 	_world = get_parent().get_node_or_null("WorldController")
@@ -564,11 +567,7 @@ func _build_ui() -> void:
 	# F4 Visual & Game-Feel Live Tuning Lab (hidden by default; zero jargon on default HUD)
 	_visual_tuning_panel = VisualTuningPanelScript.new()
 	_visual_tuning_panel.name = "VisualTuningPanel"
-	_visual_tuning_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_visual_tuning_panel.offset_left = -384
-	_visual_tuning_panel.offset_top = 18
-	_visual_tuning_panel.offset_right = -18
-	_visual_tuning_panel.offset_bottom = 660
+	_visual_tuning_panel.configure_mode(true, true)
 	_visual_tuning_panel.visible = false
 	_visual_tuning_panel.panel_closed.connect(func() -> void:
 		_visual_lab_open = false
@@ -1054,7 +1053,11 @@ func _update_status_pill() -> void:
 	if active_map != _cached_active_map:
 		_cached_active_map = active_map
 		_cached_map_display_name = _resolve_map_display_name()
-	_status_label.text = "%s · 位置 %d, %d, %d" % [_cached_map_display_name, int(round(pos.x)), int(round(pos.y)), int(round(pos.z))]
+	var pos_i := Vector3i(int(round(pos.x)), int(round(pos.y)), int(round(pos.z)))
+	if pos_i != _last_status_pos or _cached_map_display_name != _last_status_map_name:
+		_last_status_pos = pos_i
+		_last_status_map_name = _cached_map_display_name
+		_status_label.text = "%s · 位置 %d, %d, %d" % [_cached_map_display_name, pos_i.x, pos_i.y, pos_i.z]
 	var hp := float(_snapshot_data.get("player_hp", 20.0))
 	var max_hp := float(_snapshot_data.get("player_max_hp", 20.0))
 	var hunger := int(_snapshot_data.get("player_hunger", 20))
@@ -1064,6 +1067,20 @@ func _update_status_pill() -> void:
 	var is_creative := game_mode == "creative"
 	var attack_charge := float(_snapshot_data.get("attack_charge", 1.0))
 	var eating_progress := float(_snapshot_data.get("eating_progress", 0.0))
+
+	var vitals_sig := "%d|%d|%d|%d|%d|%s|%d|%d" % [
+		int(round(hp * 10.0)),
+		int(round(max_hp * 10.0)),
+		hunger,
+		air_ticks,
+		max_air,
+		game_mode,
+		int(round(attack_charge * 100.0)),
+		int(round(eating_progress * 100.0)),
+	]
+	if vitals_sig == _last_vitals_sig:
+		return
+	_last_vitals_sig = vitals_sig
 
 	if _hp_label != null:
 		_hp_label.visible = not is_creative

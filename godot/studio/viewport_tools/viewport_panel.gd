@@ -184,7 +184,7 @@ func _build_ui() -> void:
 	_visual_tuning_panel = VisualTuningPanelScript.new()
 	_visual_tuning_panel.name = "StudioVisualTuningPanel"
 	if _visual_tuning_panel.has_method("configure_mode"):
-		_visual_tuning_panel.call("configure_mode", false)
+		_visual_tuning_panel.call("configure_mode", false, false)
 	_visual_tuning_panel.visible = false
 	_visual_tuning_panel.profile_saved.connect(func(_path: String) -> void:
 		if _ctx != null and _ctx.has_method("notify_project_mutated"):
