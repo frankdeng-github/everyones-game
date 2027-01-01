@@ -708,6 +708,238 @@ export function initEntity3D() {
   // Step 2: 3D Generation & GLB Upload
   el("ent3d-provider")?.addEventListener("change", updateProviderUI);
 
+  const GEN_STAGE_ORDER = ["blueprint", "build", "inspect", "bake_anim"];
+  let genInFlight = false;
+  let genUndoSnapshotId = "";
+  let genUndoProjectId = "";
+
+  const setGenButtonsDisabled = (busy, label = "") => {
+    const genBtn = el("btn-ent3d-generate");
+    const recompBtn = el("btn-ent3d-recompile");
+    const aiBtn = el("btn-ent3d-step2-ai");
+    if (genBtn) {
+      if (!genBtn.dataset.origText) genBtn.dataset.origText = genBtn.textContent;
+      genBtn.disabled = busy;
+      genBtn.textContent = busy ? (label || "生成中...") : genBtn.dataset.origText;
+    }
+    if (recompBtn) recompBtn.disabled = busy;
+    if (aiBtn) aiBtn.disabled = busy;
+  };
+
+  const updateGenProgressUI = ({ percent = 0, stage = "", message = "", elapsedSec = 0, mode = "running", summary = "", snapshotId = "" }) => {
+    const card = el("ent3d-gen-progress");
+    if (!card) return;
+    card.hidden = false;
+    card.classList.toggle("is-done", mode === "done");
+    card.classList.toggle("is-error", mode === "error");
+
+    const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    const stageEl = el("ent3d-gen-stage");
+    const metaEl = el("ent3d-gen-meta");
+    const barEl = el("ent3d-gen-progressbar");
+    const fillEl = el("ent3d-gen-bar-fill");
+    if (stageEl && message) stageEl.textContent = message;
+    if (metaEl) metaEl.textContent = `${pct}% · ${elapsedSec.toFixed(1)}s`;
+    if (barEl) barEl.setAttribute("aria-valuenow", String(pct));
+    if (fillEl) fillEl.style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
+
+    const activeIdx = mode === "done" ? GEN_STAGE_ORDER.length : GEN_STAGE_ORDER.indexOf(stage);
+    document.querySelectorAll("#ent3d-gen-steps .gen-step-chip").forEach((chip) => {
+      const idx = GEN_STAGE_ORDER.indexOf(chip.getAttribute("data-stage") || "");
+      chip.classList.toggle("is-done", idx !== -1 && (mode === "done" || (activeIdx !== -1 && idx < activeIdx)));
+      chip.classList.toggle("is-active", mode === "running" && idx !== -1 && idx === activeIdx);
+    });
+
+    const footer = el("ent3d-gen-footer");
+    const sumEl = el("ent3d-gen-summary");
+    const undoBtn = el("btn-ent3d-gen-undo");
+    if (footer) footer.hidden = mode === "running";
+    if (sumEl && summary) sumEl.textContent = summary;
+    if (undoBtn) {
+      undoBtn.hidden = !(mode === "done" && snapshotId && genUndoProjectId && genUndoProjectId !== "__repo__");
+    }
+  };
+
+  const runModelGenerateWithProgress = async (ent, payload, { busyLabel, styleLabel }) => {
+    if (genInFlight) {
+      showToast("已有 3D 生成任务在进行中，请稍候...");
+      return;
+    }
+    genInFlight = true;
+    genUndoSnapshotId = "";
+    genUndoProjectId = payload.project_id || "";
+    const startedAt = performance.now();
+    let curPercent = 5;
+    let curStage = "snapshot";
+    let curMsg = `正在启动「${styleLabel}」构建任务...`;
+
+    setGenButtonsDisabled(true, busyLabel);
+    updateGenProgressUI({ percent: curPercent, stage: curStage, message: curMsg, elapsedSec: 0, mode: "running" });
+
+    const tickTimer = window.setInterval(() => {
+      const elapsedSec = (performance.now() - startedAt) / 1000;
+      updateGenProgressUI({ percent: curPercent, stage: curStage, message: curMsg, elapsedSec, mode: "running" });
+    }, 100);
+
+    const stopTimer = () => window.clearInterval(tickTimer);
+
+    try {
+      const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/model/generate?stream=1`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream, application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      let finalData = null;
+      let finalError = null;
+
+      if (contentType.includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        const handleBlock = (block) => {
+          let evName = "message";
+          const dataLines = [];
+          for (const rawLine of block.split(/\r?\n/)) {
+            if (rawLine.startsWith("event:")) evName = rawLine.slice(6).trim();
+            else if (rawLine.startsWith("data:")) dataLines.push(rawLine.slice(5).trim());
+          }
+          if (!dataLines.length) return;
+          let parsed = null;
+          try {
+            parsed = JSON.parse(dataLines.join("\n"));
+          } catch {
+            return;
+          }
+          const elapsedSec = (performance.now() - startedAt) / 1000;
+          if (evName === "progress") {
+            if (typeof parsed.percent === "number") curPercent = Math.max(curPercent, parsed.percent);
+            if (parsed.stage) curStage = parsed.stage;
+            if (parsed.message) curMsg = parsed.message;
+            if (parsed.snapshot_id) genUndoSnapshotId = parsed.snapshot_id;
+            updateGenProgressUI({ percent: curPercent, stage: curStage, message: curMsg, elapsedSec, mode: "running" });
+          } else if (evName === "result") {
+            finalData = parsed;
+          } else if (evName === "error") {
+            finalError = parsed;
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (value) buffer += decoder.decode(value, { stream: !done });
+          let sepIdx = buffer.indexOf("\n\n");
+          while (sepIdx !== -1) {
+            const block = buffer.slice(0, sepIdx);
+            buffer = buffer.slice(sepIdx + 2);
+            if (block.trim()) handleBlock(block);
+            sepIdx = buffer.indexOf("\n\n");
+          }
+          if (done) {
+            if (buffer.trim()) handleBlock(buffer);
+            break;
+          }
+        }
+      } else {
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) finalData = data;
+        else finalError = data;
+      }
+
+      stopTimer();
+      const elapsedSec = (performance.now() - startedAt) / 1000;
+
+      if (finalData && finalData.ok !== false) {
+        const snapId = finalData.snapshot_id || genUndoSnapshotId || "";
+        genUndoSnapshotId = snapId;
+        if (snapId) {
+          state.lastSnapshotId = snapId;
+          if (state.fileActivity) state.fileActivity.snapshotId = snapId;
+        }
+        const tris = finalData.triangles ?? 0;
+        const defectsCount = finalData.inspection?.counts?.error ?? 0;
+        const builtStyle = getStyleChipsetLabel(finalData.style_chipset || payload.style_chipset || "");
+        const summary = `${tris} 三角面 · ${builtStyle} · ${defectsCount === 0 ? "质检通过" : `${defectsCount} 个错误`} · 用时 ${elapsedSec.toFixed(1)}s`;
+        updateGenProgressUI({
+          percent: 100,
+          stage: "done",
+          message: payload.recompile_existing ? "现有蓝图重新编译完成" : `已按「${builtStyle}」生成 3D 模型`,
+          elapsedSec,
+          mode: "done",
+          summary,
+          snapshotId: snapId,
+        });
+        showToast(`${payload.recompile_existing ? "重新编译完成" : `已按「${builtStyle}」生成 3D 模型`} (${tris} 三角面，用时 ${elapsedSec.toFixed(1)}s)`);
+        await refresh3DStatus();
+        await hooks.loadCatalog();
+        await renderSelectedEntity3D();
+      } else {
+        const errText = finalError?.hint || formatApiError(finalError || {}, res.status || "生成失败");
+        updateGenProgressUI({
+          percent: Math.max(curPercent, 15),
+          stage: curStage,
+          message: `生成失败：${errText}`,
+          elapsedSec,
+          mode: "error",
+          summary: `用时 ${elapsedSec.toFixed(1)}s · 如有问题可检查风格或快照状态`,
+        });
+        showToast(errText);
+      }
+    } catch (err) {
+      stopTimer();
+      const elapsedSec = (performance.now() - startedAt) / 1000;
+      const errMsg = err?.message || "网络异常";
+      updateGenProgressUI({
+        percent: Math.max(curPercent, 15),
+        stage: curStage,
+        message: `生成请求异常：${errMsg}`,
+        elapsedSec,
+        mode: "error",
+        summary: `用时 ${elapsedSec.toFixed(1)}s`,
+      });
+      showToast(`生成异常：${errMsg}`);
+    } finally {
+      stopTimer();
+      genInFlight = false;
+      setGenButtonsDisabled(false);
+    }
+  };
+
+  el("btn-ent3d-gen-undo")?.addEventListener("click", async () => {
+    if (!genUndoSnapshotId || !genUndoProjectId) return;
+    const btn = el("btn-ent3d-gen-undo");
+    if (btn) btn.disabled = true;
+    showToast("正在回滚到生成前快照...");
+    try {
+      const res = await fetch(
+        `/api/v1/projects/${encodeURIComponent(genUndoProjectId)}/snapshots/${encodeURIComponent(genUndoSnapshotId)}/restore`,
+        { method: "POST" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        genUndoSnapshotId = "";
+        if (btn) btn.hidden = true;
+        const sumEl = el("ent3d-gen-summary");
+        if (sumEl) sumEl.textContent = "已回滚恢复到生成前的角色蓝图与 3D 模型";
+        showToast("已恢复到生成前的角色形象");
+        await refresh3DStatus();
+        await hooks.loadCatalog();
+        await renderSelectedEntity3D();
+      } else {
+        showToast(`回滚失败：${formatApiError(data, res.status)}`);
+      }
+    } catch (err) {
+      showToast(`回滚异常：${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
   el("btn-ent3d-generate")?.addEventListener("click", async () => {
     const ent = getSelectedEntity();
     if (!ent) return;
@@ -725,11 +957,9 @@ export function initEntity3D() {
       );
       if (!ok) return;
     }
-    showToast(`正在按「${styleLabel}」调用 Blender 生成 3D 模型...`);
-    const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/model/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    await runModelGenerateWithProgress(
+      ent,
+      {
         project_id: currentProjectId(),
         provider,
         style,
@@ -738,47 +968,24 @@ export function initEntity3D() {
         use_palette_from_concept: useConcept,
         target_tris: parseInt(el("ent3d-norm-tris")?.value || "3000", 10) || 3000,
         activate: true,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      if (data.snapshot_id) {
-        state.lastSnapshotId = data.snapshot_id;
-        if (state.fileActivity) state.fileActivity.snapshotId = data.snapshot_id;
-      }
-      const snapNote = data.snapshot_id ? "（覆盖前已自动快照备份）" : "";
-      showToast(`已按「${styleLabel}」生成 3D 模型 (${data.triangles ?? 0} 三角面)${snapNote}`);
-      await refresh3DStatus();
-      await hooks.loadCatalog();
-      await renderSelectedEntity3D();
-    } else {
-      showToast(data.hint || formatApiError(data, "生成失败"));
-    }
+      },
+      { busyLabel: "Blender 构建中...", styleLabel }
+    );
   });
 
   el("btn-ent3d-recompile")?.addEventListener("click", async () => {
     const ent = getSelectedEntity();
     if (!ent) return;
-    showToast("正在保留当前蓝图并用 Blender 重新编译 .glb...");
-    const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/model/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    await runModelGenerateWithProgress(
+      ent,
+      {
         project_id: currentProjectId(),
         provider: "local_voxel_blender",
         recompile_existing: true,
         activate: true,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      showToast(`已按现有蓝图重新编译 .glb (${data.triangles ?? 0} 三角面)`);
-      await refresh3DStatus();
-      await hooks.loadCatalog();
-      await renderSelectedEntity3D();
-    } else {
-      showToast(data.hint || formatApiError(data, "重新编译失败"));
-    }
+      },
+      { busyLabel: "重编 .glb 中...", styleLabel: "当前蓝图" }
+    );
   });
 
   const bytesToBase64 = (bytes) => {

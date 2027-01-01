@@ -386,6 +386,25 @@
                 <button type="button" class="btn btn-amber" id="btn-ent3d-generate">按当前风格用 Blender 一键生成</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-ent3d-recompile">仅重编当前蓝图 (.glb)</button>
               </div>
+              <div id="ent3d-gen-progress" class="gen-progress-card" role="status" aria-live="polite" hidden>
+                <div class="gen-progress-head">
+                  <span id="ent3d-gen-stage" class="gen-progress-stage">准备中...</span>
+                  <span id="ent3d-gen-meta" class="gen-progress-meta">0% · 0.0s</span>
+                </div>
+                <div class="gen-progress-track" role="progressbar" id="ent3d-gen-progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <div class="gen-progress-fill" id="ent3d-gen-bar-fill"></div>
+                </div>
+                <div class="gen-progress-steps" id="ent3d-gen-steps">
+                  <span class="gen-step-chip" data-stage="blueprint">1. 蓝图</span>
+                  <span class="gen-step-chip" data-stage="build">2. Blender 建模</span>
+                  <span class="gen-step-chip" data-stage="inspect">3. 质检渲染</span>
+                  <span class="gen-step-chip" data-stage="bake_anim">4. 烘焙动作</span>
+                </div>
+                <div class="gen-progress-footer" id="ent3d-gen-footer" hidden>
+                  <span id="ent3d-gen-summary"></span>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-ent3d-gen-undo" hidden>撤销回滚到生成前快照</button>
+                </div>
+              </div>
               <div id="ent3d-glb-dropzone" class="glb-dropzone">
                 <span>拖拽外部 .glb 到此处，或</span>
                 <label class="btn btn-ghost btn-sm">

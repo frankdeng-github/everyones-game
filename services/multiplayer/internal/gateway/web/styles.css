@@ -1075,6 +1075,84 @@ tr.selected-row { background: #F5E6DA; }
 }
 .provider-hint-box.ok { border-color: var(--accent-sage); color: var(--accent-sage); }
 .provider-hint-box.warn { border-color: var(--accent-amber); color: #8A5A10; }
+.gen-progress-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  font-size: 12px;
+}
+.gen-progress-card[hidden] { display: none; }
+.gen-progress-card.is-done { border-color: var(--accent-sage); background: rgba(107, 142, 78, 0.08); }
+.gen-progress-card.is-error { border-color: var(--accent-terracotta); background: rgba(200, 90, 50, 0.08); }
+.gen-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gen-progress-stage { font-weight: 600; color: var(--text-primary, #2d241e); }
+.gen-progress-meta {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.gen-progress-track {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(79, 89, 97, 0.16);
+  overflow: hidden;
+}
+.gen-progress-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-terracotta, #C85A32);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 220ms ease-out, background-color 220ms ease;
+}
+.gen-progress-card.is-done .gen-progress-fill { background: var(--accent-sage, #6B8E4E); }
+.gen-progress-card.is-error .gen-progress-fill { background: #B8422A; }
+.gen-progress-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gen-step-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  background: #fff;
+}
+.gen-step-chip.is-active {
+  border-color: var(--accent-terracotta, #C85A32);
+  color: var(--accent-terracotta, #C85A32);
+  font-weight: 600;
+  background: #FCEEE8;
+}
+.gen-step-chip.is-done {
+  border-color: var(--accent-sage, #6B8E4E);
+  color: var(--accent-sage, #6B8E4E);
+  background: rgba(107, 142, 78, 0.10);
+}
+.gen-progress-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border-subtle);
+  color: var(--text-muted);
+}
+.gen-progress-footer[hidden] { display: none; }
 .glb-dropzone {
   border: 1.5px dashed var(--border-subtle);
   border-radius: 8px;

@@ -1612,6 +1612,10 @@ func TestWorkbenchArtAnd3DProjectSandboxIsolation(t *testing.T) {
 		`id="btn-ent3d-step2-ai"`,
 		`id="btn-ent3d-generate"`,
 		`id="btn-ent3d-recompile"`,
+		`id="ent3d-gen-progress"`,
+		`id="ent3d-gen-progressbar"`,
+		`id="ent3d-gen-bar-fill"`,
+		`id="btn-ent3d-gen-undo"`,
 	} {
 		if !strings.Contains(string(indexHTML), needle) {
 			t.Fatalf("web/index.html missing 4-style 3D control %s", needle)
@@ -1714,5 +1718,41 @@ func TestWorkbenchArtAnd3DProjectSandboxIsolation(t *testing.T) {
 	}
 	if string(restoredBP) != string(gotBPBytes) || !strings.Contains(string(restoredBP), `"custom_hero"`) {
 		t.Fatalf("restored blueprint mismatch: got %q, want %q", string(restoredBP), string(gotBPBytes))
+	}
+
+	// Verify SSE streaming progress endpoint emits real stage events + final result payload
+	sseReq, _ := http.NewRequest(
+		http.MethodPost,
+		ts.URL+"/api/v1/workbench/entities/player/model/generate?stream=1",
+		strings.NewReader(`{"project_id":"sandbox_proj","provider":"local_voxel_blender","style_chipset":"dark-dungeon-voxel","activate":true}`),
+	)
+	sseReq.Header.Set("Origin", ts.URL)
+	sseReq.Header.Set("Accept", "text/event-stream")
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseBytes, err := io.ReadAll(sseResp.Body)
+	_ = sseResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sseResp.StatusCode != http.StatusOK || !strings.Contains(sseResp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("SSE response = %d ct=%q body=%s", sseResp.StatusCode, sseResp.Header.Get("Content-Type"), string(sseBytes))
+	}
+	sseText := string(sseBytes)
+	for _, needle := range []string{
+		"event: progress",
+		`"stage":"snapshot"`,
+		`"stage":"blueprint"`,
+		`"stage":"build"`,
+		`"stage":"bake_anim"`,
+		"event: result",
+		`"style_chipset":"dark-dungeon-voxel"`,
+		`"snapshot_id":`,
+	} {
+		if !strings.Contains(sseText, needle) {
+			t.Fatalf("SSE stream missing %s; got:\n%s", needle, sseText)
+		}
 	}
 }

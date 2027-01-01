@@ -1,10 +1,12 @@
 package workbench
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"io"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -60,7 +63,11 @@ func (s *Service) runEntity3DPipelineWithExtra(w http.ResponseWriter, r *http.Re
 	cmdArgs := append([]string{scriptPath}, args...)
 	cmd := exec.CommandContext(ctx, "python3", cmdArgs...)
 	cmd.Dir = s.root
-	out, err := cmd.CombinedOutput()
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	err := cmd.Run()
+	out := stdoutBuf.Bytes()
 	var parsed map[string]any
 	if json.Unmarshal(out, &parsed) == nil {
 		for k, v := range extra {
@@ -81,7 +88,11 @@ func (s *Service) runEntity3DPipelineWithExtra(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "entity_3d_pipeline_failed", strings.TrimSpace(string(out)))
+		errMsg := strings.TrimSpace(stderrBuf.String())
+		if errMsg == "" {
+			errMsg = strings.TrimSpace(string(out))
+		}
+		writeError(w, http.StatusBadGateway, "entity_3d_pipeline_failed", errMsg)
 		return
 	}
 	payload := map[string]any{"ok": true, "output": strings.TrimSpace(string(out))}
@@ -89,6 +100,129 @@ func (s *Service) runEntity3DPipelineWithExtra(w http.ResponseWriter, r *http.Re
 		payload[k] = v
 	}
 	writeJSON(w, http.StatusOK, payload)
+}
+
+func writeSSEEvent(w http.ResponseWriter, flusher http.Flusher, event string, payload any) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(raw))
+	if flusher != nil {
+		flusher.Flush()
+	}
+}
+
+func (s *Service) runEntity3DPipelineStream(
+	w http.ResponseWriter,
+	r *http.Request,
+	timeout time.Duration,
+	preEvents []map[string]any,
+	extra map[string]any,
+	args ...string,
+) {
+	scriptPath := filepath.Join(s.root, "tools", "assets", "entity_3d_pipeline.py")
+	if info, err := os.Stat(scriptPath); err != nil || info.IsDir() {
+		writeError(w, http.StatusServiceUnavailable, "pipeline_unavailable", "tools/assets/entity_3d_pipeline.py not found")
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 10*time.Second))
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+
+	var writeMu sync.Mutex
+	sendEvent := func(ev string, payload any) {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		writeSSEEvent(w, flusher, ev, payload)
+	}
+
+	for _, pe := range preEvents {
+		sendEvent("progress", pe)
+	}
+
+	cmdArgs := append([]string{"-u", scriptPath}, args...)
+	cmd := exec.CommandContext(ctx, "python3", cmdArgs...)
+	cmd.Dir = s.root
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		sendEvent("error", map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		sendEvent("error", map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		sendEvent("error", map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+
+	var stderrPlain bytes.Buffer
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		sc := bufio.NewScanner(stderrPipe)
+		sc.Buffer(make([]byte, 0, 16*1024), 256*1024)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "EG3D_PROGRESS:") {
+				rawJSON := strings.TrimSpace(strings.TrimPrefix(line, "EG3D_PROGRESS:"))
+				var prog map[string]any
+				if json.Unmarshal([]byte(rawJSON), &prog) == nil {
+					sendEvent("progress", prog)
+					continue
+				}
+			}
+			stderrPlain.WriteString(line)
+			stderrPlain.WriteByte('\n')
+		}
+	}()
+
+	out, _ := io.ReadAll(stdoutPipe)
+	wg.Wait()
+	runErr := cmd.Wait()
+
+	var parsed map[string]any
+	if json.Unmarshal(out, &parsed) == nil {
+		for k, v := range extra {
+			if _, exists := parsed[k]; !exists {
+				parsed[k] = v
+			}
+		}
+		if runErr != nil {
+			sendEvent("error", parsed)
+			return
+		}
+		sendEvent("progress", map[string]any{"stage": "done", "percent": 100, "message": "3D 模型生成完成"})
+		sendEvent("result", parsed)
+		return
+	}
+	if runErr != nil {
+		msg := strings.TrimSpace(stderrPlain.String())
+		if msg == "" {
+			msg = strings.TrimSpace(string(out))
+		}
+		if msg == "" {
+			msg = runErr.Error()
+		}
+		sendEvent("error", map[string]any{"ok": false, "error": msg})
+		return
+	}
+	payload := map[string]any{"ok": true, "output": strings.TrimSpace(string(out))}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	sendEvent("progress", map[string]any{"stage": "done", "percent": 100, "message": "3D 模型生成完成"})
+	sendEvent("result", payload)
 }
 
 func (s *Service) resolveEntityModelSlug(entityKey, projPath string) (string, bool) {
@@ -344,14 +478,28 @@ func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var extraResp map[string]any
+	var preEvents []map[string]any
 	pid := strings.TrimSpace(req.ProjectID)
 	if !isRepo && !req.RecompileExisting && s.projectSnapshotter != nil && pid != "" && pid != "__repo__" {
 		if snapID, err := s.projectSnapshotter(pid, "pre-3d-"+key); err == nil && snapID != "" {
 			extraResp = map[string]any{"snapshot_id": snapID}
+			preEvents = append(preEvents, map[string]any{
+				"stage":       "snapshot",
+				"percent":     10,
+				"message":     "已自动保存覆盖前项目快照（" + snapID + "）",
+				"snapshot_id": snapID,
+			})
 		} else if err != nil && s.logger != nil {
 			s.logger.Warn("auto-snapshot before 3d model generate failed", "project_id", pid, "entity", key, "err", err)
 		}
+	} else {
+		preEvents = append(preEvents, map[string]any{
+			"stage":   "snapshot",
+			"percent": 8,
+			"message": "正在初始化 3D 构建任务...",
+		})
 	}
+	wantStream := r.URL.Query().Get("stream") == "1" || strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream")
 
 	provider := strings.TrimSpace(req.Provider)
 	if provider == "" || provider == "local_voxel_blender" {
@@ -378,6 +526,10 @@ func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Reque
 		if req.Activate {
 			args = append(args, "--activate")
 		}
+		if wantStream {
+			s.runEntity3DPipelineStream(w, r, 90*time.Second, preEvents, extraResp, args...)
+			return
+		}
 		s.runEntity3DPipelineWithExtra(w, r, 90*time.Second, extraResp, args...)
 		return
 	}
@@ -395,6 +547,10 @@ func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Reque
 	}
 	if req.Activate {
 		args = append(args, "--activate")
+	}
+	if wantStream {
+		s.runEntity3DPipelineStream(w, r, 120*time.Second, preEvents, extraResp, args...)
+		return
 	}
 	s.runEntity3DPipelineWithExtra(w, r, 120*time.Second, extraResp, args...)
 }
