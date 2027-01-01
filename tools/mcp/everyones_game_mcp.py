@@ -12,6 +12,7 @@ import argparse
 import base64
 from datetime import datetime, timezone
 import json
+import math
 import os
 import re
 import shutil
@@ -113,10 +114,238 @@ def _rel_path(path: Path) -> str:
         return str(path)
 
 
+_DRIFT_THRESHOLD_RATIO = 0.30
+_DRIFT_WATCHED_FIELDS: dict[str, tuple[str, ...]] = {
+    "entities": ("max_hp", "move_speed", "attack_damage", "attack_range", "attack_cooldown", "aggro_range"),
+    "items": ("attack_damage", "attack_speed", "mining_speed", "max_durability", "heal_amount", "food_hunger", "food_saturation"),
+    "blocks": ("hardness", "light_emission", "min_harvest_tier"),
+    "biomes": ("base_height", "height_amplitude", "weight", "tree_density", "structure_chance"),
+}
+
+
+def _is_finite_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+
+
+def _check_num(
+    errs: list[str],
+    entry: dict[str, Any],
+    field: str,
+    lo: float,
+    hi: float,
+    *,
+    strict_lo: bool = False,
+    integer: bool = False,
+) -> None:
+    if field not in entry or entry[field] is None:
+        return
+    val = entry[field]
+    if not _is_finite_number(val):
+        errs.append(f"{field} ({val!r}) must be a finite number")
+        return
+    if integer and isinstance(val, float) and not val.is_integer():
+        errs.append(f"{field} ({val}) must be an integer")
+        return
+    fv = float(val)
+    if (fv <= lo if strict_lo else fv < lo) or fv > hi:
+        bracket = "(" if strict_lo else "["
+        errs.append(f"{field} ({val}) out of range {bracket}{lo}, {hi}]")
+
+
+def _validate_catalog_entry(kind: str, entry: dict[str, Any]) -> list[str]:
+    errs: list[str] = []
+    if kind == "entities":
+        _check_num(errs, entry, "max_hp", 0.0, 10_000.0, strict_lo=True)
+        _check_num(errs, entry, "move_speed", 0.0, 30.0)
+        _check_num(errs, entry, "width", 0.0, 16.0, strict_lo=True)
+        _check_num(errs, entry, "height", 0.0, 32.0, strict_lo=True)
+        _check_num(errs, entry, "attack_damage", 0.0, 1000.0)
+        _check_num(errs, entry, "attack_range", 0.0, 64.0)
+        _check_num(errs, entry, "attack_cooldown", 0.05, 60.0)
+        _check_num(errs, entry, "aggro_range", 0.0, 128.0)
+        drops = entry.get("drops")
+        if drops is not None:
+            if not isinstance(drops, list):
+                errs.append("drops must be a list")
+            else:
+                for idx, drop in enumerate(drops):
+                    if not isinstance(drop, dict):
+                        errs.append(f"drops[{idx}] must be an object")
+                        continue
+                    _check_num(errs, drop, "chance", 0.0, 1.0)
+                    min_c = drop.get("min_count", 1)
+                    max_c = drop.get("max_count", 1)
+                    if not _is_finite_number(min_c) or not _is_finite_number(max_c):
+                        errs.append(f"drops[{idx}] min_count/max_count must be numbers")
+                    else:
+                        if int(max_c) < 1:
+                            errs.append(f"drops[{idx}].max_count ({max_c}) must be >= 1")
+                        if int(min_c) < 0 or int(min_c) > int(max_c):
+                            errs.append(f"drops[{idx}].min_count ({min_c}) > max_count ({max_c})")
+        rules = entry.get("spawn_rules")
+        if isinstance(rules, dict):
+            min_g = rules.get("min_group", 1)
+            max_g = rules.get("max_group", 1)
+            max_n = rules.get("max_nearby", 4)
+            if not _is_finite_number(min_g) or int(min_g) < 1:
+                errs.append(f"spawn_rules.min_group ({min_g}) must be >= 1")
+            elif not _is_finite_number(max_g) or int(min_g) > int(max_g):
+                errs.append(f"spawn_rules.min_group ({min_g}) > max_group ({max_g})")
+            if not _is_finite_number(max_n) or int(max_n) < 0 or int(max_n) > 64:
+                errs.append(f"spawn_rules.max_nearby ({max_n}) out of range [0, 64]")
+    elif kind == "items":
+        _check_num(errs, entry, "max_stack", 1.0, 999.0, integer=True)
+        _check_num(errs, entry, "attack_damage", 0.0, 1000.0)
+        _check_num(errs, entry, "attack_speed", 0.0, 20.0, strict_lo=True)
+        _check_num(errs, entry, "heal_amount", 0.0, 1000.0)
+        _check_num(errs, entry, "mining_speed", 0.0, 100.0, strict_lo=True)
+        _check_num(errs, entry, "harvest_tier", 0.0, 10.0, integer=True)
+        _check_num(errs, entry, "food_hunger", 0.0, 100.0, integer=True)
+        _check_num(errs, entry, "food_saturation", 0.0, 100.0)
+    elif kind == "blocks":
+        _check_num(errs, entry, "hardness", 0.0, 100.0)
+        _check_num(errs, entry, "light_emission", 0.0, 15.0, integer=True)
+        _check_num(errs, entry, "slipperiness", 0.0, 1.0, strict_lo=True)
+        _check_num(errs, entry, "min_harvest_tier", 0.0, 10.0, integer=True)
+        comps = entry.get("components")
+        if isinstance(comps, list):
+            for idx, comp in enumerate(comps):
+                if not isinstance(comp, dict):
+                    continue
+                ctype = comp.get("type")
+                if ctype == "solid":
+                    _check_num(errs, comp, "hardness", 0.0, 100.0)
+                    _check_num(errs, comp, "blast_resistance", 0.0, 10_000.0)
+                elif ctype == "light_emitter":
+                    _check_num(errs, comp, "level", 0.0, 15.0, integer=True)
+                elif ctype == "loot_drop":
+                    _check_num(errs, comp, "count", 1.0, 999.0, integer=True)
+                elif ctype == "container":
+                    _check_num(errs, comp, "slots", 1.0, 256.0, integer=True)
+                elif ctype == "tickable":
+                    _check_num(errs, comp, "interval_ticks", 1.0, 1_000_000.0, integer=True)
+    elif kind == "biomes":
+        _check_num(errs, entry, "height_amplitude", 0.0, 128.0, integer=True)
+        _check_num(errs, entry, "weight", 0.0, 100.0, strict_lo=True)
+        _check_num(errs, entry, "tree_density", 0.0, 10.0)
+        _check_num(errs, entry, "structure_chance", 0.0, 1.0)
+    elif kind == "recipes":
+        inputs = entry.get("inputs")
+        if inputs is not None:
+            if not isinstance(inputs, list) or len(inputs) == 0:
+                errs.append("inputs must be a non-empty list")
+            else:
+                for idx, ing in enumerate(inputs):
+                    if not isinstance(ing, dict):
+                        errs.append(f"inputs[{idx}] must be an object")
+                        continue
+                    c = ing.get("count")
+                    if not _is_finite_number(c) or int(c) < 1:
+                        errs.append(f"inputs[{idx}].count ({c}) must be >= 1")
+        out = entry.get("output")
+        if out is not None:
+            if not isinstance(out, dict):
+                errs.append("output must be an object")
+            else:
+                c = out.get("count")
+                if not _is_finite_number(c) or int(c) < 1:
+                    errs.append(f"output.count ({c}) must be >= 1")
+    return errs
+
+
+def _detect_recipe_arbitrage(recipes: list[dict[str, Any]]) -> str | None:
+    edges: list[tuple[str, str, float, str]] = []
+    nodes: set[str] = set()
+    for r in recipes:
+        if not isinstance(r, dict):
+            continue
+        inputs = r.get("inputs")
+        out = r.get("output")
+        if not isinstance(inputs, list) or len(inputs) != 1 or not isinstance(out, dict):
+            continue
+        ing = inputs[0]
+        if not isinstance(ing, dict):
+            continue
+        src = str(ing.get("item") or "").strip()
+        dst = str(out.get("item") or "").strip()
+        in_c = ing.get("count")
+        out_c = out.get("count")
+        if not src or not dst or src.startswith("#"):
+            continue
+        if not _is_finite_number(in_c) or not _is_finite_number(out_c) or float(in_c) <= 0 or float(out_c) <= 0:
+            continue
+        nodes.add(src)
+        nodes.add(dst)
+        edges.append((src, dst, math.log(float(out_c) / float(in_c)), str(r.get("key") or "unknown")))
+    if not edges:
+        return None
+    best = {node: 0.0 for node in nodes}
+    n = len(nodes)
+    eps = 1e-6
+    for i in range(n):
+        updated = False
+        for src, dst, gain, rkey in edges:
+            cand = best[src] + gain
+            if cand > best[dst] + eps:
+                if i + 1 == n:
+                    return f"Recipe arbitrage cycle detected involving '{rkey}' ({src} -> {dst})"
+                best[dst] = cand
+                updated = True
+        if not updated:
+            break
+    return None
+
+
+def _compute_numeric_drift(
+    kind: str,
+    before: dict[str, Any] | None,
+    after: dict[str, Any],
+    threshold: float = _DRIFT_THRESHOLD_RATIO,
+) -> list[dict[str, Any]]:
+    if not isinstance(before, dict):
+        return []
+    watched = _DRIFT_WATCHED_FIELDS.get(kind, ())
+    warnings: list[dict[str, Any]] = []
+    for field in watched:
+        if field not in before or field not in after:
+            continue
+        old_v, new_v = before[field], after[field]
+        if not (_is_finite_number(old_v) and _is_finite_number(new_v)):
+            continue
+        old_f, new_f = float(old_v), float(new_v)
+        if old_f == new_f:
+            continue
+        if old_f == 0.0:
+            warnings.append({"field": field, "before": old_f, "after": new_f, "delta_pct": None})
+        else:
+            ratio = abs(new_f - old_f) / abs(old_f)
+            if ratio > threshold:
+                warnings.append({
+                    "field": field,
+                    "before": old_f,
+                    "after": new_f,
+                    "delta_pct": round(((new_f - old_f) / abs(old_f)) * 100.0, 1),
+                })
+    return warnings
+
+
+def _find_base_entry(kind: str, key: str) -> dict[str, Any] | None:
+    base_file = BASE_PACK / f"{kind}.json"
+    if not base_file.is_file():
+        return None
+    loaded = _read_json_file(base_file, [])
+    if isinstance(loaded, list):
+        for item in loaded:
+            if isinstance(item, dict) and item.get("key") == key:
+                return item
+    return None
+
+
 def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str = "key") -> dict[str, Any]:
     item_entry = dict(entry)
+    kind = filename[:-5] if filename.endswith(".json") else filename
     if PROJECT_ROOT is not None:
-        subdir = filename[:-5] if filename.endswith(".json") else filename
+        subdir = kind
         if not item_entry.get("key") and item_entry.get("id") is not None:
             item_entry["key"] = str(item_entry.pop("id")).strip()
         else:
@@ -129,8 +358,34 @@ def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str =
         item_entry[key_field] = entry_key
         target = _resolve_in_project(PROJECT_ROOT, f"{subdir}/{entry_key}.json")
         action = "updated" if target.exists() else "inserted"
-        _write_json_file(target, item_entry)
-        return {"ok": True, "action": action, "file": _rel_path(target), "id": entry_key}
+        existing = _read_json_file(target, None) if target.exists() else None
+        merged = {**existing, **item_entry} if isinstance(existing, dict) else item_entry
+        errors = _validate_catalog_entry(kind, merged)
+        if errors:
+            return {"ok": False, "errors": errors, "error": "; ".join(errors)}
+        if kind == "recipes":
+            cand_recipes = [
+                r for r in _load_project_catalog_kind("recipes")
+                if not (isinstance(r, dict) and r.get("key") == entry_key)
+            ]
+            cand_recipes.append(merged)
+            arb_err = _detect_recipe_arbitrage(cand_recipes)
+            if arb_err:
+                return {"ok": False, "error": arb_err}
+        baseline = existing if isinstance(existing, dict) else _find_base_entry(kind, entry_key)
+        drift_warnings = _compute_numeric_drift(kind, baseline, merged)
+        auto_snap_id: str | None = None
+        if drift_warnings and baseline is not None:
+            snap_res = _tool_project_create_snapshot({"label": f"auto-before-{kind}-{entry_key}-drift"})
+            if snap_res.get("ok"):
+                auto_snap_id = snap_res["snapshot"]["id"]
+        _write_json_file(target, merged)
+        res: dict[str, Any] = {"ok": True, "action": action, "file": _rel_path(target), "id": entry_key}
+        if drift_warnings:
+            res["drift_warnings"] = drift_warnings
+        if auto_snap_id:
+            res["auto_snapshot"] = auto_snap_id
+        return res
 
     path = _active_data_dir() / filename
     data = _read_json_file(path, [])
@@ -145,9 +400,20 @@ def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str =
         if isinstance(data, list):
             for idx, item in enumerate(data):
                 if isinstance(item, dict) and item.get(match_key) == match_val:
-                    data[idx] = {**item, **item_entry}
+                    merged = {**item, **item_entry}
+                    errors = _validate_catalog_entry("blocks", merged)
+                    if errors:
+                        return {"ok": False, "errors": errors, "error": "; ".join(errors)}
+                    drift_warnings = _compute_numeric_drift("blocks", item, merged)
+                    data[idx] = merged
                     _write_json_file(path, data)
-                    return {"ok": True, "action": "updated", "file": _rel_path(path), "id": match_val}
+                    res = {"ok": True, "action": "updated", "file": _rel_path(path), "id": match_val}
+                    if drift_warnings:
+                        res["drift_warnings"] = drift_warnings
+                    return res
+            errors = _validate_catalog_entry("blocks", item_entry)
+            if errors:
+                return {"ok": False, "errors": errors, "error": "; ".join(errors)}
             if "id" not in item_entry or not isinstance(item_entry.get("id"), int):
                 max_id = max((int(it["id"]) for it in data if isinstance(it, dict) and isinstance(it.get("id"), int)), default=0)
                 item_entry["id"] = max_id + 1
@@ -168,9 +434,30 @@ def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str =
     if isinstance(data, list):
         for idx, item in enumerate(data):
             if isinstance(item, dict) and item.get(key_field) == entry_id:
-                data[idx] = {**item, **item_entry}
+                merged = {**item, **item_entry}
+                errors = _validate_catalog_entry(kind, merged)
+                if errors:
+                    return {"ok": False, "errors": errors, "error": "; ".join(errors)}
+                if kind == "recipes":
+                    cand = list(data)
+                    cand[idx] = merged
+                    arb_err = _detect_recipe_arbitrage(cand)
+                    if arb_err:
+                        return {"ok": False, "error": arb_err}
+                drift_warnings = _compute_numeric_drift(kind, item, merged)
+                data[idx] = merged
                 _write_json_file(path, data)
-                return {"ok": True, "action": "updated", "file": _rel_path(path), "id": entry_id}
+                res = {"ok": True, "action": "updated", "file": _rel_path(path), "id": entry_id}
+                if drift_warnings:
+                    res["drift_warnings"] = drift_warnings
+                return res
+        errors = _validate_catalog_entry(kind, item_entry)
+        if errors:
+            return {"ok": False, "errors": errors, "error": "; ".join(errors)}
+        if kind == "recipes":
+            arb_err = _detect_recipe_arbitrage([*data, item_entry])
+            if arb_err:
+                return {"ok": False, "error": arb_err}
         data.append(item_entry)
         _write_json_file(path, data)
         return {"ok": True, "action": "inserted", "file": _rel_path(path), "id": entry_id}
@@ -178,9 +465,17 @@ def _upsert_catalog_entry(filename: str, entry: dict[str, Any], key_field: str =
     if isinstance(data, dict):
         action = "updated" if entry_id in data else "inserted"
         existing = data.get(entry_id, {})
-        data[entry_id] = {**existing, **item_entry} if isinstance(existing, dict) else item_entry
+        merged = {**existing, **item_entry} if isinstance(existing, dict) else item_entry
+        errors = _validate_catalog_entry(kind, merged)
+        if errors:
+            return {"ok": False, "errors": errors, "error": "; ".join(errors)}
+        drift_warnings = _compute_numeric_drift(kind, existing if isinstance(existing, dict) else None, merged)
+        data[entry_id] = merged
         _write_json_file(path, data)
-        return {"ok": True, "action": action, "file": _rel_path(path), "id": entry_id}
+        res = {"ok": True, "action": action, "file": _rel_path(path), "id": entry_id}
+        if drift_warnings:
+            res["drift_warnings"] = drift_warnings
+        return res
 
     raise ValueError(f"Unsupported JSON container in {filename}")
 
@@ -459,6 +754,16 @@ def _python_fallback_validate_project(root: Path) -> dict[str, Any]:
                 data = json.loads(p.read_text(encoding="utf-8"))
             except json.JSONDecodeError as exc:
                 return {"ok": False, "validator": "python_fallback", "error": f"Invalid JSON in {subdir}/{p.name}: {exc}", "stdout": "", "stderr": ""}
+            if isinstance(data, dict) and subdir in ("blocks", "items", "entities", "biomes", "recipes"):
+                val_errs = _validate_catalog_entry(subdir, data)
+                if val_errs:
+                    return {
+                        "ok": False,
+                        "validator": "python_fallback",
+                        "error": f"Validation error in {subdir}/{p.name}: {'; '.join(val_errs)}",
+                        "stdout": "",
+                        "stderr": "",
+                    }
             if subdir == "blocks" and isinstance(data, dict):
                 for comp in data.get("components", []) if isinstance(data.get("components"), list) else []:
                     if not isinstance(comp, dict):
@@ -711,8 +1016,26 @@ def _tool_project_upsert_json(subdir: str, id_field: str, args: dict[str, Any]) 
     payload = dict(raw_payload) if isinstance(raw_payload, dict) else {"value": raw_payload}
     payload[id_field] = entry_id
     action = "updated" if target.exists() else "inserted"
-    _write_json_file(target, payload)
-    return {"ok": True, "action": action, "file": f"{subdir}/{entry_id}.json", id_field: entry_id}
+    existing = _read_json_file(target, None) if target.exists() else None
+    merged = {**existing, **payload} if isinstance(existing, dict) else payload
+    if subdir in ("blocks", "items", "entities", "biomes", "recipes"):
+        errors = _validate_catalog_entry(subdir, merged)
+        if errors:
+            return {"ok": False, "errors": errors, "error": "; ".join(errors)}
+    baseline = existing if isinstance(existing, dict) else _find_base_entry(subdir, entry_id)
+    drift_warnings = _compute_numeric_drift(subdir, baseline, merged)
+    auto_snap_id: str | None = None
+    if drift_warnings and baseline is not None:
+        snap_res = _tool_project_create_snapshot({"label": f"auto-before-{subdir}-{entry_id}-drift"})
+        if snap_res.get("ok"):
+            auto_snap_id = snap_res["snapshot"]["id"]
+    _write_json_file(target, merged)
+    res: dict[str, Any] = {"ok": True, "action": action, "file": f"{subdir}/{entry_id}.json", id_field: entry_id}
+    if drift_warnings:
+        res["drift_warnings"] = drift_warnings
+    if auto_snap_id:
+        res["auto_snapshot"] = auto_snap_id
+    return res
 
 
 def _tool_project_write_rhai_script(args: dict[str, Any]) -> dict[str, Any]:
