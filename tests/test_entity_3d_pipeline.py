@@ -702,3 +702,116 @@ def test_project_extends_base_pack_generates_single_entity_override(
         assert not repo_glb.exists()
     else:
         assert repo_glb.read_bytes() == repo_glb_before
+
+
+def test_all_four_style_chipsets_build_pass_audit_and_respect_specs(tmp_path: Path) -> None:
+    import style_3d_blueprints
+
+    has_blender = shutil.which("blender") is not None
+    tri_counts: dict[str, int] = {}
+
+    for chipset_id in style_3d_blueprints.STYLE_CHIPSET_IDS:
+        repo = _copy_repo_skeleton(tmp_path / f"repo_{chipset_id}")
+        res = entity_3d_pipeline.generate_voxel_for_entity(
+            repo,
+            entity_key="player",
+            style="humanoid_hero",
+            style_chipset=chipset_id,
+            use_palette_from_concept=False,
+            activate=True,
+            use_blender=has_blender,
+            inspect=True,
+        )
+        assert res["ok"] is True
+        assert res["style_chipset"] == chipset_id
+        assert res["inspection"]["passed"] is True, f"{chipset_id} defects: {res['inspection']['defects']}"
+        tri_counts[chipset_id] = int(res["triangles"])
+
+        bp = json.loads((repo / res["blueprint_path"]).read_text(encoding="utf-8"))
+        assert bp["style_chipset"] == chipset_id
+        all_boxes = [b for p in bp["parts"] for b in p.get("boxes", [])]
+        if chipset_id == "crisp-minecraft-voxel":
+            assert float(bp.get("default_bevel", 0.0)) == 0.0
+        elif chipset_id == "cozy-storybook-lowpoly":
+            shapes = {str(b.get("shape", "box")) for b in all_boxes}
+            assert {"cylinder", "sphere"}.issubset(shapes)
+            assert float(bp.get("default_bevel", 0.0)) > 0.0
+        elif chipset_id == "dark-dungeon-voxel":
+            assert any(float(b.get("metallic", 0.0)) > 0.0 for b in all_boxes)
+            assert any(float(b.get("emission_strength", 0.0)) > 0.0 for b in all_boxes)
+            assert any(str(b.get("shape", "")) == "wedge" for b in all_boxes)
+
+        # Pure-Python fallback must also produce a valid GLB for every style chipset
+        py_glb = tmp_path / f"{chipset_id}_py.glb"
+        py_out = entity_3d_pipeline.build_glb_pure_python(bp, py_glb)
+        assert py_out["ok"] is True and py_out["triangles"] > 0
+        gltf = _parse_glb_json(py_glb)
+        assert len(gltf["meshes"]) >= 6
+
+        # Non-humanoid archetype (slime) also adapts cleanly to each chipset
+        slime_res = entity_3d_pipeline.generate_voxel_for_entity(
+            repo,
+            entity_key="meadow_slime",
+            style_chipset=chipset_id,
+            use_palette_from_concept=False,
+            activate=False,
+            use_blender=False,
+            inspect=True,
+        )
+        assert slime_res["ok"] is True
+        assert slime_res["inspection"]["passed"] is True
+
+    assert tri_counts["cozy-storybook-lowpoly"] > tri_counts["crisp-minecraft-voxel"]
+
+    # Verify art_specs.json hex palette + unequipped flags & recompile_existing preservation
+    spec_repo = _copy_repo_skeleton(tmp_path / "repo_spec")
+    (spec_repo / "workspace" / "context").mkdir(parents=True, exist_ok=True)
+    (spec_repo / "workspace" / "context" / "style.md").write_text(
+        "# Style Bible\n\n## Style Chipset\nsunlit-cedar-voxel\n",
+        encoding="utf-8",
+    )
+    (spec_repo / "workspace" / "context" / "art_specs.json").write_text(
+        json.dumps({
+            "format": "eg-art-specs",
+            "version": 1,
+            "items": {
+                "player": {
+                    "outfit_gear": "plain warm cream linen tunic, bareheaded, empty hands, no backpack",
+                    "palette": "warm cream linen (#EAE0CA), warm chestnut hair (#7A4A2E), weathered slate (#4F5961)",
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+    res_spec = entity_3d_pipeline.generate_voxel_for_entity(
+        spec_repo,
+        entity_key="player",
+        use_palette_from_concept=True,
+        activate=True,
+        use_blender=False,
+        inspect=True,
+    )
+    assert res_spec["ok"] is True
+    bp_spec = json.loads((spec_repo / res_spec["blueprint_path"]).read_text(encoding="utf-8"))
+    assert bp_spec["archetype"] == "humanoid_novice"
+    torso_colors = {b.get("color") for p in bp_spec["parts"] if p["name"] == "Torso" for b in p["boxes"]}
+    assert "#EAE0CA" in torso_colors
+
+    # Custom authored blueprint must be preserved untouched when recompile_existing=True
+    bp_path = spec_repo / res_spec["blueprint_path"]
+    bp_spec["archetype"] = "custom_sentinel"
+    bp_spec["authored_by"] = "ai"
+    bp_path.write_text(json.dumps(bp_spec, indent=2) + "\n", encoding="utf-8")
+    res_recomp = entity_3d_pipeline.generate_voxel_for_entity(
+        spec_repo,
+        entity_key="player",
+        recompile_existing=True,
+        activate=True,
+        use_blender=False,
+        inspect=False,
+    )
+    assert res_recomp["ok"] is True
+    assert res_recomp["recompiled_existing"] is True
+    bp_after = json.loads(bp_path.read_text(encoding="utf-8"))
+    assert bp_after["archetype"] == "custom_sentinel"
+    assert bp_after["authored_by"] == "ai"

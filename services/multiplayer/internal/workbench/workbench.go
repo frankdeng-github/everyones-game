@@ -29,6 +29,7 @@ import (
 var (
 	validBlockAssetRe = regexp.MustCompile(`^[a-z0-9_]+\.png$`)
 	validSlugRe       = regexp.MustCompile(`^[a-z0-9_]+$`)
+	validChipsetRe    = regexp.MustCompile(`^[a-z0-9-]+$`)
 )
 
 type workbenchBlock struct {
@@ -1692,13 +1693,18 @@ func (s *Service) handleMapPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 type Service struct {
-	root            string
-	stateDir        string
-	webFS           fs.FS
-	logger          *slog.Logger
-	ai              *workbenchai.Service
-	repoModeEnabled bool
-	projectResolver func(projectID string) (string, bool)
+	root               string
+	stateDir           string
+	webFS              fs.FS
+	logger             *slog.Logger
+	ai                 *workbenchai.Service
+	repoModeEnabled    bool
+	projectResolver    func(projectID string) (string, bool)
+	projectSnapshotter func(projectID, label string) (string, error)
+}
+
+func (s *Service) SetProjectSnapshotter(fn func(projectID, label string) (string, error)) {
+	s.projectSnapshotter = fn
 }
 
 func (s *Service) SetRepoModeEnabled(enabled bool) {

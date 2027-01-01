@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from providers_3d import ProviderNotConfiguredError, generate_glb_with_provider, get_provider_statuses
 from sync_assets import atomic_write_bytes, load_manifest, save_manifest
 import model_inspector
+import style_3d_blueprints
 from tools.assets.phase_c_contracts import DEFAULT_PRESERVE_RIG, PRESERVE_RIG_MODES
 
 _SLUG_RE = re.compile(r"^[a-z0-9_]+$")
@@ -303,9 +304,25 @@ def build_voxel_blueprint(
     height: float,
     style: str = "auto",
     palette_override: dict[str, str] | None = None,
+    style_chipset: str | None = None,
+    art_spec: dict[str, Any] | None = None,
+    prompt: str | None = None,
 ) -> dict[str, Any]:
     arch = _infer_archetype(entity_key, category, style)
     h = max(0.5, float(height or 1.6))
+    resolved_chipset = (
+        style_3d_blueprints.normalize_style_chipset(style_chipset)
+        or style_3d_blueprints.DEFAULT_STYLE_CHIPSET
+    )
+
+    if arch == "humanoid_hero":
+        return style_3d_blueprints.build_styled_humanoid_blueprint(
+            h,
+            resolved_chipset,
+            palette_override=palette_override,
+            art_spec=art_spec,
+            prompt=prompt,
+        )
 
     default_palettes: dict[str, dict[str, str]] = {
         "humanoid_hero": {"head": "#F0C49A", "torso": "#3C6E9C", "legs": "#473A31", "accent": "#C85A32", "eye": "#1E2638"},
@@ -438,7 +455,8 @@ def build_voxel_blueprint(
             {"name": "LegR", "pivot": [-0.12 * u * bulk, 0.72 * u, 0.0], "boxes": [{"center": [-0.12 * u * bulk, 0.36 * u, 0.0], "size": [0.2 * u * bulk, 0.72 * u, 0.22 * u * bulk], "color": pal["legs"]}]},
         ]
 
-    return {"archetype": arch, "height": h, "parts": parts}
+    bp_out: dict[str, Any] = {"archetype": arch, "height": h, "parts": parts}
+    return style_3d_blueprints.apply_style_chipset_to_non_humanoid(bp_out, resolved_chipset)
 
 
 def _hex_to_rgba_float(hex_color: str) -> list[float]:
@@ -616,17 +634,18 @@ def build_glb_pure_python(
     def _get_or_add_material(
         col: str,
         rough: float,
+        metallic: float,
         em_col: str,
         em_str: float,
         tex_path: Path | None,
     ) -> int:
         tkey = str(tex_path.resolve()) if tex_path is not None else ""
-        mkey = (col.lower(), round(rough, 3), em_col.lower(), round(em_str, 3), tkey)
+        mkey = (col.lower(), round(rough, 3), round(metallic, 3), em_col.lower(), round(em_str, 3), tkey)
         if mkey in mat_map:
             return mat_map[mkey]
         pbr: dict[str, Any] = {
-            "metallicFactor": 0.0,
-            "roughnessFactor": rough,
+            "metallicFactor": max(0.0, min(1.0, metallic)),
+            "roughnessFactor": max(0.0, min(1.0, rough)),
         }
         if tex_path is not None:
             pbr["baseColorTexture"] = {"index": _get_or_add_texture(tex_path)}
@@ -642,6 +661,7 @@ def build_glb_pure_python(
         mat_map[mkey] = mat_idx
         return mat_idx
 
+    default_bevel = max(0.0, float(blueprint.get("default_bevel", 0.0) or 0.0))
     total_tris = 0
     total_verts = 0
     part_names: list[str] = []
@@ -655,14 +675,61 @@ def build_glb_pure_python(
         for box in part.get("boxes") or []:
             col = str(box.get("color") or "#CCCCCC")
             rough = float(box.get("roughness", 0.85))
+            metallic = float(box.get("metallic", 0.0))
             em_col = str(box.get("emission") or "")
             em_str = float(box.get("emission_strength", 0.0))
+            shape = str(box.get("shape") or "box").strip().lower()
+            has_texture = bool(box.get("texture") or box.get("textures"))
+            box_bevel = float(box.get("bevel", default_bevel if (shape == "box" and not has_texture) else 0.0) or 0.0)
+            has_taper = box.get("top_scale") is not None and abs(float(box.get("top_scale")) - 1.0) > 1e-4
+            rot_deg = box.get("rotation_deg")
+            has_rot = bool(rot_deg and len(rot_deg) >= 3 and any(abs(float(v)) > 1e-6 for v in rot_deg[:3]))
+            use_rich_prim = (shape != "box") or (not has_texture and (box_bevel > 1e-4 or has_taper or has_rot))
+
+            if use_rich_prim:
+                mid = _get_or_add_material(col, rough, metallic, em_col, em_str, None)
+                pos, nrm, uvs, idx = style_3d_blueprints.triangulate_primitive_py(
+                    box,
+                    (px, py, pz),
+                    default_bevel=default_bevel if not has_texture else 0.0,
+                )
+                if not pos or not idx:
+                    continue
+                xs, ys, zs = pos[0::3], pos[1::3], pos[2::3]
+                bv_pos = _append_bin(struct.pack(f"<{len(pos)}f", *pos), 34962)
+                bv_nrm = _append_bin(struct.pack(f"<{len(nrm)}f", *nrm), 34962)
+                bv_uv = _append_bin(struct.pack(f"<{len(uvs)}f", *uvs), 34962)
+                bv_idx = _append_bin(struct.pack(f"<{len(idx)}H", *idx), 34963)
+                acc_pos = len(accessors)
+                accessors.append({
+                    "bufferView": bv_pos,
+                    "componentType": 5126,
+                    "count": len(pos) // 3,
+                    "type": "VEC3",
+                    "min": [min(xs), min(ys), min(zs)],
+                    "max": [max(xs), max(ys), max(zs)],
+                })
+                acc_nrm = len(accessors)
+                accessors.append({"bufferView": bv_nrm, "componentType": 5126, "count": len(nrm) // 3, "type": "VEC3"})
+                acc_uv = len(accessors)
+                accessors.append({"bufferView": bv_uv, "componentType": 5126, "count": len(uvs) // 2, "type": "VEC2"})
+                acc_idx = len(accessors)
+                accessors.append({"bufferView": bv_idx, "componentType": 5123, "count": len(idx), "type": "SCALAR"})
+                primitives.append({
+                    "attributes": {"POSITION": acc_pos, "NORMAL": acc_nrm, "TEXCOORD_0": acc_uv},
+                    "indices": acc_idx,
+                    "material": mid,
+                })
+                total_verts += len(pos) // 3
+                total_tris += len(idx) // 3
+                continue
+
             faces = _resolve_box_faces_py(box, textures_map, texture_root, img_size_cache)
 
             # Group faces by material index inside this box
             by_mat: dict[int, list[dict[str, Any]]] = {}
             for fspec in faces:
-                mid = _get_or_add_material(col, rough, em_col, em_str, fspec["texture_path"])
+                mid = _get_or_add_material(col, rough, metallic, em_col, em_str, fspec["texture_path"])
                 by_mat.setdefault(mid, []).append(fspec)
 
             for mid, fgroup in by_mat.items():
@@ -1383,8 +1450,24 @@ def cmd_status(root: Path, base_root: Path | None = None) -> dict[str, Any]:
         bp_rel = f"assets/models/entities/{slug}.blueprint.json"
         concept_rel = f"assets/concepts/entities/{slug}.png"
         model_abs, model_scope = _resolve_existing_asset(root, model_rel, base_root=base_root)
-        bp_abs, _ = _resolve_existing_asset(root, bp_rel, base_root=base_root)
+        bp_abs, bp_scope = _resolve_existing_asset(root, bp_rel, base_root=base_root)
         concept_abs, concept_scope = _resolve_existing_asset(root, concept_rel, base_root=base_root)
+        bp_archetype = ""
+        bp_style_chipset = ""
+        bp_authored_by = ""
+        bp_box_count = 0
+        if bp_abs is not None:
+            try:
+                bp_doc = json.loads(bp_abs.read_text(encoding="utf-8"))
+                if isinstance(bp_doc, dict):
+                    bp_archetype = str(bp_doc.get("archetype") or "")
+                    bp_style_chipset = str(bp_doc.get("style_chipset") or "")
+                    bp_authored_by = str(bp_doc.get("authored_by") or "")
+                    for p_item in bp_doc.get("parts") or []:
+                        if isinstance(p_item, dict):
+                            bp_box_count += len(p_item.get("boxes") or [])
+            except (OSError, json.JSONDecodeError):
+                pass
         ent_status[key] = {
             "key": key,
             "model_slug": slug,
@@ -1395,7 +1478,12 @@ def cmd_status(root: Path, base_root: Path | None = None) -> dict[str, Any]:
             "model_path": model_rel,
             "model_size_bytes": model_abs.stat().st_size if model_abs is not None else 0,
             "has_blueprint": bp_abs is not None,
+            "blueprint_scope": bp_scope,
             "blueprint_path": bp_rel,
+            "blueprint_archetype": bp_archetype,
+            "blueprint_style_chipset": bp_style_chipset,
+            "blueprint_authored_by": bp_authored_by,
+            "blueprint_box_count": bp_box_count,
             "has_concept": concept_abs is not None,
             "concept_scope": concept_scope,
             "concept_path": concept_rel,
@@ -1405,6 +1493,8 @@ def cmd_status(root: Path, base_root: Path | None = None) -> dict[str, Any]:
         "ok": True,
         "blender_available": blender_bin is not None,
         "blender_version": blender_ver,
+        "active_style_chipset": style_3d_blueprints.resolve_style_chipset(root, base_root=eff_base),
+        "supported_style_chipsets": list(style_3d_blueprints.STYLE_CHIPSET_IDS),
         "providers": get_provider_statuses(eff_base or root),
         "entities": ent_status,
     }
@@ -1415,9 +1505,11 @@ def generate_voxel_for_entity(
     entity_key: str,
     model_slug: str | None = None,
     style: str = "auto",
+    style_chipset: str | None = None,
     prompt: str | None = None,
     blueprint_json: Path | None = None,
     blueprint_data: dict[str, Any] | None = None,
+    recompile_existing: bool = False,
     use_palette_from_concept: bool = True,
     activate: bool = False,
     use_blender: bool = True,
@@ -1438,19 +1530,35 @@ def generate_voxel_for_entity(
     bp_rel = f"assets/models/entities/{slug}.blueprint.json"
     model_abs = root / model_rel
     bp_abs = root / bp_rel
+    eff_base = _effective_base_root(root, base_root)
+    resolved_chipset = style_3d_blueprints.resolve_style_chipset(root, explicit=style_chipset, base_root=eff_base)
 
     if blueprint_data is not None:
         blueprint = dict(blueprint_data)
+        blueprint.setdefault("authored_by", "ai")
     elif blueprint_json and blueprint_json.is_file():
         blueprint = json.loads(blueprint_json.read_text(encoding="utf-8"))
+    elif recompile_existing:
+        existing_bp, _ = _resolve_existing_asset(root, bp_rel, base_root=base_root)
+        if existing_bp is None:
+            raise FileNotFoundError(f"Existing blueprint not found for recompile: {bp_rel}")
+        blueprint = json.loads(existing_bp.read_text(encoding="utf-8"))
     else:
+        art_spec = style_3d_blueprints.load_entity_art_spec(root, entity_key)
+        spec_pal, _ = style_3d_blueprints.extract_spec_cues(art_spec, prompt=prompt)
         concept_path, _ = _resolve_existing_asset(root, f"assets/concepts/entities/{slug}.png", base_root=base_root)
         sprite_path, _ = _resolve_existing_asset(root, f"assets/sprites/{ent.get('sprite') or slug}.png", base_root=base_root)
         pal_override = None
-        if use_palette_from_concept:
+        if use_palette_from_concept and not spec_pal:
             src_img = concept_path if concept_path is not None else sprite_path
             if src_img:
-                base_bp = build_voxel_blueprint(entity_key, str(ent.get("category", "creature")), float(ent.get("height", 1.6)), style)
+                base_bp = build_voxel_blueprint(
+                    entity_key,
+                    str(ent.get("category", "creature")),
+                    float(ent.get("height", 1.6)),
+                    style=style,
+                    style_chipset=resolved_chipset,
+                )
                 arch = base_bp["archetype"]
                 pal_override = extract_palette_from_image(
                     src_img,
@@ -1464,6 +1572,9 @@ def generate_voxel_for_entity(
             float(ent.get("height", 1.6)),
             style=style,
             palette_override=pal_override,
+            style_chipset=resolved_chipset,
+            art_spec=art_spec,
+            prompt=prompt,
         )
 
     atomic_write_bytes(bp_abs, (json.dumps(blueprint, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
@@ -1492,6 +1603,8 @@ def generate_voxel_for_entity(
         )
         manifest_extra["preview_path"] = f"assets/models/entities/{slug}.sheet.png"
 
+    if blueprint.get("style_chipset"):
+        manifest_extra["style_chipset"] = str(blueprint["style_chipset"])
     upsert_manifest_model(
         root,
         name=slug,
@@ -1527,6 +1640,8 @@ def generate_voxel_for_entity(
         "model_slug": slug,
         "model_path": model_rel,
         "blueprint_path": bp_rel,
+        "style_chipset": str(blueprint.get("style_chipset") or resolved_chipset),
+        "recompiled_existing": bool(recompile_existing),
         "source": source,
         **stats,
     }
@@ -2048,8 +2163,10 @@ def main(argv: list[str] | None = None) -> int:
     p_vox.add_argument("--entity-key", required=True)
     p_vox.add_argument("--model-slug", default=None)
     p_vox.add_argument("--style", default="auto")
+    p_vox.add_argument("--style-chipset", default=None)
     p_vox.add_argument("--prompt", default=None)
     p_vox.add_argument("--blueprint-json", type=Path, default=None)
+    p_vox.add_argument("--recompile-existing", action="store_true")
     p_vox.add_argument("--use-palette-from-concept", action="store_true")
     p_vox.add_argument("--activate", action="store_true")
     p_vox.add_argument("--no-blender", action="store_true")
@@ -2142,8 +2259,10 @@ def main(argv: list[str] | None = None) -> int:
                 entity_key=args.entity_key,
                 model_slug=args.model_slug,
                 style=args.style,
+                style_chipset=args.style_chipset,
                 prompt=args.prompt,
                 blueprint_json=args.blueprint_json,
+                recompile_existing=args.recompile_existing,
                 use_palette_from_concept=args.use_palette_from_concept,
                 activate=args.activate,
                 use_blender=not args.no_blender,

@@ -111,9 +111,11 @@ async function loadStyleChipsets() {
     if (!res.ok) return;
     const data = await res.json();
     const sel = el("ent3d-style-chipset");
+    const step2Sel = el("ent3d-step2-chipset");
     if (!sel || !Array.isArray(data.chipsets)) return;
     const prev = sel.value;
     sel.textContent = "";
+    if (step2Sel) step2Sel.textContent = "";
     data.chipsets.forEach((c) => {
       if (c.id && c.title) STYLE_CHIPSET_LABELS[c.id] = c.title;
       const opt = document.createElement("option");
@@ -121,9 +123,13 @@ async function loadStyleChipsets() {
       opt.textContent = c.title || getStyleChipsetLabel(c.id);
       if (c.summary) opt.title = c.summary;
       sel.appendChild(opt);
+      if (step2Sel) {
+        step2Sel.appendChild(opt.cloneNode(true));
+      }
     });
     if (prev && Array.from(sel.options).some((o) => o.value === prev)) {
       sel.value = prev;
+      if (step2Sel) step2Sel.value = prev;
     }
   } catch (err) {
     console.debug("loadStyleChipsets failed", err);
@@ -149,6 +155,10 @@ async function loadEntityPromptSpec(ent) {
     const chipSel = el("ent3d-style-chipset");
     if (chipSel && Array.from(chipSel.options).some((o) => o.value === promptState.chipsetId)) {
       chipSel.value = promptState.chipsetId;
+    }
+    const step2ChipSel = el("ent3d-step2-chipset");
+    if (step2ChipSel && Array.from(step2ChipSel.options).some((o) => o.value === promptState.chipsetId)) {
+      step2ChipSel.value = promptState.chipsetId;
     }
     if (el("ent3d-spec-archetype")) el("ent3d-spec-archetype").value = spec.archetype || "";
     if (el("ent3d-spec-silhouette")) el("ent3d-spec-silhouette").value = spec.silhouette || "";
@@ -553,6 +563,10 @@ export function initEntity3D() {
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       promptState.chipsetId = chipset_id;
+      const step2ChipSel = el("ent3d-step2-chipset");
+      if (step2ChipSel && Array.from(step2ChipSel.options).some((o) => o.value === chipset_id)) {
+        step2ChipSel.value = chipset_id;
+      }
       showToast(`已套用风格圣经：${getStyleChipsetLabel(chipset_id)}`);
       await compilePromptPreview();
     } else {
@@ -663,11 +677,32 @@ export function initEntity3D() {
     await renderSelectedEntity3D();
   });
 
-  el("btn-ent3d-ai-design")?.addEventListener("click", () => {
+  const activeStyleChipset = () =>
+    el("ent3d-step2-chipset")?.value || el("ent3d-style-chipset")?.value || promptState.chipsetId || "sunlit-cedar-voxel";
+
+  const injectAIDesignPrompt = () => {
     const ent = getSelectedEntity();
     if (!ent) return;
     const slug = getEntitySlug(ent);
-    injectAIPrompt(`请为角色「${ent.name}」(${ent.key}) 设计体素 3D 造型，编辑 assets/models/entities/${slug}.blueprint.json 并调用 entity_generate_3d_voxel 重新编译为 3D 模型：`, "entities_3d", ent.key);
+    const cid = activeStyleChipset();
+    const label = getStyleChipsetLabel(cid);
+    injectAIPrompt(
+      `请按当前风格圣经「${label}」(${cid}) 为角色「${ent.name}」(${ent.key}) 设计精细 3D 造型，先读取 workspace/context/style.md 和 art_specs.json，再编辑 assets/models/entities/${slug}.blueprint.json（可使用 Blender 原语：box/bevel/cylinder/cone/sphere/capsule/wedge/top_scale/rotation_deg/metallic）并调用 entity_upsert_blueprint_and_build 通过 Blender 5.3 编译并验收：`,
+      "entities_3d",
+      ent.key
+    );
+  };
+
+  el("btn-ent3d-ai-design")?.addEventListener("click", injectAIDesignPrompt);
+  el("btn-ent3d-step2-ai")?.addEventListener("click", injectAIDesignPrompt);
+
+  el("ent3d-step2-chipset")?.addEventListener("change", (e) => {
+    const cid = e.currentTarget.value || "sunlit-cedar-voxel";
+    promptState.chipsetId = cid;
+    const step1Sel = el("ent3d-style-chipset");
+    if (step1Sel && Array.from(step1Sel.options).some((o) => o.value === cid)) {
+      step1Sel.value = cid;
+    }
   });
 
   // Step 2: 3D Generation & GLB Upload
@@ -678,9 +713,19 @@ export function initEntity3D() {
     if (!ent) return;
     const provider = el("ent3d-provider")?.value || "local_voxel_blender";
     const style = el("ent3d-style")?.value || "auto";
+    const styleChipset = activeStyleChipset();
+    const styleLabel = getStyleChipsetLabel(styleChipset);
     const useConcept = !!el("ent3d-use-concept-palette")?.checked;
     const prompt = el("ent3d-concept-prompt")?.value || "";
-    showToast("正在生成 3D 模型...");
+    const entInfo = (status3d.entities || {})[ent.key] || {};
+    if (provider === "local_voxel_blender" && entInfo.has_blueprint && entInfo.blueprint_scope === "project") {
+      const boxCount = Number(entInfo.blueprint_box_count || 0);
+      const ok = window.confirm(
+        `当前角色「${ent.name}」已有项目自定义 3D 蓝图（${boxCount} 个部件块）。\n\n按「${styleLabel}」重新生成会替换当前蓝图（覆盖前系统会自动保存快照以便随时回滚）。\n如果只想保留当前蓝图并重新编译，请点「仅重编当前蓝图」；如果想微调现有造型，请点「让左侧 AI 精修」。\n\n确认按「${styleLabel}」重新生成吗？`
+      );
+      if (!ok) return;
+    }
+    showToast(`正在按「${styleLabel}」调用 Blender 生成 3D 模型...`);
     const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/model/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -688,6 +733,7 @@ export function initEntity3D() {
         project_id: currentProjectId(),
         provider,
         style,
+        style_chipset: styleChipset,
         prompt,
         use_palette_from_concept: useConcept,
         target_tris: parseInt(el("ent3d-norm-tris")?.value || "3000", 10) || 3000,
@@ -696,11 +742,42 @@ export function initEntity3D() {
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
-      showToast(`3D 模型已生成 (${data.triangles ?? 0} 三角面)`);
+      if (data.snapshot_id) {
+        state.lastSnapshotId = data.snapshot_id;
+        if (state.fileActivity) state.fileActivity.snapshotId = data.snapshot_id;
+      }
+      const snapNote = data.snapshot_id ? "（覆盖前已自动快照备份）" : "";
+      showToast(`已按「${styleLabel}」生成 3D 模型 (${data.triangles ?? 0} 三角面)${snapNote}`);
+      await refresh3DStatus();
       await hooks.loadCatalog();
       await renderSelectedEntity3D();
     } else {
       showToast(data.hint || formatApiError(data, "生成失败"));
+    }
+  });
+
+  el("btn-ent3d-recompile")?.addEventListener("click", async () => {
+    const ent = getSelectedEntity();
+    if (!ent) return;
+    showToast("正在保留当前蓝图并用 Blender 重新编译 .glb...");
+    const res = await fetch(`/api/v1/workbench/entities/${encodeURIComponent(ent.key)}/model/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: currentProjectId(),
+        provider: "local_voxel_blender",
+        recompile_existing: true,
+        activate: true,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      showToast(`已按现有蓝图重新编译 .glb (${data.triangles ?? 0} 三角面)`);
+      await refresh3DStatus();
+      await hooks.loadCatalog();
+      await renderSelectedEntity3D();
+    } else {
+      showToast(data.hint || formatApiError(data, "重新编译失败"));
     }
   });
 
