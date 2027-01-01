@@ -6,6 +6,7 @@ signal hotbar_selected(slot_index: int)
 signal underwater_changed(is_underwater: bool)
 
 const ControlBindings = preload("res://runtime/control_bindings.gd")
+const FirstPersonHandScript = preload("res://runtime/first_person_hand.gd")
 
 const MOVE_SPEED: float = 4.32
 const SPRINT_SPEED_FACTOR: float = 1.3
@@ -29,6 +30,7 @@ const CAMERA_COLLISION_MARGIN: float = 0.3
 const CAMERA_HIDE_BODY_DISTANCE: float = 0.9
 const MODEL_TURN_SPEED: float = 14.0
 const ORBIT_DRAG_THRESHOLD_PX: float = 5.0
+const ACTION_SWING_DURATION: float = 0.24
 # Keep in sync with scripts/player/player_controller.gd (fallback when step_player_kinematics unavailable).
 const JUMP_VELOCITY: float = 9.28
 const GRAVITY: float = 32.0
@@ -55,6 +57,7 @@ var world_bridge: Node
 var velocity: Vector3 = Vector3.ZERO
 var is_first_person: bool = false
 var selected_hotbar_index: int = 0
+var hotbar_items: Array[String] = ["", "", "", "", "", "", "", "", ""]
 var _on_ground: bool = false
 var _yaw: float = 0.0
 var _pitch: float = deg_to_rad(THIRD_PERSON_PITCH_DEG)
@@ -62,7 +65,11 @@ var _third_person_pitch: float = deg_to_rad(THIRD_PERSON_PITCH_DEG)
 var _first_person_pitch: float = 0.0
 var _spring_arm: SpringArm3D
 var _camera: Camera3D
+var _fp_hand: Node3D
 var _avatar_holder: Node3D
+var _walk_phase: float = 0.0
+var _move_weight: float = 0.0
+var _action_swing_timer: float = 0.0
 var _camera_distance: float = THIRD_PERSON_DISTANCE
 var _camera_too_close: bool = false
 var _cam_follow_y: float = 0.0
@@ -145,7 +152,21 @@ func _setup_camera_rig() -> void:
 		_camera.name = "Camera3D"
 		_spring_arm.add_child(_camera)
 	_camera.fov = BASE_FOV
+	_camera.near = 0.03
 	_camera.current = true
+	_fp_hand = FirstPersonHandScript.new()
+	_fp_hand.name = "FirstPersonHandView"
+	_fp_hand.visible = false
+	_camera.add_child(_fp_hand)
+
+func get_first_person_hand() -> Node3D:
+	return _fp_hand
+
+func _sync_fp_hand_item(trigger_dip: bool = true) -> void:
+	if _fp_hand == null or not _fp_hand.has_method("set_held_item"):
+		return
+	var idx := clampi(selected_hotbar_index, 0, hotbar_items.size() - 1)
+	_fp_hand.call("set_held_item", hotbar_items[idx], trigger_dip)
 
 func _setup_avatar_visual() -> void:
 	_avatar_holder = Node3D.new()
@@ -261,6 +282,9 @@ func _apply_camera_mode() -> void:
 		_model_target_yaw = _model_world_yaw
 	if _avatar_holder != null:
 		_avatar_holder.visible = not is_first_person and not _camera_too_close
+	if _fp_hand != null:
+		_sync_fp_hand_item(false)
+		_fp_hand.visible = is_first_person
 	_cam_follow_y = global_position.y + _eye_height
 	_cam_follow_initialized = true
 	_sync_mouse_mode()
@@ -272,6 +296,8 @@ func _apply_orbit_delta(rel: Vector2) -> void:
 	_pitch = clamp(_pitch - rel.y * MOUSE_SENSITIVITY, min_pitch, max_pitch)
 	if is_first_person:
 		_first_person_pitch = _pitch
+		if _fp_hand != null and _fp_hand.has_method("add_look_sway"):
+			_fp_hand.call("add_look_sway", rel)
 	else:
 		_third_person_pitch = _pitch
 	rotation.y = _yaw
@@ -348,8 +374,12 @@ func _snap_to_surface() -> void:
 	_sync_player_pos(true)
 
 func _process(delta: float) -> void:
+	var anim_dt := delta
 	if _hit_stop_timer > 0.0:
 		_hit_stop_timer = maxf(0.0, _hit_stop_timer - delta)
+		anim_dt = 0.0
+	if _action_swing_timer > 0.0:
+		_action_swing_timer = maxf(0.0, _action_swing_timer - anim_dt)
 	if _shake_trauma > 0.0:
 		_shake_trauma = maxf(0.0, _shake_trauma - delta * 4.2)
 	var alpha := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
@@ -386,12 +416,47 @@ func _process(delta: float) -> void:
 		_camera.h_offset = sin(Time.get_ticks_msec() * 0.071) * shake_amp * 0.14 if shake_amp > 0.0005 else 0.0
 		_camera.v_offset = cos(Time.get_ticks_msec() * 0.089) * shake_amp * 0.12 if shake_amp > 0.0005 else 0.0
 		_camera.rotation.z = _hurt_tilt + shake_roll
+	var actually_moving := _actual_horiz_speed > 0.05
+	if actually_moving:
+		_walk_phase = wrapf(_walk_phase + _actual_horiz_speed * anim_dt * 2.1, 0.0, TAU)
+		var speed_ratio := clampf(_actual_horiz_speed / maxf(MOVE_SPEED, 0.1), 0.15, 1.0)
+		_move_weight = move_toward(_move_weight, speed_ratio if _on_ground else speed_ratio * 0.55, delta * 14.0)
+	else:
+		_move_weight = move_toward(_move_weight, 0.0, delta * 12.0)
+	if _fp_hand != null and _fp_hand.has_method("update_view"):
+		var swing_prog := (1.0 - (_action_swing_timer / ACTION_SWING_DURATION)) if _action_swing_timer > 0.0 else 0.0
+		_fp_hand.call(
+			"update_view",
+			anim_dt,
+			is_first_person,
+			_idle_time,
+			_walk_phase,
+			_move_weight,
+			_is_sprinting,
+			_is_sneaking,
+			swing_prog,
+			false,
+			velocity.y
+		)
 	_update_camera_collision(delta)
 
 func _on_snapshot_updated(snapshot_json: String) -> void:
 	var parsed = JSON.parse_string(snapshot_json)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
+	if parsed.has("hotbar") and typeof(parsed["hotbar"]) == TYPE_ARRAY:
+		var hb: Array = parsed["hotbar"]
+		for i in range(9):
+			hotbar_items[i] = ""
+			if i < hb.size():
+				if typeof(hb[i]) == TYPE_DICTIONARY:
+					var raw_key = hb[i].get("item_key", null)
+					var count := int(hb[i].get("count", 0))
+					if typeof(raw_key) == TYPE_STRING and not raw_key.is_empty() and count > 0:
+						hotbar_items[i] = raw_key
+				elif typeof(hb[i]) == TYPE_STRING and not str(hb[i]).is_empty():
+					hotbar_items[i] = str(hb[i])
+		_sync_fp_hand_item(false)
 	if parsed.has("game_mode"):
 		_game_mode = str(parsed.get("game_mode", "survival"))
 		if _game_mode != "creative":
@@ -410,6 +475,7 @@ func _on_snapshot_updated(snapshot_json: String) -> void:
 func select_hotbar_slot(slot_idx: int) -> void:
 	var clamped := clampi(slot_idx, 0, 8)
 	selected_hotbar_index = clamped
+	_sync_fp_hand_item(true)
 	emit_signal("hotbar_selected", selected_hotbar_index)
 	if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 		_audio_manager.play_sfx("ui_click", -4.0)
@@ -891,6 +957,7 @@ func _get_footstep_block_key() -> String:
 	return "grass"
 
 func _dig_target() -> void:
+	_action_swing_timer = ACTION_SWING_DURATION
 	var hit := _raycast_target()
 	if hit.get("hit", false) and world_bridge.has_method("send_command_json"):
 		var hx := int(hit.get("x", 0))
@@ -917,6 +984,7 @@ func _dig_target() -> void:
 func _place_target() -> void:
 	var hit := _raycast_target()
 	if hit.get("hit", false) and world_bridge.has_method("send_command_json"):
+		_action_swing_timer = ACTION_SWING_DURATION
 		var px := int(hit.get("x", 0)) + int(hit.get("nx", 0))
 		var py := int(hit.get("y", 0)) + int(hit.get("ny", 0))
 		var pz := int(hit.get("z", 0)) + int(hit.get("nz", 0))
@@ -939,6 +1007,7 @@ func _place_target() -> void:
 func _interact_target() -> void:
 	var hit := _raycast_target()
 	if hit.get("hit", false) and world_bridge.has_method("send_command_json"):
+		_action_swing_timer = ACTION_SWING_DURATION
 		var hx := int(hit.get("x", 0))
 		var hy := int(hit.get("y", 0))
 		var hz := int(hit.get("z", 0))

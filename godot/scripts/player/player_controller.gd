@@ -9,6 +9,7 @@ signal underwater_changed(is_underwater: bool)
 
 const ModelLoader = preload("res://scripts/entities/entity_model_loader.gd")
 const ControlBindings = preload("res://runtime/control_bindings.gd")
+const FirstPersonHandScript = preload("res://runtime/first_person_hand.gd")
 
 const MOVE_SPEED: float = 4.32
 const SPRINT_SPEED_FACTOR: float = 1.3
@@ -70,6 +71,7 @@ var _third_person_pitch: float = deg_to_rad(THIRD_PERSON_PITCH_DEG)
 var _first_person_pitch: float = 0.0
 var _spring_arm: SpringArm3D
 var _camera: Camera3D
+var _fp_hand: Node3D
 var _hero_sprite: Sprite3D
 var _hero_model_holder: Node3D
 var _hero_model_root: Node3D
@@ -323,6 +325,7 @@ func _apply_hotbar_from_dict(parsed: Dictionary) -> void:
 			var count := int(hb[i].get("count", 0))
 			if typeof(raw_key) == TYPE_STRING and not raw_key.is_empty() and count > 0:
 				hotbar_items[i] = raw_key
+	_sync_fp_hand_item(false)
 
 func _setup_collision() -> void:
 	if get_node_or_null("CollisionShape3D") == null:
@@ -394,6 +397,7 @@ func _setup_camera_rig() -> void:
 	_camera = Camera3D.new()
 	_camera.name = "PlayerCamera"
 	_camera.fov = BASE_FOV
+	_camera.near = 0.03
 	_camera.current = true
 	if not DisplayServer.get_name().to_lower().contains("headless"):
 		_cam_attrs = CameraAttributesPractical.new()
@@ -403,6 +407,20 @@ func _setup_camera_rig() -> void:
 		_cam_attrs.dof_blur_amount = 0.0
 		_camera.attributes = _cam_attrs
 	_spring_arm.add_child(_camera)
+
+	_fp_hand = FirstPersonHandScript.new()
+	_fp_hand.name = "FirstPersonHandView"
+	_fp_hand.visible = false
+	_camera.add_child(_fp_hand)
+
+func get_first_person_hand() -> Node3D:
+	return _fp_hand
+
+func _sync_fp_hand_item(trigger_dip: bool = true) -> void:
+	if _fp_hand == null or not _fp_hand.has_method("set_held_item"):
+		return
+	var idx := clampi(selected_hotbar_index, 0, hotbar_items.size() - 1)
+	_fp_hand.call("set_held_item", hotbar_items[idx], trigger_dip)
 
 func _build_cursor_wireframe() -> void:
 	if _voxel_cursor == null:
@@ -460,6 +478,7 @@ func select_hotbar_slot(slot_idx: int) -> void:
 	if clamped != selected_hotbar_index:
 		_stop_eating()
 	selected_hotbar_index = clamped
+	_sync_fp_hand_item(true)
 	hotbar_selected.emit(clamped)
 	if _audio_manager != null and _audio_manager.has_method("play_sfx"):
 		_audio_manager.play_sfx("ui_click", -4.0)
@@ -473,6 +492,8 @@ func _apply_orbit_delta(rel: Vector2) -> void:
 	_pitch = clamp(_pitch - rel.y * MOUSE_SENSITIVITY, min_pitch, max_pitch)
 	if is_first_person:
 		_first_person_pitch = _pitch
+		if _fp_hand != null and _fp_hand.has_method("add_look_sway"):
+			_fp_hand.call("add_look_sway", rel)
 	else:
 		_third_person_pitch = _pitch
 	rotation.y = _yaw
@@ -713,6 +734,9 @@ func _apply_camera_mode() -> void:
 		_apply_player_visual(_current_player_visual_type, _current_player_model)
 	_cam_follow_y = global_position.y + _eye_height
 	_cam_follow_initialized = true
+	if _fp_hand != null:
+		_sync_fp_hand_item(false)
+		_fp_hand.visible = is_first_person
 	_sync_mouse_mode()
 
 func _trigger_action_swing() -> void:
@@ -856,6 +880,7 @@ func _process(delta: float) -> void:
 			sprite_y -= 0.12
 		_hero_sprite.position = Vector3(visual_offset.x, visual_offset.y + sprite_y, visual_offset.z)
 
+	var swing_prog := (1.0 - (_action_swing_timer / ACTION_SWING_DURATION)) if _action_swing_timer > 0.0 else 0.0
 	if _hero_model_root != null and _hero_model_holder != null and _hero_model_holder.visible:
 		var anim_override := ""
 		var airborne_for_anim := not _on_ground
@@ -865,7 +890,6 @@ func _process(delta: float) -> void:
 		elif _water_mode == "shallow":
 			airborne_for_anim = false
 			anim_override = "wade"
-		var swing_prog := (1.0 - (_action_swing_timer / ACTION_SWING_DURATION)) if _action_swing_timer > 0.0 else 0.0
 		ModelLoader.animate_model(
 			_hero_model_root,
 			_idle_time,
@@ -887,6 +911,21 @@ func _process(delta: float) -> void:
 				"head_yaw": _head_target_yaw,
 				"head_pitch": _head_target_pitch,
 			}
+		)
+
+	if _fp_hand != null and _fp_hand.has_method("update_view"):
+		_fp_hand.call(
+			"update_view",
+			anim_dt,
+			is_first_person,
+			_idle_time,
+			_walk_phase,
+			_move_weight,
+			_is_sprinting,
+			_is_sneaking,
+			swing_prog,
+			_eating_active,
+			velocity.y
 		)
 
 	_update_voxel_cursor()
