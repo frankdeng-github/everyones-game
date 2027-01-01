@@ -32,7 +32,17 @@ jobs:
 
       - name: Ensure Python test dependencies
         run: |
-          python3 -c "import PIL, numpy" 2>/dev/null || pip install --break-system-packages --no-cache-dir -q pillow numpy 2>/dev/null || pip install --no-cache-dir -q pillow numpy
+          if python3 -c "import PIL, numpy" 2>/dev/null; then
+            echo "PIL and numpy already installed."
+          else
+            BSP=""
+            if pip install --help 2>/dev/null | grep -q -- "--break-system-packages"; then
+              BSP="--break-system-packages"
+            fi
+            pip install $BSP --no-cache-dir --timeout 60 --retries 3 -q -i https://pypi.tuna.tsinghua.edu.cn/simple pillow numpy \
+              || pip install $BSP --no-cache-dir --timeout 60 --retries 3 -q -i https://mirrors.aliyun.com/pypi/simple pillow numpy \
+              || pip install $BSP --no-cache-dir --timeout 60 --retries 3 -q pillow numpy
+          fi
 
       - name: Validate harness contract and script syntax
         run: |
