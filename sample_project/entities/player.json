@@ -1,0 +1,25 @@
+{
+  "key": "player",
+  "name": "Hero",
+  "max_hp": 20.0,
+  "move_speed": 4.32,
+  "width": 0.6,
+  "height": 1.8,
+  "category": "player",
+  "faction": "player",
+  "visual_type": "voxel_model",
+  "sprite": "hero",
+  "ai_profile": "player_controlled",
+  "attack_damage": 1.0,
+  "attack_range": 4.2,
+  "attack_cooldown": 0.4,
+  "aggro_range": 0.0,
+  "drops": [],
+  "spawn_rules": null,
+  "dialogue": [],
+  "model": "hero",
+  "sounds": {
+    "hurt": "player_hurt"
+  },
+  "art_prompt": "Orthographic 3-view character turnaround reference sheet showing front view, left side profile view, and back view side by side in exact horizontal alignment with identical head-to-foot height, neutral symmetrical A-pose. Subject: unequipped novice settler (Hero), 1:2.5 chunky stylized voxel novice proportions, clean compact silhouette, bareheaded with layered chestnut hair, plain unbleached warm-cream linen short-sleeve tunic with open collar and rolled cuffs, thin hemp waist cord without buckle or pouch, weathered slate rolled trousers, low cedar-brown village shoes, bare forearms and empty hands, no armor, no backpack, no shoulder pad, props: none, completely empty bare hands, no weapon, no tool, no satchel, palette: warm cream linen (#EAE0CA), weathered slate (#4F5961), cedar brown (#8C583A), hemp tan (#9B7650), warm chestnut hair (#7A4A2E), materials: matte woven linen fabric, simple hemp rope, soft matte leather, hand-painted voxel surfaces, mood: humble, curious, approachable starter villager, unequipped level-1 starter state before crafting the first pickaxe; clean smooth back without cape or pack. Style: Sunlit Cedar & Terracotta Fieldcraft voxel style, crisp 16x16 pixel-art textures, warm copper and slate tones., 1:2.5 chunky stylized voxel proportions, clean readable silhouettes., Matte painted voxel surfaces, crisp 16x16 pixel-art textures, flat even studio lighting. Short, punchy procedural or recorded SFX under 1.5s for crafting interactions.. Lighting & background: flat even studio lighting, clean solid neutral light-grey background, no ground shadow. Strictly avoid: perspective distortion, mismatched heights between views, text labels, callout lines, watermark, floor shadow, photorealistic human skin, glossy plastic, blurry details, text, watermark."
+}

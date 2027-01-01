@@ -1,0 +1,9 @@
+{
+  "id": "stone_step",
+  "title": "岩石 · 脚步",
+  "category": "sfx",
+  "layer": "hybrid",
+  "duration": 0.16,
+  "loop": false,
+  "prompt": "crisp boot heel tap on hard stone slab"
+}

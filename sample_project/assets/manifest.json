@@ -1,0 +1,112 @@
+{
+  "textures": [
+    {
+      "name": "dirt",
+      "path": "assets/textures/blocks/dirt.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "create_art"
+    },
+    {
+      "name": "grass_side",
+      "path": "assets/textures/blocks/grass_side.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "create_art"
+    },
+    {
+      "name": "grass_top",
+      "path": "assets/textures/blocks/grass_top.png",
+      "size": [
+        16,
+        16
+      ],
+      "source": "create_art"
+    }
+  ],
+  "sprites": [],
+  "audio": [
+    {
+      "name": "stone_break",
+      "path": "assets/audio/stone_break.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "hybrid_mirli_procedural",
+      "duration_sec": 0.42,
+      "peak_db": -1.5,
+      "rms_db": -25.15,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "sharp rock fracture and mineral debris clatter, dry stone break foley"
+    },
+    {
+      "name": "stone_place",
+      "path": "assets/audio/stone_place.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "hybrid_mirli_procedural",
+      "duration_sec": 0.0967,
+      "peak_db": -1.5,
+      "rms_db": -18.08,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "heavy solid stone block clack placement, crisp masonry impact"
+    },
+    {
+      "name": "stone_step",
+      "path": "assets/audio/stone_step.ogg",
+      "format": "ogg",
+      "category": "sfx",
+      "loop": false,
+      "source": "hybrid_mirli_procedural",
+      "duration_sec": 0.062,
+      "peak_db": -1.5,
+      "rms_db": -18.84,
+      "model": "audiocpp-stable-audio-3-sfx",
+      "prompt": "crisp boot heel tap on hard stone slab"
+    }
+  ],
+  "models": [
+    {
+      "name": "hero",
+      "path": "assets/models/entities/hero.glb",
+      "format": "glb",
+      "style": "voxel:humanoid_novice",
+      "triangles": 504,
+      "parts": [
+        "ArmL",
+        "ArmR",
+        "Head",
+        "LegL",
+        "LegR",
+        "Torso"
+      ],
+      "source": "local_voxel_blender",
+      "preview_path": "assets/models/entities/hero.sheet.png"
+    }
+  ],
+  "concepts": [
+    {
+      "name": "concept_companion",
+      "path": "assets/concepts/entities/companion.png",
+      "size": [
+        512,
+        512
+      ],
+      "source": "create_art"
+    },
+    {
+      "name": "concept_hero",
+      "path": "assets/concepts/entities/hero.png",
+      "size": [
+        512,
+        512
+      ],
+      "source": "create_art"
+    }
+  ]
+}

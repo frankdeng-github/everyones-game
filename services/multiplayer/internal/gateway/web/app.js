@@ -138,7 +138,8 @@ async function loadProjects() {
       const id = String(p?.id || p || "").trim();
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      const label = p?.name ? `${p.name} (${id})` : id;
+      const suffix = p?.in_repo ? `${id} · 仓库模板` : id;
+      const label = p?.name ? `${p.name} (${suffix})` : suffix;
       opts.push({ id, label });
     }
     if (state.repoModeEnabled && !seen.has("__repo__")) {

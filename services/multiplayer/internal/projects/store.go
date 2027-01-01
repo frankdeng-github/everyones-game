@@ -29,6 +29,22 @@ type ProjectRecord struct {
 	ExtendsBasePack bool   `json:"extends_base_pack"`
 	ActiveMap       string `json:"active_map,omitempty"`
 	LastOpenedAt    string `json:"last_opened_at"`
+	InRepo          bool   `json:"in_repo,omitempty"`
+}
+
+// DefaultUserProjectsDir returns the isolated directory outside the engine git repo
+// where user-created projects are stored by default.
+func DefaultUserProjectsDir() string {
+	if custom := strings.TrimSpace(os.Getenv("EG_USER_PROJECTS_DIR")); custom != "" {
+		return custom
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		return filepath.Join(xdg, "everyones-game", "projects")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".local", "share", "everyones-game", "projects")
+	}
+	return filepath.Join(os.TempDir(), "everyones-game-projects")
 }
 
 type projectManifest struct {
@@ -138,7 +154,24 @@ func (s *Service) GetProject(id string) (*ProjectRecord, bool) {
 		return nil, false
 	}
 	cp := *rec
+	cp.InRepo = s.isInsideRepo(cp.Path)
 	return &cp, true
+}
+
+func (s *Service) isInsideRepo(p string) bool {
+	if s.repoRoot == "" || p == "" {
+		return false
+	}
+	absRepo, err1 := filepath.Abs(s.repoRoot)
+	absPath, err2 := filepath.Abs(p)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	rel, err := filepath.Rel(absRepo, absPath)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func (s *Service) projectsFilePath() string {
@@ -247,7 +280,9 @@ func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	list := make([]ProjectRecord, 0, len(s.projects))
 	for _, rec := range s.projects {
-		list = append(list, *rec)
+		cp := *rec
+		cp.InRepo = s.isInsideRepo(cp.Path)
+		list = append(list, cp)
 	}
 	s.mu.RUnlock()
 	sort.Slice(list, func(i, j int) bool {
@@ -273,9 +308,23 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	req.Path = strings.TrimSpace(req.Path)
 	req.Name = strings.TrimSpace(req.Name)
 	req.Template = strings.TrimSpace(req.Template)
-	if req.Path == "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "path is required")
+	id := strings.TrimSpace(req.ID)
+	if id != "" && (id == "." || id == ".." || strings.ContainsAny(id, `/\`)) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid project id")
 		return
+	}
+	if id == "" && req.Name != "" {
+		id = slugify(req.Name)
+	}
+	if req.Path == "" {
+		if id == "" && req.Name == "" {
+			writeError(w, http.StatusBadRequest, "bad_request", "path or name/id is required")
+			return
+		}
+		if id == "" {
+			id = "proj-" + randomHex(4)
+		}
+		req.Path = filepath.Join(DefaultUserProjectsDir(), id)
 	}
 	absPath, err := filepath.Abs(req.Path)
 	if err != nil {
@@ -285,7 +334,6 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	if req.Name == "" {
 		req.Name = filepath.Base(absPath)
 	}
-	id := strings.TrimSpace(req.ID)
 	if id == "" {
 		id = slugify(req.Name)
 	}
@@ -354,6 +402,7 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		ExtendsBasePack: manifest.ExtendsBasePack,
 		ActiveMap:       manifest.ActiveMap,
 		LastOpenedAt:    time.Now().UTC().Format(time.RFC3339),
+		InRepo:          s.isInsideRepo(absPath),
 	}
 
 	s.mu.Lock()
@@ -440,6 +489,7 @@ func (s *Service) handleOpenProject(w http.ResponseWriter, r *http.Request) {
 	rec.LastOpenedAt = now
 	err = s.saveToDiskLocked()
 	cp := *rec
+	cp.InRepo = s.isInsideRepo(cp.Path)
 	s.mu.Unlock()
 
 	if err != nil {

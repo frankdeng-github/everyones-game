@@ -24,6 +24,18 @@ static var _texture_cache: Dictionary = {}
 
 var _swing_pivot: Node3D = null
 var _arm_root: Node3D = null
+var _sleeve_mesh: MeshInstance3D = null
+var _cuff_mesh: MeshInstance3D = null
+var _hand_mesh: MeshInstance3D = null
+var _thumb_mesh: MeshInstance3D = null
+var _knuckle_mesh: MeshInstance3D = null
+var _arm_palette_model: String = ""
+var _arm_palette_colors: Dictionary = {
+	"sleeve": COLOR_SLEEVE,
+	"cuff": COLOR_CUFF,
+	"skin": COLOR_SKIN,
+	"skin_shade": COLOR_SKIN_SHADE,
+}
 var _item_anchor: Node3D = null
 var _held_item_visual: Node3D = null
 var _held_item_key: String = ""
@@ -52,21 +64,122 @@ func _build_arm_rig() -> void:
 	_arm_root.name = "RightArm"
 	_swing_pivot.add_child(_arm_root)
 
-	# Upper forearm sleeve (matches hero.blueprint.json #3C6E9C)
-	_add_arm_box(_arm_root, "Sleeve", Vector3(0.062, 0.062, 0.135), Vector3(0.0, 0.0, 0.088), COLOR_SLEEVE)
-	# Warm terracotta cuff band (#C85A32)
-	_add_arm_box(_arm_root, "Cuff", Vector3(0.067, 0.067, 0.018), Vector3(0.0, 0.0, 0.016), COLOR_CUFF)
-	# Forearm / hand block (#F0C49A)
-	_add_arm_box(_arm_root, "Hand", Vector3(0.058, 0.058, 0.100), Vector3(0.0, 0.0, -0.042), COLOR_SKIN)
+	# Upper forearm sleeve (auto-synced to active hero.blueprint.json)
+	_sleeve_mesh = _add_arm_box(_arm_root, "Sleeve", Vector3(0.062, 0.062, 0.135), Vector3(0.0, 0.0, 0.088), COLOR_SLEEVE)
+	# Cuff band
+	_cuff_mesh = _add_arm_box(_arm_root, "Cuff", Vector3(0.067, 0.067, 0.018), Vector3(0.0, 0.0, 0.016), COLOR_CUFF)
+	# Forearm / hand block
+	_hand_mesh = _add_arm_box(_arm_root, "Hand", Vector3(0.058, 0.058, 0.100), Vector3(0.0, 0.0, -0.042), COLOR_SKIN)
 	# Voxel thumb on inner-top side so right-hand silhouette reads clearly
-	_add_arm_box(_arm_root, "Thumb", Vector3(0.020, 0.022, 0.042), Vector3(-0.031, 0.012, -0.048), COLOR_SKIN_SHADE)
+	_thumb_mesh = _add_arm_box(_arm_root, "Thumb", Vector3(0.020, 0.022, 0.042), Vector3(-0.031, 0.012, -0.048), COLOR_SKIN_SHADE)
 	# Subtle knuckle crease line on leading edge
-	_add_arm_box(_arm_root, "KnuckleShade", Vector3(0.050, 0.010, 0.005), Vector3(0.0, 0.004, -0.093), COLOR_SKIN_SHADE)
+	_knuckle_mesh = _add_arm_box(_arm_root, "KnuckleShade", Vector3(0.050, 0.010, 0.005), Vector3(0.0, 0.004, -0.093), COLOR_SKIN_SHADE)
 
 	_item_anchor = Node3D.new()
 	_item_anchor.name = "HeldItemAnchor"
 	_item_anchor.position = Vector3(-0.008, 0.018, -0.070)
 	_swing_pivot.add_child(_item_anchor)
+	refresh_arm_palette("hero")
+
+
+func get_arm_palette() -> Dictionary:
+	return _arm_palette_colors.duplicate()
+
+
+func refresh_arm_palette(model_key: String = "hero") -> Dictionary:
+	var clean_key := _normalize_key(model_key)
+	if clean_key.is_empty():
+		clean_key = "hero"
+	_arm_palette_model = clean_key
+	var palette := _resolve_arm_palette(clean_key)
+	_arm_palette_colors = palette
+	_apply_mesh_color(_sleeve_mesh, palette.get("sleeve", COLOR_SLEEVE))
+	_apply_mesh_color(_cuff_mesh, palette.get("cuff", COLOR_CUFF))
+	_apply_mesh_color(_hand_mesh, palette.get("skin", COLOR_SKIN))
+	_apply_mesh_color(_thumb_mesh, palette.get("skin_shade", COLOR_SKIN_SHADE))
+	_apply_mesh_color(_knuckle_mesh, palette.get("skin_shade", COLOR_SKIN_SHADE))
+	return palette
+
+
+static func _apply_mesh_color(mi: MeshInstance3D, col: Color) -> void:
+	if mi == null or mi.mesh == null or not (mi.mesh is BoxMesh):
+		return
+	var bm := mi.mesh as BoxMesh
+	if bm.material is StandardMaterial3D:
+		(bm.material as StandardMaterial3D).albedo_color = col
+
+
+static func _resolve_arm_palette(model_key: String) -> Dictionary:
+	var fallback := {
+		"sleeve": COLOR_SLEEVE,
+		"cuff": COLOR_CUFF,
+		"skin": COLOR_SKIN,
+		"skin_shade": COLOR_SKIN_SHADE,
+	}
+	var bp_dict: Dictionary = {}
+	for abs_path in _candidate_asset_paths("models/entities/%s.blueprint.json" % model_key):
+		if FileAccess.file_exists(abs_path):
+			var f := FileAccess.open(abs_path, FileAccess.READ)
+			if f != null:
+				var parsed = JSON.parse_string(f.get_as_text())
+				f.close()
+				if typeof(parsed) == TYPE_DICTIONARY:
+					bp_dict = parsed as Dictionary
+					break
+	if bp_dict.is_empty():
+		return fallback
+
+	var parts_val = bp_dict.get("parts", [])
+	if typeof(parts_val) != TYPE_ARRAY:
+		return fallback
+	var arm_boxes: Array = []
+	var head_skin := COLOR_SKIN
+	var found_head := false
+	for part in parts_val:
+		if typeof(part) != TYPE_DICTIONARY:
+			continue
+		var pname := str((part as Dictionary).get("name", ""))
+		var boxes = (part as Dictionary).get("boxes", [])
+		if typeof(boxes) != TYPE_ARRAY or (boxes as Array).is_empty():
+			continue
+		if pname == "ArmR" or (pname == "ArmL" and arm_boxes.is_empty()):
+			arm_boxes = (boxes as Array).duplicate()
+		elif pname == "Head" and not found_head:
+			var first_head = (boxes as Array)[0]
+			if typeof(first_head) == TYPE_DICTIONARY and first_head.has("color"):
+				head_skin = Color.from_string(str(first_head["color"]), COLOR_SKIN)
+				found_head = true
+	if arm_boxes.is_empty():
+		return fallback
+
+	arm_boxes.sort_custom(func(a, b) -> bool:
+		var ay := float(a["center"][1]) if (typeof(a) == TYPE_DICTIONARY and typeof(a.get("center", null)) == TYPE_ARRAY and (a["center"] as Array).size() >= 2) else 0.0
+		var by := float(b["center"][1]) if (typeof(b) == TYPE_DICTIONARY and typeof(b.get("center", null)) == TYPE_ARRAY and (b["center"] as Array).size() >= 2) else 0.0
+		return ay > by
+	)
+
+	var sleeve_col := Color.from_string(str(arm_boxes[0].get("color", "")), COLOR_SLEEVE)
+	var cuff_col := COLOR_CUFF
+	var skin_col := head_skin
+	var skin_shade_col := skin_col.darkened(0.08)
+	if arm_boxes.size() >= 3:
+		cuff_col = Color.from_string(str(arm_boxes[1].get("color", "")), sleeve_col.darkened(0.10))
+		skin_col = Color.from_string(str(arm_boxes[2].get("color", "")), head_skin)
+		if arm_boxes.size() >= 4:
+			skin_shade_col = Color.from_string(str(arm_boxes[3].get("color", "")), skin_col.darkened(0.08))
+		else:
+			skin_shade_col = skin_col.darkened(0.08)
+	elif arm_boxes.size() == 2:
+		cuff_col = Color.from_string(str(arm_boxes[1].get("color", "")), COLOR_CUFF)
+	else:
+		cuff_col = sleeve_col.darkened(0.14)
+
+	return {
+		"sleeve": sleeve_col,
+		"cuff": cuff_col,
+		"skin": skin_col,
+		"skin_shade": skin_shade_col,
+	}
 
 
 static func _make_solid_material(col: Color, roughness: float = 0.86, metallic: float = 0.0, emission: Color = Color.BLACK, emission_energy: float = 0.0) -> StandardMaterial3D:

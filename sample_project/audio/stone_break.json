@@ -1,0 +1,9 @@
+{
+  "id": "stone_break",
+  "title": "岩石 · 破碎",
+  "category": "sfx",
+  "layer": "hybrid",
+  "duration": 0.42,
+  "loop": false,
+  "prompt": "sharp rock fracture and mineral debris clatter, dry stone break foley"
+}

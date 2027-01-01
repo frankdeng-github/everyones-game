@@ -1,0 +1,16 @@
+{
+  "id": 0,
+  "key": "grass",
+  "name": "Grass Block",
+  "solid": true,
+  "transparent": false,
+  "hardness": 0.6,
+  "light_emission": 0,
+  "textures": {
+    "bottom": "dirt",
+    "side": "grass_side",
+    "top": "grass_top"
+  },
+  "drop_item": "dirt",
+  "sound_group": "earth"
+}

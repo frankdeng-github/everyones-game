@@ -1,0 +1,20 @@
+{
+  "format": "eg-art-specs",
+  "version": 1,
+  "items": {
+    "player": {
+      "asset_kind": "entity_concept",
+      "view_mode": "single_3d",
+      "archetype": "unequipped novice settler (Hero)",
+      "silhouette": "1:2.5 chunky stylized voxel novice proportions, clean compact silhouette, bareheaded with layered chestnut hair",
+      "outfit_gear": "plain unbleached warm-cream linen short-sleeve tunic with open collar and rolled cuffs, thin hemp waist cord without buckle or pouch, weathered slate rolled trousers, low cedar-brown village shoes, bare forearms and empty hands, no armor, no backpack, no shoulder pad",
+      "palette": "warm cream linen (#EAE0CA), weathered slate (#4F5961), cedar brown (#8C583A), hemp tan (#9B7650), warm chestnut hair (#7A4A2E)",
+      "materials": "matte woven linen fabric, simple hemp rope, soft matte leather, hand-painted voxel surfaces",
+      "signature_props": "none, completely empty bare hands, no weapon, no tool, no satchel",
+      "mood": "humble, curious, approachable starter villager",
+      "extra_notes": "unequipped level-1 starter state before crafting the first pickaxe; clean smooth back without cape or pack",
+      "manual_override": false,
+      "custom_prompt": ""
+    }
+  }
+}

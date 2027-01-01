@@ -1,18 +1,25 @@
 {
   "format": "eg-card",
-  "version": 1,
-  "template": "comparison",
-  "title": "Smelter Hub Visual Review",
-  "summary": "Visual review checklist for smelter hub block and UI.",
-  "sample": true,
-  "step_id": "2026-12-30_smelter-hub",
   "items": [
     {
-      "id": "smelter_silhouette",
-      "title": "Silhouette & Emissive Glow",
       "body": "Verify front furnace grate contrast and warm emissive core.",
+      "id": "smelter_silhouette",
+      "review_note": "Awaiting final in-engine screenshot comparison.",
       "status": "review",
-      "review_note": "Awaiting final in-engine screenshot comparison."
+      "title": "Silhouette & Emissive Glow"
+    },
+    {
+      "body": "Unequipped novice voxel redesign for Hero (player): plain warm-cream linen tunic with open collar and rolled sleeves, bare forearms and empty hands (removed weapon), smooth back (removed backpack/cape), thin hemp waist cord (no buckle/pouch), weathered slate rolled trousers, low cedar village shoes, bareheaded layered chestnut hair. 504 tris, 0.802 x 1.865 x 0.48 m, 6 canonical rig parts (Torso, Head, ArmL, ArmR, LegL, LegR). Inspection PASS (0 error / 0 warning / 0 info); project_validate OK; godot_get_runtime_errors empty. Artifacts: assets/models/entities/hero.blueprint.json, assets/models/entities/hero.glb, assets/models/entities/hero.sheet.png.",
+      "id": "hero_novice_unequipped_v1",
+      "review_note": "Staged as candidate after 4-view contact sheet audit and project_validate pass; awaiting creator acceptance.",
+      "status": "candidate",
+      "title": "Hero (player) — Novice Unequipped Voxel Model v1"
     }
-  ]
+  ],
+  "sample": true,
+  "step_id": "2026-12-30_smelter-hub",
+  "summary": "Visual review checklist for smelter hub block, UI, and novice Hero 3D model candidates.",
+  "template": "comparison",
+  "title": "Smelter Hub Visual Review",
+  "version": 1
 }

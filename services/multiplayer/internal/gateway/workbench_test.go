@@ -1603,4 +1603,116 @@ func TestWorkbenchArtAnd3DProjectSandboxIsolation(t *testing.T) {
 		!strings.Contains(string(indexHTML), `id="btn-ent3d-ai-anim"`) {
 		t.Fatalf("web/index.html must include jump/swim/tread action pills and btn-ent3d-ai-anim button")
 	}
+	for _, needle := range []string{
+		`id="ent3d-step2-chipset"`,
+		`value="sunlit-cedar-voxel"`,
+		`value="crisp-minecraft-voxel"`,
+		`value="cozy-storybook-lowpoly"`,
+		`value="dark-dungeon-voxel"`,
+		`id="btn-ent3d-step2-ai"`,
+		`id="btn-ent3d-generate"`,
+		`id="btn-ent3d-recompile"`,
+	} {
+		if !strings.Contains(string(indexHTML), needle) {
+			t.Fatalf("web/index.html missing 4-style 3D control %s", needle)
+		}
+	}
+
+	// Verify POST /model/generate creates an auto-snapshot before overwriting custom blueprint,
+	// rejects bad style_chipset, and supports recompile_existing without clobbering blueprint.
+	bpDir := filepath.Join(projDir, "assets", "models", "entities")
+	if err := os.MkdirAll(bpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origBP := `{"archetype":"custom_hero","authored_by":"ai","height":1.8,"parts":[{"name":"Torso","pivot":[0,1,0],"boxes":[{"center":[0,1,0],"size":[0.4,0.6,0.3],"color":"#EAE0CA"}]}]}`
+	bpPath := filepath.Join(bpDir, "hero.blueprint.json")
+	if err := os.WriteFile(bpPath, []byte(origBP), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	badChipReq, _ := http.NewRequest(
+		http.MethodPost,
+		ts.URL+"/api/v1/workbench/entities/player/model/generate",
+		strings.NewReader(`{"project_id":"sandbox_proj","style_chipset":"../bad"}`),
+	)
+	badChipReq.Header.Set("Origin", ts.URL)
+	badChipResp, err := http.DefaultClient.Do(badChipReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badChipResp.Body.Close()
+	if badChipResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid style_chipset = %d, want 400", badChipResp.StatusCode)
+	}
+
+	recompReq, _ := http.NewRequest(
+		http.MethodPost,
+		ts.URL+"/api/v1/workbench/entities/player/model/generate",
+		strings.NewReader(`{"project_id":"sandbox_proj","provider":"local_voxel_blender","recompile_existing":true,"activate":true}`),
+	)
+	recompReq.Header.Set("Origin", ts.URL)
+	recompResp, err := http.DefaultClient.Do(recompReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recompBody map[string]any
+	_ = json.NewDecoder(recompResp.Body).Decode(&recompBody)
+	_ = recompResp.Body.Close()
+	if recompResp.StatusCode != http.StatusOK || recompBody["recompiled_existing"] != true {
+		t.Fatalf("recompile_existing response = %d %+v, want 200 recompiled_existing=true", recompResp.StatusCode, recompBody)
+	}
+	gotBPBytes, err := os.ReadFile(bpPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gotBPBytes), `"custom_hero"`) {
+		t.Fatalf("recompile_existing overwrote custom blueprint: %s", string(gotBPBytes))
+	}
+
+	genReq, _ := http.NewRequest(
+		http.MethodPost,
+		ts.URL+"/api/v1/workbench/entities/player/model/generate",
+		strings.NewReader(`{"project_id":"sandbox_proj","provider":"local_voxel_blender","style_chipset":"cozy-storybook-lowpoly","activate":true}`),
+	)
+	genReq.Header.Set("Origin", ts.URL)
+	genResp, err := http.DefaultClient.Do(genReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var genBody map[string]any
+	_ = json.NewDecoder(genResp.Body).Decode(&genBody)
+	_ = genResp.Body.Close()
+	if genResp.StatusCode != http.StatusOK {
+		t.Fatalf("generate cozy-storybook-lowpoly = %d %+v, want 200", genResp.StatusCode, genBody)
+	}
+	if genBody["style_chipset"] != "cozy-storybook-lowpoly" {
+		t.Fatalf("style_chipset = %v, want cozy-storybook-lowpoly", genBody["style_chipset"])
+	}
+	snapID, _ := genBody["snapshot_id"].(string)
+	if snapID == "" {
+		t.Fatalf("expected auto snapshot_id before overwrite, got %+v", genBody)
+	}
+
+	// Restoring the auto-snapshot must bring back the original custom blueprint byte-for-byte
+	restoreReq, _ := http.NewRequest(
+		http.MethodPost,
+		ts.URL+"/api/v1/projects/sandbox_proj/snapshots/"+snapID+"/restore",
+		nil,
+	)
+	restoreReq.Header.Set("Origin", ts.URL)
+	restoreResp, err := http.DefaultClient.Do(restoreReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = restoreResp.Body.Close()
+	if restoreResp.StatusCode != http.StatusOK {
+		t.Fatalf("restore snapshot %s = %d, want 200", snapID, restoreResp.StatusCode)
+	}
+	restoredBP, err := os.ReadFile(bpPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(restoredBP) != string(gotBPBytes) || !strings.Contains(string(restoredBP), `"custom_hero"`) {
+		t.Fatalf("restored blueprint mismatch: got %q, want %q", string(restoredBP), string(gotBPBytes))
+	}
 }

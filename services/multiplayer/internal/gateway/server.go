@@ -86,6 +86,13 @@ func (s *Server) registerRoutes() {
 		}
 		return rec.Path, true
 	})
+	wbSvc.SetProjectSnapshotter(func(id, label string) (string, error) {
+		meta, err := projectsSvc.CreateSnapshot(id, label)
+		if err != nil {
+			return "", err
+		}
+		return meta.ID, nil
+	})
 	projAdapter := &projectProviderAdapter{svc: projectsSvc}
 	aiSvc.RegisterProjectRoutes(s.mux, projAdapter)
 	aiSvc.RegisterFileActivityRoutes(s.mux, projAdapter)

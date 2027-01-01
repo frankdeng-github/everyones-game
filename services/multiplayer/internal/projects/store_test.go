@@ -53,6 +53,68 @@ func TestMultiProjectCreateOpenUnregister(t *testing.T) {
 	if len(listResp.Projects) != 1 || listResp.Projects[0].ID != "sunlit_demo" {
 		t.Fatalf("expected auto-discovered sunlit_demo, got %+v", listResp.Projects)
 	}
+	if !listResp.Projects[0].InRepo {
+		t.Fatalf("expected sample_project inside repo to have in_repo=true, got %+v", listResp.Projects[0])
+	}
+
+	// 1b. Creating a project without explicit path defaults outside the git repo under EG_USER_PROJECTS_DIR.
+	extRoot := filepath.Join(t.TempDir(), "user_projects")
+	t.Setenv("EG_USER_PROJECTS_DIR", extRoot)
+	autoBody, _ := json.Marshal(map[string]string{
+		"name":     "External World",
+		"template": "sample_project",
+	})
+	req = httptest.NewRequest("POST", "/api/v1/projects", bytes.NewReader(autoBody))
+	req.RemoteAddr = "127.0.0.1:12345"
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/projects (auto path) = %d, want 201: %s", rr.Code, rr.Body.String())
+	}
+	var autoRec ProjectRecord
+	if err := json.Unmarshal(rr.Body.Bytes(), &autoRec); err != nil {
+		t.Fatal(err)
+	}
+	if autoRec.InRepo {
+		t.Fatalf("expected external user project to have in_repo=false, got %+v", autoRec)
+	}
+	wantExtPath := filepath.Join(extRoot, "external_world")
+	if filepath.Clean(autoRec.Path) != filepath.Clean(wantExtPath) {
+		t.Fatalf("auto project path = %q, want %q", autoRec.Path, wantExtPath)
+	}
+
+	// 1c. Non-ASCII name without explicit path falls back to proj-<hex> under EG_USER_PROJECTS_DIR.
+	cnBody, _ := json.Marshal(map[string]string{
+		"name":     "我的新世界",
+		"template": "blank",
+	})
+	req = httptest.NewRequest("POST", "/api/v1/projects", bytes.NewReader(cnBody))
+	req.RemoteAddr = "127.0.0.1:12345"
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/projects (cn name auto path) = %d, want 201: %s", rr.Code, rr.Body.String())
+	}
+	var cnRec ProjectRecord
+	if err := json.Unmarshal(rr.Body.Bytes(), &cnRec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(cnRec.ID, "proj-") || cnRec.InRepo || filepath.Dir(cnRec.Path) != filepath.Clean(extRoot) {
+		t.Fatalf("unexpected cn project record: %+v", cnRec)
+	}
+
+	// 1d. Path traversal in project id is rejected.
+	badIDBody, _ := json.Marshal(map[string]string{
+		"id":   "../escape",
+		"name": "Bad",
+	})
+	req = httptest.NewRequest("POST", "/api/v1/projects", bytes.NewReader(badIDBody))
+	req.RemoteAddr = "127.0.0.1:12345"
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/v1/projects (traversal id) = %d, want 400", rr.Code)
+	}
 
 	// 2. Create a blank project at an arbitrary local path.
 	projDir := filepath.Join(t.TempDir(), "my_proj")

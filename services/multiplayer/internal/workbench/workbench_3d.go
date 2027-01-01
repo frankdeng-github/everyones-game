@@ -44,6 +44,10 @@ func (s *Service) handleConceptAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) runEntity3DPipeline(w http.ResponseWriter, r *http.Request, timeout time.Duration, args ...string) {
+	s.runEntity3DPipelineWithExtra(w, r, timeout, nil, args...)
+}
+
+func (s *Service) runEntity3DPipelineWithExtra(w http.ResponseWriter, r *http.Request, timeout time.Duration, extra map[string]any, args ...string) {
 	scriptPath := filepath.Join(s.root, "tools", "assets", "entity_3d_pipeline.py")
 	if info, err := os.Stat(scriptPath); err != nil || info.IsDir() {
 		writeError(w, http.StatusServiceUnavailable, "pipeline_unavailable", "tools/assets/entity_3d_pipeline.py not found")
@@ -59,6 +63,11 @@ func (s *Service) runEntity3DPipeline(w http.ResponseWriter, r *http.Request, ti
 	out, err := cmd.CombinedOutput()
 	var parsed map[string]any
 	if json.Unmarshal(out, &parsed) == nil {
+		for k, v := range extra {
+			if _, exists := parsed[k]; !exists {
+				parsed[k] = v
+			}
+		}
 		if err != nil {
 			code, _ := parsed["code"].(string)
 			status := http.StatusBadGateway
@@ -75,7 +84,11 @@ func (s *Service) runEntity3DPipeline(w http.ResponseWriter, r *http.Request, ti
 		writeError(w, http.StatusBadGateway, "entity_3d_pipeline_failed", strings.TrimSpace(string(out)))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": strings.TrimSpace(string(out))})
+	payload := map[string]any{"ok": true, "output": strings.TrimSpace(string(out))}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func (s *Service) resolveEntityModelSlug(entityKey, projPath string) (string, bool) {
@@ -310,8 +323,10 @@ func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Reque
 		ProjectID             string `json:"project_id"`
 		Provider              string `json:"provider"`
 		Style                 string `json:"style"`
+		StyleChipset          string `json:"style_chipset"`
 		Prompt                string `json:"prompt"`
 		UsePaletteFromConcept bool   `json:"use_palette_from_concept"`
+		RecompileExisting     bool   `json:"recompile_existing"`
 		TargetTris            int    `json:"target_tris"`
 		Activate              bool   `json:"activate"`
 	}
@@ -323,6 +338,21 @@ func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	styleChipset := strings.TrimSpace(req.StyleChipset)
+	if styleChipset != "" && !validChipsetRe.MatchString(styleChipset) {
+		writeError(w, http.StatusBadRequest, "invalid_style_chipset", "style_chipset must match ^[a-z0-9-]+$")
+		return
+	}
+	var extraResp map[string]any
+	pid := strings.TrimSpace(req.ProjectID)
+	if !isRepo && !req.RecompileExisting && s.projectSnapshotter != nil && pid != "" && pid != "__repo__" {
+		if snapID, err := s.projectSnapshotter(pid, "pre-3d-"+key); err == nil && snapID != "" {
+			extraResp = map[string]any{"snapshot_id": snapID}
+		} else if err != nil && s.logger != nil {
+			s.logger.Warn("auto-snapshot before 3d model generate failed", "project_id", pid, "entity", key, "err", err)
+		}
+	}
+
 	provider := strings.TrimSpace(req.Provider)
 	if provider == "" || provider == "local_voxel_blender" {
 		args := []string{"generate-voxel", "--root", s.root}
@@ -333,8 +363,14 @@ func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Reque
 		if strings.TrimSpace(req.Style) != "" {
 			args = append(args, "--style", strings.TrimSpace(req.Style))
 		}
+		if styleChipset != "" {
+			args = append(args, "--style-chipset", styleChipset)
+		}
 		if strings.TrimSpace(req.Prompt) != "" {
 			args = append(args, "--prompt", strings.TrimSpace(req.Prompt))
+		}
+		if req.RecompileExisting {
+			args = append(args, "--recompile-existing")
 		}
 		if req.UsePaletteFromConcept {
 			args = append(args, "--use-palette-from-concept")
@@ -342,7 +378,7 @@ func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Reque
 		if req.Activate {
 			args = append(args, "--activate")
 		}
-		s.runEntity3DPipeline(w, r, 90*time.Second, args...)
+		s.runEntity3DPipelineWithExtra(w, r, 90*time.Second, extraResp, args...)
 		return
 	}
 
@@ -360,7 +396,7 @@ func (s *Service) handleEntityModelGenerate(w http.ResponseWriter, r *http.Reque
 	if req.Activate {
 		args = append(args, "--activate")
 	}
-	s.runEntity3DPipeline(w, r, 120*time.Second, args...)
+	s.runEntity3DPipelineWithExtra(w, r, 120*time.Second, extraResp, args...)
 }
 
 func (s *Service) handleEntityModelUpload(w http.ResponseWriter, r *http.Request) {

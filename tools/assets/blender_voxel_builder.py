@@ -132,15 +132,23 @@ def _resolve_box_faces(
 
 
 def _get_or_create_material(
-    cache: dict[tuple[str, float, str, float, str], bpy.types.Material],
+    cache: dict[tuple[str, float, float, str, float, str], bpy.types.Material],
     color_hex: str,
     roughness: float = 0.85,
+    metallic: float = 0.0,
     emission_hex: str = "",
     emission_strength: float = 0.0,
     texture_path: Path | None = None,
 ) -> bpy.types.Material:
     tex_key = str(texture_path.resolve()) if texture_path is not None else ""
-    key = (color_hex.lower(), round(roughness, 3), emission_hex.lower(), round(emission_strength, 3), tex_key)
+    key = (
+        color_hex.lower(),
+        round(roughness, 3),
+        round(metallic, 3),
+        emission_hex.lower(),
+        round(emission_strength, 3),
+        tex_key,
+    )
     if key in cache:
         return cache[key]
     mat = bpy.data.materials.new(name=f"VoxelMat_{len(cache)}")
@@ -157,9 +165,9 @@ def _get_or_create_material(
         else:
             bsdf.inputs["Base Color"].default_value = _hex_to_rgba(color_hex)
         if "Roughness" in bsdf.inputs:
-            bsdf.inputs["Roughness"].default_value = roughness
+            bsdf.inputs["Roughness"].default_value = max(0.0, min(1.0, roughness))
         if "Metallic" in bsdf.inputs:
-            bsdf.inputs["Metallic"].default_value = 0.0
+            bsdf.inputs["Metallic"].default_value = max(0.0, min(1.0, metallic))
         if emission_strength > 0.0 and emission_hex:
             if "Emission Color" in bsdf.inputs:
                 bsdf.inputs["Emission Color"].default_value = _hex_to_rgba(emission_hex)
@@ -236,26 +244,202 @@ def _export_glb(output_path: Path, preserve_rig: bool = False) -> None:
     bpy.ops.export_scene.gltf(**export_kwargs)
 
 
+_GLTF_TO_BL_BASIS = Matrix(((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)))
+_BL_TO_GLTF_BASIS = _GLTF_TO_BL_BASIS.transposed()
+
+
+def _blueprint_rot_matrix_bl(rot_deg: list[Any] | tuple[Any, ...] | None) -> Matrix:
+    if not rot_deg or len(rot_deg) < 3:
+        return Matrix.Identity(3)
+    rx, ry, rz = float(rot_deg[0]), float(rot_deg[1]), float(rot_deg[2])
+    if abs(rx) < 1e-6 and abs(ry) < 1e-6 and abs(rz) < 1e-6:
+        return Matrix.Identity(3)
+    r_gltf = Euler((math.radians(rx), math.radians(ry), math.radians(rz)), "XYZ").to_matrix()
+    return _GLTF_TO_BL_BASIS @ r_gltf @ _BL_TO_GLTF_BASIS
+
+
 def _add_box_to_mesh(
     bm: Any,
     uv_layer: Any,
     faces: list[dict[str, Any]],
     pivot: tuple[float, float, float],
     mat_indices: list[int],
+    center: tuple[float, float, float] | None = None,
+    rot_deg: list[Any] | tuple[Any, ...] | None = None,
 ) -> None:
     px, py, pz = pivot
+    has_rot = bool(rot_deg and len(rot_deg) >= 3 and any(abs(float(v)) > 1e-6 for v in rot_deg[:3]))
+    r_gltf = (
+        Euler((math.radians(float(rot_deg[0])), math.radians(float(rot_deg[1])), math.radians(float(rot_deg[2]))), "XYZ").to_matrix()
+        if has_rot
+        else None
+    )
+    cx, cy, cz = center if center is not None else (0.0, 0.0, 0.0)
     for face_spec, mat_idx in zip(faces, mat_indices):
         verts = []
         for vx, vy, vz in face_spec["corners"]:
+            if r_gltf is not None:
+                v_rot = r_gltf @ Vector((vx - cx, vy - cy, vz - cz))
+                vx, vy, vz = v_rot.x + cx, v_rot.y + cy, v_rot.z + cz
             lx, ly, lz = vx - px, vy - py, vz - pz
             # Blueprint Y-up -> Blender Z-up: (x, y, z) -> (x, -z, y)
             verts.append(bm.verts.new((lx, -lz, ly)))
         face = bm.faces.new(verts)
         face.material_index = mat_idx
+        face.smooth = False
         u0, v0, u1, v1 = face_spec["uv"]
         loop_uvs = [(u0, 1.0 - v1), (u1, 1.0 - v1), (u1, 1.0 - v0), (u0, 1.0 - v0)]
         for loop, uv_coord in zip(face.loops, loop_uvs):
             loop[uv_layer].uv = uv_coord
+
+
+def _add_primitive_to_mesh(
+    bm: Any,
+    uv_layer: Any,
+    box: dict[str, Any],
+    pivot: tuple[float, float, float],
+    mat_idx: int,
+    default_bevel: float = 0.0,
+    default_bevel_segments: int = 1,
+) -> None:
+    import bmesh
+
+    shape = str(box.get("shape") or "box").strip().lower()
+    c = box.get("center") or [0.0, 0.0, 0.0]
+    s = box.get("size") or [0.2, 0.2, 0.2]
+    cx, cy, cz = float(c[0]), float(c[1]), float(c[2])
+    sx, sy, sz = max(1e-4, float(s[0])), max(1e-4, float(s[1])), max(1e-4, float(s[2]))
+    px, py, pz = pivot
+    top_scale = box.get("top_scale")
+    bevel = float(box.get("bevel", default_bevel if shape == "box" else 0.0) or 0.0)
+    bevel_segments = max(1, min(4, int(box.get("bevel_segments", default_bevel_segments) or 1)))
+    segments = max(5, min(24, int(box.get("segments", 8) or 8)))
+    smooth = bool(box.get("smooth", False))
+    rot_mat = _blueprint_rot_matrix_bl(box.get("rotation_deg"))
+    # Center offset in Blender Z-up space: (x, -z, y)
+    offset_bl = Vector((cx - px, -(cz - pz), cy - py))
+
+    temp_bm = bmesh.new()
+    try:
+        if shape == "cylinder":
+            ts = float(top_scale) if top_scale is not None else 1.0
+            ts = max(0.0, min(2.5, ts))
+            bmesh.ops.create_cone(
+                temp_bm,
+                cap_ends=True,
+                cap_tris=False,
+                segments=segments,
+                radius1=0.5,
+                radius2=0.5 * ts,
+                depth=1.0,
+            )
+            for v in temp_bm.verts:
+                v.co = Vector((v.co.x * sx, v.co.y * sz, v.co.z * sy))
+        elif shape == "cone":
+            ts = float(top_scale) if top_scale is not None else 0.0
+            ts = max(0.0, min(2.5, ts))
+            bmesh.ops.create_cone(
+                temp_bm,
+                cap_ends=True,
+                cap_tris=False,
+                segments=segments,
+                radius1=0.5,
+                radius2=0.5 * ts,
+                depth=1.0,
+            )
+            for v in temp_bm.verts:
+                v.co = Vector((v.co.x * sx, v.co.y * sz, v.co.z * sy))
+        elif shape == "sphere":
+            rings = max(4, min(14, segments // 2 + 2))
+            bmesh.ops.create_uvsphere(
+                temp_bm,
+                u_segments=segments,
+                v_segments=rings,
+                radius=0.5,
+            )
+            for v in temp_bm.verts:
+                v.co = Vector((v.co.x * sx, v.co.y * sz, v.co.z * sy))
+        elif shape == "capsule":
+            rings = max(6, min(14, (segments // 2) * 2))
+            bmesh.ops.create_uvsphere(
+                temp_bm,
+                u_segments=segments,
+                v_segments=rings,
+                radius=0.5,
+            )
+            cap_r = min(sx, sz) * 0.5
+            half_body = max(0.0, sy * 0.5 - cap_r)
+            for v in temp_bm.verts:
+                vx = v.co.x * sx
+                vy = v.co.y * sz
+                if v.co.z > 1e-5:
+                    vz = half_body + v.co.z * 2.0 * min(cap_r, sy * 0.5)
+                elif v.co.z < -1e-5:
+                    vz = -half_body + v.co.z * 2.0 * min(cap_r, sy * 0.5)
+                else:
+                    vz = 0.0
+                v.co = Vector((vx, vy, vz))
+        elif shape == "wedge":
+            # Sloped prism: full height at back (Blueprint -Z => Blender +Y),
+            # sloping down to front (Blueprint +Z => Blender -Y).
+            hx, hy, hz = sx * 0.5, sz * 0.5, sy * 0.5
+            v0 = temp_bm.verts.new((-hx, -hy, -hz))  # front-left-bottom
+            v1 = temp_bm.verts.new((hx, -hy, -hz))   # front-right-bottom
+            v2 = temp_bm.verts.new((hx, hy, -hz))    # back-right-bottom
+            v3 = temp_bm.verts.new((-hx, hy, -hz))   # back-left-bottom
+            v4 = temp_bm.verts.new((-hx, hy, hz))    # back-left-top
+            v5 = temp_bm.verts.new((hx, hy, hz))     # back-right-top
+            temp_bm.faces.new((v0, v3, v2, v1))      # bottom
+            temp_bm.faces.new((v3, v4, v5, v2))      # back vertical
+            temp_bm.faces.new((v0, v1, v5, v4))      # front slope
+            temp_bm.faces.new((v0, v4, v3))          # left tri
+            temp_bm.faces.new((v1, v2, v5))          # right tri
+        else:
+            bmesh.ops.create_cube(temp_bm, size=1.0)
+            ts = float(top_scale) if top_scale is not None else 1.0
+            ts = max(0.05, min(2.5, ts))
+            for v in temp_bm.verts:
+                vx = v.co.x * sx
+                vy = v.co.y * sz
+                vz = v.co.z * sy
+                if ts != 1.0 and v.co.z > 0.0:
+                    vx *= ts
+                    vy *= ts
+                v.co = Vector((vx, vy, vz))
+
+        if bevel > 0.0 and shape in {"box", "wedge"}:
+            max_bevel = min(sx, sy, sz) * 0.42
+            b_off = min(bevel, max_bevel)
+            if b_off > 1e-4:
+                bmesh.ops.bevel(
+                    temp_bm,
+                    geom=list(temp_bm.edges),
+                    offset=b_off,
+                    offset_type="OFFSET",
+                    segments=bevel_segments,
+                    profile=0.5,
+                    affect="EDGES",
+                    clamp_overlap=True,
+                )
+
+        bmesh.ops.recalc_face_normals(temp_bm, faces=temp_bm.faces)
+        temp_bm.verts.ensure_lookup_table()
+        vert_map: dict[int, Any] = {}
+        for idx, tv in enumerate(temp_bm.verts):
+            co_bl = (rot_mat @ tv.co) + offset_bl
+            vert_map[idx] = bm.verts.new(co_bl)
+        for tf in temp_bm.faces:
+            try:
+                nf = bm.faces.new([vert_map[tv.index] for tv in tf.verts])
+            except ValueError:
+                continue
+            nf.material_index = mat_idx
+            nf.smooth = smooth
+            for loop in nf.loops:
+                co = loop.vert.co
+                loop[uv_layer].uv = ((co.x + 0.5) % 1.0, (co.z + 0.5) % 1.0)
+    finally:
+        temp_bm.free()
 
 
 def cmd_build(blueprint_path: Path, output_path: Path, texture_root: Path | None = None) -> None:
@@ -267,12 +451,14 @@ def cmd_build(blueprint_path: Path, output_path: Path, texture_root: Path | None
     textures_map: dict[str, str] = (
         {str(k): str(v) for k, v in raw_textures.items()} if isinstance(raw_textures, dict) else {}
     )
+    default_bevel = max(0.0, float(bp.get("default_bevel", 0.0) or 0.0))
+    default_bevel_segments = max(1, min(4, int(bp.get("default_bevel_segments", 1) or 1)))
     _clear_scene()
 
     root_obj = bpy.data.objects.new("Root", None)
     bpy.context.collection.objects.link(root_obj)
 
-    mat_cache: dict[tuple[str, float, str, float, str], bpy.types.Material] = {}
+    mat_cache: dict[tuple[str, float, float, str, float, str], bpy.types.Material] = {}
     parts = bp.get("parts") or []
     created_objs: dict[str, bpy.types.Object] = {"Root": root_obj}
 
@@ -299,19 +485,52 @@ def cmd_build(blueprint_path: Path, output_path: Path, texture_root: Path | None
         for box in part.get("boxes") or []:
             col = str(box.get("color") or "#CCCCCC")
             rough = float(box.get("roughness", 0.85))
+            metallic = float(box.get("metallic", 0.0))
             em_col = str(box.get("emission") or "")
             em_str = float(box.get("emission_strength", 0.0))
-            faces = _resolve_box_faces(box, textures_map, tex_root)
-            face_mat_indices: list[int] = []
-            for fspec in faces:
+            shape = str(box.get("shape") or "box").strip().lower()
+            has_texture = bool(box.get("texture") or box.get("textures"))
+            box_bevel = float(box.get("bevel", default_bevel if (shape == "box" and not has_texture) else 0.0) or 0.0)
+            has_taper = box.get("top_scale") is not None and abs(float(box.get("top_scale")) - 1.0) > 1e-4
+            use_rich_prim = (shape != "box") or (not has_texture and (box_bevel > 1e-4 or has_taper or bool(box.get("smooth"))))
+
+            if use_rich_prim:
                 mat = _get_or_create_material(
-                    mat_cache, col, rough, em_col, em_str, texture_path=fspec["texture_path"]
+                    mat_cache, col, rough, metallic, em_col, em_str, texture_path=None
                 )
                 if mat not in mat_to_idx:
                     mat_to_idx[mat] = len(part_mats)
                     part_mats.append(mat)
-                face_mat_indices.append(mat_to_idx[mat])
-            _add_box_to_mesh(bm, uv_layer, faces, (px, py, pz), face_mat_indices)
+                _add_primitive_to_mesh(
+                    bm,
+                    uv_layer,
+                    box,
+                    (px, py, pz),
+                    mat_to_idx[mat],
+                    default_bevel=default_bevel if not has_texture else 0.0,
+                    default_bevel_segments=default_bevel_segments,
+                )
+            else:
+                faces = _resolve_box_faces(box, textures_map, tex_root)
+                face_mat_indices: list[int] = []
+                for fspec in faces:
+                    mat = _get_or_create_material(
+                        mat_cache, col, rough, metallic, em_col, em_str, texture_path=fspec["texture_path"]
+                    )
+                    if mat not in mat_to_idx:
+                        mat_to_idx[mat] = len(part_mats)
+                        part_mats.append(mat)
+                    face_mat_indices.append(mat_to_idx[mat])
+                c = box.get("center") or [0.0, 0.0, 0.0]
+                _add_box_to_mesh(
+                    bm,
+                    uv_layer,
+                    faces,
+                    (px, py, pz),
+                    face_mat_indices,
+                    center=(float(c[0]), float(c[1]), float(c[2])),
+                    rot_deg=box.get("rotation_deg"),
+                )
 
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         bm.to_mesh(mesh)
@@ -319,8 +538,6 @@ def cmd_build(blueprint_path: Path, output_path: Path, texture_root: Path | None
 
         for m in part_mats:
             mesh.materials.append(m)
-        for poly in mesh.polygons:
-            poly.use_smooth = False
 
     _export_glb(output_path)
     tris, verts, dims, part_names = _scene_mesh_stats()

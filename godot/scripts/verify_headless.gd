@@ -897,6 +897,14 @@ func _init() -> void:
 		quit(1)
 		return
 	# First-person hand bare + held items + swing animation verification
+	var arm_pal: Dictionary = fp_hand.call("refresh_arm_palette", "hero")
+	if not arm_pal.has("sleeve") or not arm_pal.has("cuff") or not arm_pal.has("skin"):
+		printerr("[HEADLESS_VERIFY] FAIL: FirstPersonHandView.refresh_arm_palette missing keys: %s" % str(arm_pal))
+		root_node2.queue_free()
+		await process_frame
+		_cleanup_dir(save_dir)
+		quit(1)
+		return
 	fp_hand.call("set_held_item", "", false)
 	if bool(fp_hand.call("has_held_item_visual")) or fp_hand.find_child("RightArm", true, false) == null:
 		printerr("[HEADLESS_VERIFY] FAIL: FirstPersonHandView bare hand check failed")
