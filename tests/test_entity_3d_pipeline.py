@@ -815,3 +815,32 @@ def test_all_four_style_chipsets_build_pass_audit_and_respect_specs(tmp_path: Pa
     bp_after = json.loads(bp_path.read_text(encoding="utf-8"))
     assert bp_after["archetype"] == "custom_sentinel"
     assert bp_after["authored_by"] == "ai"
+
+
+def test_generate_voxel_emits_structured_stderr_progress_and_pure_json_stdout(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _copy_repo_skeleton(tmp_path / "repo_prog")
+    rc = entity_3d_pipeline.main([
+        "generate-voxel",
+        "--root",
+        str(repo),
+        "--entity-key",
+        "player",
+        "--style-chipset",
+        "crisp-minecraft-voxel",
+        "--no-blender",
+        "--activate",
+    ])
+    assert rc == 0
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    assert out["ok"] is True
+    assert out["style_chipset"] == "crisp-minecraft-voxel"
+    stages: list[str] = []
+    for line in captured.err.splitlines():
+        if line.startswith("EG3D_PROGRESS:"):
+            ev = json.loads(line[len("EG3D_PROGRESS:"):])
+            stages.append(str(ev["stage"]))
+            assert 0 <= int(ev["percent"]) <= 100
+    assert {"blueprint", "build", "inspect", "bake_anim", "done"}.issubset(set(stages))

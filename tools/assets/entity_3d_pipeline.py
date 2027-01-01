@@ -33,6 +33,19 @@ from tools.assets.phase_c_contracts import DEFAULT_PRESERVE_RIG, PRESERVE_RIG_MO
 _SLUG_RE = re.compile(r"^[a-z0-9_]+$")
 
 
+def _emit_progress(stage: str, percent: int, message: str) -> None:
+    payload = {
+        "stage": stage,
+        "percent": max(0, min(100, int(percent))),
+        "message": message,
+    }
+    try:
+        sys.stderr.write("EG3D_PROGRESS:" + json.dumps(payload, ensure_ascii=False) + "\n")
+        sys.stderr.flush()
+    except OSError:
+        pass
+
+
 def _short_key(raw: Any) -> str:
     s = str(raw or "").strip()
     if ":" in s:
@@ -1533,6 +1546,11 @@ def generate_voxel_for_entity(
     eff_base = _effective_base_root(root, base_root)
     resolved_chipset = style_3d_blueprints.resolve_style_chipset(root, explicit=style_chipset, base_root=eff_base)
 
+    _emit_progress(
+        "blueprint",
+        20,
+        "正在读取现有自定义 3D 蓝图..." if recompile_existing else f"正在按风格「{resolved_chipset}」解析设定并生成 3D 蓝图...",
+    )
     if blueprint_data is not None:
         blueprint = dict(blueprint_data)
         blueprint.setdefault("authored_by", "ai")
@@ -1580,15 +1598,22 @@ def generate_voxel_for_entity(
     atomic_write_bytes(bp_abs, (json.dumps(blueprint, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
     if use_blender and shutil.which("blender"):
+        _emit_progress("build", 45, "正在调用 Blender 5.3 构建 3D 网格与材质并导出 .glb...")
         stats = _run_blender(["build", str(bp_abs), str(model_abs), str(root)])
         source = "local_voxel_blender"
     else:
+        _emit_progress("build", 45, "正在使用内置构建器生成 3D 网格并导出 .glb...")
         stats = build_glb_pure_python(blueprint, model_abs, texture_root=root)
         source = "local_voxel_python"
 
     inspection_res: dict[str, Any] | None = None
     manifest_extra: dict[str, Any] = {}
     if inspect:
+        _emit_progress(
+            "inspect",
+            72,
+            f"网格已导出（{int(stats.get('triangles', 0))} 三角面），正在体检几何并渲染 4 视图...",
+        )
         exp_w = float(ent["width"]) if ent.get("width") else None
         exp_h = float(ent["height"]) if ent.get("height") else None
         inspection_res = model_inspector.inspect_model(
@@ -1603,6 +1628,7 @@ def generate_voxel_for_entity(
         )
         manifest_extra["preview_path"] = f"assets/models/entities/{slug}.sheet.png"
 
+    _emit_progress("bake_anim", 88, "正在更新资源清单并烘焙骨骼动作...")
     if blueprint.get("style_chipset"):
         manifest_extra["style_chipset"] = str(blueprint["style_chipset"])
     upsert_manifest_model(
@@ -1626,6 +1652,7 @@ def generate_voxel_for_entity(
     except Exception:
         pass
 
+    _emit_progress("done", 98, "正在保存实体配置并完成入库...")
     if activate or prompt is not None:
         if activate:
             ent["visual_type"] = "voxel_model"
@@ -2058,11 +2085,13 @@ def generate_with_external_provider(
             root, entity_key, kind="entity_concept", view_mode="single_3d", repo_root=eff_base or ROOT
         )["prompt"]
 
+    _emit_progress("build", 28, f"正在请求外部 3D 引擎（{provider}）生成模型网格...")
     raw_glb = generate_glb_with_provider(eff_base or root, provider, used_prompt, concept_path, target_tris)
     with tempfile.NamedTemporaryFile(prefix=f"{slug}_", suffix=".glb", delete=False) as tf:
         tf.write(raw_glb)
         tmp_path = Path(tf.name)
     try:
+        _emit_progress("inspect", 68, "外部 3D 模型已返回，正在用 Blender 标准化身高、朝向与减面...")
         return normalize_model_for_entity(
             root,
             entity_key=entity_key,
