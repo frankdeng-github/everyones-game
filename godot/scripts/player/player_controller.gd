@@ -366,6 +366,8 @@ func _apply_player_visual(visual_type: String, model_key: String) -> void:
 		return
 	var wants_3d := visual_type == "voxel_model" or visual_type == "model_3d"
 	if wants_3d and not model_key.is_empty():
+		if _fp_hand != null and _fp_hand.has_method("refresh_arm_palette"):
+			_fp_hand.call("refresh_arm_palette", model_key)
 		if model_key != _current_player_model or visual_type != _current_player_visual_type or _hero_model_root == null:
 			_current_player_model = model_key
 			_current_player_visual_type = visual_type

@@ -1,0 +1,9 @@
+{
+  "id": "stone_place",
+  "title": "岩石 · 放置",
+  "category": "sfx",
+  "layer": "hybrid",
+  "duration": 0.26,
+  "loop": false,
+  "prompt": "heavy solid stone block clack placement, crisp masonry impact"
+}
