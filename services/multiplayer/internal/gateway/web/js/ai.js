@@ -744,6 +744,7 @@ async function handleSSEEvent(ev, aiCard, ctx) {
     if (!ctx.accText && !ctx.hadError) {
       renderSafeMarkdown(aiCard.textBody, "已完成。");
     }
+    await hooks.refresh3DStatus?.({ rerender: false });
     await hooks.loadCatalog();
     await hooks.loadWorkspaceCards();
     await hooks.loadFileActivity(state.activeProjectId, state.sessionId);

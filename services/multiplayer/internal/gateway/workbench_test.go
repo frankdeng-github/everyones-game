@@ -1616,10 +1616,34 @@ func TestWorkbenchArtAnd3DProjectSandboxIsolation(t *testing.T) {
 		`id="ent3d-gen-progressbar"`,
 		`id="ent3d-gen-bar-fill"`,
 		`id="btn-ent3d-gen-undo"`,
+		`id="ent3d-blueprint-guard"`,
 	} {
 		if !strings.Contains(string(indexHTML), needle) {
 			t.Fatalf("web/index.html missing 4-style 3D control %s", needle)
 		}
+	}
+
+	entity3dJS, err := fs.ReadFile(workbenchFS, "web/js/entity3d.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entity3dStr := string(entity3dJS)
+	for _, needle := range []string{
+		`applyStyleChipsetToProject`,
+		`chipsetDirty`,
+		`updateStep2BlueprintBanner`,
+		`ent3d-blueprint-guard`,
+	} {
+		if !strings.Contains(entity3dStr, needle) {
+			t.Fatalf("web/js/entity3d.js missing style sync / blueprint guard symbol %s", needle)
+		}
+	}
+	aiJSBytes, err := fs.ReadFile(workbenchFS, "web/js/ai.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(aiJSBytes), `hooks.refresh3DStatus`) {
+		t.Fatalf("web/js/ai.js must refresh 3D status when AI turn completes")
 	}
 
 	// Verify POST /model/generate creates an auto-snapshot before overwriting custom blueprint,

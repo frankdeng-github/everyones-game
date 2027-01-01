@@ -3,6 +3,7 @@ import { VoxelViewer3D } from "./viewer3d.js";
 
 let viewer = null;
 let status3d = { blender_available: false, providers: [], entities: {} };
+let status3dProjectId = "";
 const ANIM_SPEEDS = [1.0, 0.5, 1.5];
 let animState = {
   clips: [],
@@ -28,8 +29,59 @@ let promptState = {
   manualOverride: false,
   customPrompt: "",
   chipsetId: "sunlit-cedar-voxel",
+  chipsetDirty: false,
+  chipsetSyncSeq: 0,
+  specLoadSeq: 0,
+  lastProjectId: "",
   compileTimer: null,
 };
+
+function syncStyleChipsetSelectors(chipsetId) {
+  const cid = String(chipsetId || "sunlit-cedar-voxel");
+  promptState.chipsetId = cid;
+  const chipSel = el("ent3d-style-chipset");
+  if (chipSel && Array.from(chipSel.options).some((o) => o.value === cid)) {
+    chipSel.value = cid;
+  }
+  const step2ChipSel = el("ent3d-step2-chipset");
+  if (step2ChipSel && Array.from(step2ChipSel.options).some((o) => o.value === cid)) {
+    step2ChipSel.value = cid;
+  }
+  const artBadge = el("art-style-summary");
+  if (artBadge) {
+    artBadge.textContent = `风格圣经: ${getStyleChipsetLabel(cid)}`;
+  }
+}
+
+async function applyStyleChipsetToProject(chipsetId) {
+  const cid = String(chipsetId || "sunlit-cedar-voxel");
+  const pid = currentProjectId();
+  promptState.lastProjectId = pid;
+  promptState.chipsetDirty = true;
+  const seq = ++promptState.chipsetSyncSeq;
+  syncStyleChipsetSelectors(cid);
+  try {
+    const res = await fetch("/api/v1/workbench/art/style-chipsets/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: pid, chipset_id: cid }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      if (seq === promptState.chipsetSyncSeq && pid === currentProjectId()) {
+        promptState.chipsetDirty = false;
+        showToast(`已同步项目风格圣经：${getStyleChipsetLabel(cid)}`);
+        await compilePromptPreview();
+      }
+      return true;
+    }
+    showToast(`套用风格失败：${data.error?.message || data.error || res.status}（当前仅临时选中，未写入 style.md）`);
+    return false;
+  } catch (err) {
+    showToast(`套用风格异常：${err?.message || "网络错误"}（当前仅临时选中，未写入 style.md）`);
+    return false;
+  }
+}
 
 function currentProjectId() {
   return getActiveProjectId();
@@ -113,7 +165,7 @@ async function loadStyleChipsets() {
     const sel = el("ent3d-style-chipset");
     const step2Sel = el("ent3d-step2-chipset");
     if (!sel || !Array.isArray(data.chipsets)) return;
-    const prev = sel.value;
+    const prev = promptState.chipsetId || step2Sel?.value || sel.value;
     sel.textContent = "";
     if (step2Sel) step2Sel.textContent = "";
     data.chipsets.forEach((c) => {
@@ -131,6 +183,7 @@ async function loadStyleChipsets() {
       sel.value = prev;
       if (step2Sel) step2Sel.value = prev;
     }
+    updateStep2BlueprintBanner();
   } catch (err) {
     console.debug("loadStyleChipsets failed", err);
   }
@@ -140,25 +193,23 @@ async function loadEntityPromptSpec(ent) {
   if (!ent) return;
   const pid = currentProjectId();
   if (!pid) return;
+  if (pid !== promptState.lastProjectId) {
+    promptState.lastProjectId = pid;
+    promptState.chipsetDirty = false;
+  }
+  const reqSeq = ++promptState.specLoadSeq;
   try {
     const url = `/api/v1/workbench/art/prompt/specs?project_id=${encodeURIComponent(pid)}&asset_id=${encodeURIComponent(ent.key)}&kind=entity_concept`;
     const res = await fetch(url);
     if (!res.ok) return;
     const data = await res.json();
-    if (!data || !data.ok) return;
+    if (!data || !data.ok || reqSeq !== promptState.specLoadSeq) return;
     const spec = data.spec || {};
     promptState.viewMode = data.view_mode || spec.view_mode || "single_3d";
     promptState.manualOverride = !!data.manual_override;
     promptState.customPrompt = spec.custom_prompt || "";
-    promptState.chipsetId = data.style_bible?.chipset_id || "sunlit-cedar-voxel";
-
-    const chipSel = el("ent3d-style-chipset");
-    if (chipSel && Array.from(chipSel.options).some((o) => o.value === promptState.chipsetId)) {
-      chipSel.value = promptState.chipsetId;
-    }
-    const step2ChipSel = el("ent3d-step2-chipset");
-    if (step2ChipSel && Array.from(step2ChipSel.options).some((o) => o.value === promptState.chipsetId)) {
-      step2ChipSel.value = promptState.chipsetId;
+    if (!promptState.chipsetDirty) {
+      syncStyleChipsetSelectors(data.style_bible?.chipset_id || "sunlit-cedar-voxel");
     }
     if (el("ent3d-spec-archetype")) el("ent3d-spec-archetype").value = spec.archetype || "";
     if (el("ent3d-spec-silhouette")) el("ent3d-spec-silhouette").value = spec.silhouette || "";
@@ -196,7 +247,9 @@ async function compilePromptPreview() {
     if (!res.ok) return;
     const data = await res.json();
     if (!data || !data.ok) return;
-    promptState.chipsetId = data.style_bible?.chipset_id || promptState.chipsetId;
+    if (!promptState.chipsetDirty) {
+      promptState.chipsetId = data.style_bible?.chipset_id || promptState.chipsetId;
+    }
     const promptEl = el("ent3d-concept-prompt");
     if (promptEl && !promptState.manualOverride) {
       promptEl.value = data.prompt || "";
@@ -253,13 +306,60 @@ function updateProviderUI() {
   updateStep2ViewWarning();
 }
 
-export async function refresh3DStatus() {
+function updateStep2BlueprintBanner() {
+  const ent = getSelectedEntity();
+  const guard = el("ent3d-blueprint-guard");
+  const genBtn = el("btn-ent3d-generate");
+  const pid = el("ent3d-provider")?.value || "local_voxel_blender";
+  const entInfo = ent ? ((status3d.entities || {})[ent.key] || {}) : {};
+  const hasProjectBp = !!(entInfo.has_blueprint && entInfo.blueprint_scope === "project");
+  const authoredBy = String(entInfo.blueprint_authored_by || "").toLowerCase();
+  const isAICustom = hasProjectBp && (authoredBy === "agent" || authoredBy === "ai");
+  const boxCount = Number(entInfo.blueprint_box_count || 0);
+  const bpStyle = entInfo.blueprint_style_chipset ? ` · ${getStyleChipsetLabel(entInfo.blueprint_style_chipset)}` : "";
+
+  if (guard) {
+    if (pid === "local_voxel_blender" && hasProjectBp) {
+      if (isAICustom) {
+        guard.className = "provider-hint-box warn";
+        guard.textContent = `当前角色已是 AI 精修蓝图（${boxCount} 块${bpStyle}）。保留造型请点「仅重编当前蓝图」，改风格或调细节请点「让左侧 AI 按当前风格精修 3D」；「用内置模板重置」会用通用占位模板整份覆盖。`;
+      } else {
+        guard.className = "provider-hint-box ok";
+        guard.textContent = `当前项目已有 3D 蓝图（${boxCount} 块${bpStyle}）。保留现有蓝图重新导出请点「仅重编当前蓝图」。`;
+      }
+      guard.hidden = false;
+    } else {
+      guard.textContent = "";
+      guard.hidden = true;
+    }
+  }
+
+  if (genBtn && !genBtn.disabled) {
+    if (pid !== "local_voxel_blender") {
+      genBtn.className = "btn btn-amber";
+      genBtn.textContent = "用当前引擎生成 3D";
+      genBtn.title = "使用选定的外部 3D 生成服务生成模型";
+    } else if (isAICustom) {
+      genBtn.className = "btn btn-ghost btn-sm";
+      genBtn.textContent = "用内置模板重置（覆盖蓝图）";
+      genBtn.title = "不经过 AI，使用固定程序化模板整份覆盖当前 AI 精修蓝图（覆盖前会自动保存快照）";
+    } else {
+      genBtn.className = "btn btn-amber";
+      genBtn.textContent = "用内置模板一键生成";
+      genBtn.title = "使用内置风格模板快速生成占位 3D 角色";
+    }
+  }
+}
+
+export async function refresh3DStatus({ rerender = true } = {}) {
   try {
+    const pid = currentProjectId();
     const res = await fetch(withProjectQuery("/api/v1/workbench/entities/3d/status"));
     if (!res.ok) return;
     const data = await res.json();
     if (data && data.ok) {
       status3d = data;
+      status3dProjectId = pid;
       const sel = el("ent3d-provider");
       if (sel) {
         const prev = sel.value || "local_voxel_blender";
@@ -273,7 +373,10 @@ export async function refresh3DStatus() {
         if (Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
       }
       updateProviderUI();
-      renderSelectedEntity3D();
+      updateStep2BlueprintBanner();
+      if (rerender) {
+        renderSelectedEntity3D();
+      }
     }
   } catch (err) {
     console.debug("refresh3DStatus failed", err);
@@ -386,6 +489,11 @@ export async function renderSelectedEntity3D() {
   }
   loadEntityPromptSpec(ent);
   loadEntityAnimations(ent);
+  const pid = currentProjectId();
+  if (pid && pid !== status3dProjectId) {
+    refresh3DStatus({ rerender: false });
+  }
+  updateStep2BlueprintBanner();
 
   const normH = el("ent3d-norm-height");
   if (normH) normH.value = String(ent.height ?? 1.6);
@@ -555,23 +663,7 @@ export function initEntity3D() {
 
   el("btn-ent3d-apply-style")?.addEventListener("click", async () => {
     const chipset_id = el("ent3d-style-chipset")?.value || "sunlit-cedar-voxel";
-    const res = await fetch("/api/v1/workbench/art/style-chipsets/apply", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project_id: currentProjectId(), chipset_id }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      promptState.chipsetId = chipset_id;
-      const step2ChipSel = el("ent3d-step2-chipset");
-      if (step2ChipSel && Array.from(step2ChipSel.options).some((o) => o.value === chipset_id)) {
-        step2ChipSel.value = chipset_id;
-      }
-      showToast(`已套用风格圣经：${getStyleChipsetLabel(chipset_id)}`);
-      await compilePromptPreview();
-    } else {
-      showToast(`套用风格失败：${data.error?.message || data.error || res.status}`);
-    }
+    await applyStyleChipsetToProject(chipset_id);
   });
 
   el("btn-ent3d-save-spec")?.addEventListener("click", async () => {
@@ -696,17 +788,16 @@ export function initEntity3D() {
   el("btn-ent3d-ai-design")?.addEventListener("click", injectAIDesignPrompt);
   el("btn-ent3d-step2-ai")?.addEventListener("click", injectAIDesignPrompt);
 
-  el("ent3d-step2-chipset")?.addEventListener("change", (e) => {
+  el("ent3d-step2-chipset")?.addEventListener("change", async (e) => {
     const cid = e.currentTarget.value || "sunlit-cedar-voxel";
-    promptState.chipsetId = cid;
-    const step1Sel = el("ent3d-style-chipset");
-    if (step1Sel && Array.from(step1Sel.options).some((o) => o.value === cid)) {
-      step1Sel.value = cid;
-    }
+    await applyStyleChipsetToProject(cid);
   });
 
   // Step 2: 3D Generation & GLB Upload
-  el("ent3d-provider")?.addEventListener("change", updateProviderUI);
+  el("ent3d-provider")?.addEventListener("change", () => {
+    updateProviderUI();
+    updateStep2BlueprintBanner();
+  });
 
   const GEN_STAGE_ORDER = ["blueprint", "build", "inspect", "bake_anim"];
   let genInFlight = false;
@@ -718,9 +809,18 @@ export function initEntity3D() {
     const recompBtn = el("btn-ent3d-recompile");
     const aiBtn = el("btn-ent3d-step2-ai");
     if (genBtn) {
-      if (!genBtn.dataset.origText) genBtn.dataset.origText = genBtn.textContent;
-      genBtn.disabled = busy;
-      genBtn.textContent = busy ? (label || "生成中...") : genBtn.dataset.origText;
+      if (busy) {
+        genBtn.dataset.busyOrigText = genBtn.textContent;
+        genBtn.disabled = true;
+        genBtn.textContent = label || "生成中...";
+      } else {
+        genBtn.disabled = false;
+        if (genBtn.dataset.busyOrigText) {
+          genBtn.textContent = genBtn.dataset.busyOrigText;
+          delete genBtn.dataset.busyOrigText;
+        }
+        updateStep2BlueprintBanner();
+      }
     }
     if (recompBtn) recompBtn.disabled = busy;
     if (aiBtn) aiBtn.disabled = busy;
@@ -943,6 +1043,9 @@ export function initEntity3D() {
   el("btn-ent3d-generate")?.addEventListener("click", async () => {
     const ent = getSelectedEntity();
     if (!ent) return;
+    if (!status3d.entities || !status3d.entities[ent.key] || status3dProjectId !== currentProjectId()) {
+      await refresh3DStatus({ rerender: false });
+    }
     const provider = el("ent3d-provider")?.value || "local_voxel_blender";
     const style = el("ent3d-style")?.value || "auto";
     const styleChipset = activeStyleChipset();
@@ -952,9 +1055,12 @@ export function initEntity3D() {
     const entInfo = (status3d.entities || {})[ent.key] || {};
     if (provider === "local_voxel_blender" && entInfo.has_blueprint && entInfo.blueprint_scope === "project") {
       const boxCount = Number(entInfo.blueprint_box_count || 0);
-      const ok = window.confirm(
-        `当前角色「${ent.name}」已有项目自定义 3D 蓝图（${boxCount} 个部件块）。\n\n按「${styleLabel}」重新生成会替换当前蓝图（覆盖前系统会自动保存快照以便随时回滚）。\n如果只想保留当前蓝图并重新编译，请点「仅重编当前蓝图」；如果想微调现有造型，请点「让左侧 AI 精修」。\n\n确认按「${styleLabel}」重新生成吗？`
-      );
+      const authoredBy = String(entInfo.blueprint_authored_by || "").toLowerCase();
+      const isAICustom = authoredBy === "agent" || authoredBy === "ai";
+      const confirmMsg = isAICustom
+        ? `当前角色「${ent.name}」是 AI 精修的自定义 3D 蓝图（${boxCount} 个部件块）。\n\n「用内置模板重置」不会调用 AI，而是直接用写死的通用占位模板整份覆盖当前精细造型（覆盖前系统会自动保存快照以便随时回滚）。\n- 保留当前造型重新编译：请点「仅重编当前蓝图」\n- 按「${styleLabel}」改版或微调：请点「让左侧 AI 按当前风格精修 3D」\n\n确认仍要用「${styleLabel}」通用模板覆盖吗？`
+        : `当前角色「${ent.name}」已有项目 3D 蓝图（${boxCount} 个部件块）。\n\n用「${styleLabel}」内置模板重置会替换当前蓝图（覆盖前系统会自动保存快照以便随时回滚）。\n如果只想保留当前蓝图并重新编译，请点「仅重编当前蓝图」；如果想精修造型，请点「让左侧 AI 按当前风格精修 3D」。\n\n确认按「${styleLabel}」内置模板重置吗？`;
+      const ok = window.confirm(confirmMsg);
       if (!ok) return;
     }
     await runModelGenerateWithProgress(
