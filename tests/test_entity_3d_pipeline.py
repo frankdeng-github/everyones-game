@@ -817,6 +817,42 @@ def test_all_four_style_chipsets_build_pass_audit_and_respect_specs(tmp_path: Pa
     assert bp_after["authored_by"] == "ai"
 
 
+def test_cozy_lowpoly_template_respects_unequipped_guardrail():
+    """Unequipped novice art_spec must suppress beanie, scarf, and metal buckle in cozy-storybook-lowpoly."""
+    import style_3d_blueprints
+
+    unequipped_spec = {
+        "archetype": "unequipped novice settler (Hero)",
+        "silhouette": "bareheaded with layered chestnut hair",
+        "outfit_gear": "plain unbleached warm-cream linen short-sleeve tunic, thin hemp waist cord without buckle, no backpack",
+        "palette": "warm cream linen (#EAE0CA), weathered slate (#4F5961), cedar brown (#8C583A), hemp tan (#9B7650)",
+        "signature_props": "none, completely empty bare hands",
+    }
+    bp_novice = style_3d_blueprints.build_styled_humanoid_blueprint(
+        1.8,
+        "cozy-storybook-lowpoly",
+        art_spec=unequipped_spec,
+    )
+    assert bp_novice["archetype"] == "humanoid_novice"
+    assert bp_novice["style_chipset"] == "cozy-storybook-lowpoly"
+    all_novice_boxes = [b for p in bp_novice["parts"] for b in p.get("boxes", [])]
+    # No metallic belt buckle when unequipped
+    assert all(float(b.get("metallic", 0.0)) == 0.0 for b in all_novice_boxes)
+    # No beanie cone in Head and no draped scarf cylinder/tail in Torso
+    head_shapes = {str(b.get("shape", "box")) for p in bp_novice["parts"] if p["name"] == "Head" for b in p["boxes"]}
+    assert "cone" not in head_shapes
+    torso_boxes = [b for p in bp_novice["parts"] if p["name"] == "Torso" for b in p["boxes"]]
+    assert not any(str(b.get("shape", "")) == "cylinder" for b in torso_boxes)
+    assert not any(b.get("rotation_deg") for b in torso_boxes)
+
+    # Equipped default cozy hero must still keep cozy beanie, scarf, and copper buckle
+    bp_equipped = style_3d_blueprints.build_styled_humanoid_blueprint(1.8, "cozy-storybook-lowpoly")
+    assert bp_equipped["archetype"] == "humanoid_hero"
+    equipped_torso = [b for p in bp_equipped["parts"] if p["name"] == "Torso" for b in p["boxes"]]
+    assert any(float(b.get("metallic", 0.0)) > 0.0 for b in equipped_torso)
+    assert any(str(b.get("shape", "")) == "cylinder" for b in equipped_torso)
+
+
 def test_generate_voxel_emits_structured_stderr_progress_and_pure_json_stdout(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

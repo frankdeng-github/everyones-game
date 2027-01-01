@@ -508,13 +508,21 @@ def _build_cozy_lowpoly_humanoid(
         {"center": [0.0, 1.00 * u, 0.0], "size": [0.49 * u, 0.56 * u, 0.32 * u], "color": pal["torso"], "roughness": r_mat, "shape": "box", "top_scale": 0.80, "bevel": 0.03 * u, "bevel_segments": 1},
         # Flared warm wool hem skirt
         {"center": [0.0, 0.72 * u, 0.0], "size": [0.52 * u, 0.14 * u, 0.35 * u], "color": pal["torso_trim"], "roughness": 0.88, "shape": "box", "top_scale": 0.92, "bevel": 0.02 * u, "bevel_segments": 1},
-        # Plush cozy collar / knit scarf + draped scarf tail
-        {"center": [0.0, 1.27 * u, 0.0], "size": [0.40 * u, 0.12 * u, 0.32 * u], "color": scarf, "roughness": 0.90, "shape": "cylinder", "segments": 10, "top_scale": 0.92},
-        {"center": [0.11 * u, 1.14 * u, 0.16 * u], "size": [0.11 * u, 0.22 * u, 0.06 * u], "color": scarf, "roughness": 0.90, "shape": "box", "bevel": 0.015 * u, "rotation_deg": [8, 0, -10]},
-        # Warm leather belt + copper buckle
-        {"center": [0.0, 0.84 * u, 0.0], "size": [0.49 * u, 0.07 * u, 0.33 * u], "color": pal["belt"], "roughness": 0.85, "shape": "box", "bevel": 0.014 * u},
-        {"center": [0.0, 0.84 * u, 0.17 * u], "size": [0.09 * u, 0.08 * u, 0.04 * u], "color": pal["metal"], "roughness": 0.45, "metallic": 0.30, "shape": "box", "bevel": 0.01 * u},
     ]
+    if flags.get("unequipped"):
+        # Simple open linen collar & plain matte hemp waist cord (no scarf, no metal buckle)
+        torso_boxes.extend([
+            {"center": [0.0, 1.26 * u, 0.125 * u], "size": [0.15 * u, 0.08 * u, 0.04 * u], "color": pal["skin"], "roughness": r_mat, "shape": "box", "bevel": 0.01 * u},
+            {"center": [0.0, 0.84 * u, 0.0], "size": [0.485 * u, 0.055 * u, 0.325 * u], "color": pal["belt"], "roughness": 0.92, "shape": "box", "bevel": 0.012 * u},
+        ])
+    else:
+        # Plush cozy collar / knit scarf + draped scarf tail + leather belt with copper buckle
+        torso_boxes.extend([
+            {"center": [0.0, 1.27 * u, 0.0], "size": [0.40 * u, 0.12 * u, 0.32 * u], "color": scarf, "roughness": 0.90, "shape": "cylinder", "segments": 10, "top_scale": 0.92},
+            {"center": [0.11 * u, 1.14 * u, 0.16 * u], "size": [0.11 * u, 0.22 * u, 0.06 * u], "color": scarf, "roughness": 0.90, "shape": "box", "bevel": 0.015 * u, "rotation_deg": [8, 0, -10]},
+            {"center": [0.0, 0.84 * u, 0.0], "size": [0.49 * u, 0.07 * u, 0.33 * u], "color": pal["belt"], "roughness": 0.85, "shape": "box", "bevel": 0.014 * u},
+            {"center": [0.0, 0.84 * u, 0.17 * u], "size": [0.09 * u, 0.08 * u, 0.04 * u], "color": pal["metal"], "roughness": 0.45, "metallic": 0.30, "shape": "box", "bevel": 0.01 * u},
+        ])
 
     def _arm_boxes(side: float) -> list[dict[str, Any]]:
         ax = side * 0.31 * u
